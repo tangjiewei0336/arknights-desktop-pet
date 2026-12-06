@@ -34,6 +34,8 @@ typedef struct {
     spBone *waist, *lowerBack, *chest, *head;
     spSlot **greetingOrder;
     unsigned char *greetingLayer;
+    spSlot *coatArmAnchor;
+    spSlot **coatArmOrder;
     spIkConstraint *ankleIK[2], *toeIK[2];
     int liftedSide, armCount;
     float singleArmOutward;
@@ -76,6 +78,7 @@ void model_close(Model *m) {
     if (m->atlas) spAtlas_dispose(m->atlas);
     free(m->greetingOrder);
     free(m->greetingLayer);
+    free(m->coatArmOrder);
     free(m->legGroup);
     free(m->facePart);
     free(m->vertices);
@@ -110,6 +113,7 @@ static int bind_variant(Model *m, const char *const *names) {
         char name[128];
         snprintf(name, sizeof(name), "%s", m->s->slots[i]->data->name);
         for (char *c = name; *c; c++) *c = (char)tolower((unsigned char)*c);
+        const char *suffix = strrchr(name, '_');
         if (strstr(name,"brow") || strstr(name,"eyebow")) m->facePart[i] = BROW;
         else if (strstr(name,"mouth")) m->facePart[i] = MOUTH;
         // Passenger's eye, brow and mouth regions use lettered atlas names.
@@ -120,9 +124,13 @@ static int bind_variant(Model *m, const char *const *names) {
             else if (strchr("dehkm", part)) m->facePart[i] = EYE_LEFT;
             else if (strchr("fgiln", part)) m->facePart[i] = EYE_RIGHT;
         }
-        else if (strstr(name,"eye") || strstr(name,"white") || strstr(name,"eyelash")) {
+        // A standalone White slot is a sclera. WhiteCoat and Bagwhite are
+        // clothing and must never affect the eyes' deformation or anchors.
+        else if (strstr(name,"eye") || (suffix && !strcmp(suffix, "_white"))) {
             const char *right = strstr(name, "_r");
-            m->facePart[i] = right && (right[2] == '_' || !right[2]) ? EYE_RIGHT : EYE_LEFT;
+            // Mon3tr's F_EyeWhiteR has no separator before the side suffix.
+            int rightEye = (right && (right[2] == '_' || !right[2])) || !strcmp(name, "f_eyewhiter");
+            m->facePart[i] = rightEye ? EYE_RIGHT : EYE_LEFT;
         }
     }
     return m->walk && m->idle;
@@ -263,6 +271,15 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
             if (b == m->head) { m->greetingLayer[i] = 3; break; }
             if (b == m->arm[0] || slot == m->glove[0]) { m->greetingLayer[i] = 1; break; }
             if (b == m->arm[1] || slot == m->glove[1]) { m->greetingLayer[i] = 2; break; }
+        }
+    }
+    // Texas's far palm and sleeve are authored below the entire torso.
+    // Keep them together above the coat, with the face still in front.
+    if (!strcmp(m->glove[1]->data->name, "F_R_Hand_II_F")) {
+        m->coatArmAnchor = spSkeleton_findSlot(m->s, "F_Hand");
+        if (m->coatArmAnchor) {
+            m->coatArmOrder = calloc(m->s->slotsCount, sizeof(*m->coatArmOrder));
+            if (!m->coatArmOrder) goto failed;
         }
     }
     m->chest = m->head->parent;
@@ -1569,6 +1586,23 @@ static spSlot **greeting_order(Model *m, int farSide) {
     return m->greetingOrder;
 }
 
+static spSlot **coat_arm_order(Model *m, spSlot **order) {
+    int slots = m->s->slotsCount, write = 0;
+    for (int i = 0; i < slots; ++i) {
+        spSlot *slot = order[i];
+        if (slot == m->coatArmAnchor) {
+            for (int j = 0; j < slots; ++j) {
+                spSlot *armSlot = order[j];
+                if (m->greetingLayer[armSlot->data->index] == 2)
+                    m->coatArmOrder[write++] = armSlot;
+            }
+        }
+        if (m->greetingLayer[slot->data->index] != 2)
+            m->coatArmOrder[write++] = slot;
+    }
+    return m->coatArmOrder;
+}
+
 // Bilinear atlas sampling in premultiplied RGBA. Interpolate two byte
 // channels together; the eight-bit gap holds the intermediate fraction.
 static inline uint32_t lerp_rgba(uint32_t a, uint32_t b, unsigned f) {
@@ -1811,6 +1845,7 @@ void model_draw_tile(Model *m, unsigned char *dst, int width, int height, int st
         }
         order = m->greetingOrder;
     }
+    if (m->coatArmAnchor) order = coat_arm_order(m, order);
     float front = fminf(1, fmaxf(0, (fmaxf(m->lift, m->greeting)-.30f)/.65f));
     if (m->handsBehindHead || singleForwardLift) front = 0.f;
     EyeLine eyes = eye_line(m);

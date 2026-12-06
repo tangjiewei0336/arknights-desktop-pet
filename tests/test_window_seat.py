@@ -141,7 +141,7 @@ class WindowSeatTest(unittest.TestCase):
         self.assertEqual(pet.window_seat.point.y(), self.host.rect.top())
         self.assertFalse(pet.perch_suspended)
 
-    def test_small_or_minimized_host_hides_then_restores_the_same_pet(self):
+    def test_small_host_hides_then_restores_the_same_pet(self):
         pet = self.open_pet()
         rect = QRect(self.host.rect)
         pet.show()
@@ -154,10 +154,6 @@ class WindowSeatTest(unittest.TestCase):
         self.host.rect.moveTop(pet.display.geometry().top())
         pet.refresh_perch()
         self.assertTrue(pet.perch_suspended)
-        self.query.return_value = []
-        with patch("pet.window_exists", return_value=True):
-            pet.refresh_perch()
-        self.assertEqual(pet.mode, "perch")
         self.host.rect = rect.translated(0, 10)
         self.query.return_value = [self.host]
         pet.refresh_perch()
@@ -178,7 +174,8 @@ class WindowSeatTest(unittest.TestCase):
         self.query.return_value = []
         with patch("pet.window_exists", return_value=True):
             pet.refresh_perch()
-        self.assertTrue(pet.perch_suspended)
+        self.assertEqual(pet.mode, "perch")
+        self.assertTrue(pet.isVisible())
 
         original = self.host.rect
         self.host.rect = area.adjusted(1, 1, -1, -1)
@@ -195,6 +192,77 @@ class WindowSeatTest(unittest.TestCase):
             pet.last_time -= .03
             pet.tick()
         self.assertEqual(pet.mode, "walk")
+
+    def test_minimizing_during_descent_releases_from_the_last_window_position(self):
+        pet = self.open_pet()
+        pet.show()
+        pet.start_perch(find_seat([self.host], pet.display.availableGeometry(), pet.seat_margins(), pet.root.x()))
+        pet.perch_progress = 1.
+        pet.start_window_descent()
+        pet.descent.advance(pet, .54)
+        before = QPointF(pet.root)
+        self.query.return_value = []
+        now = pet.last_time
+        with patch("pet.window_exists", return_value=True), patch("pet.time.monotonic") as clock:
+            clock.return_value = now
+            pet.refresh_perch()
+            self.assertEqual(pet.mode, "unperch")
+            clock.return_value = now + .4
+            pet.refresh_perch()
+        self.assertEqual(pet.mode, "fall")
+        self.assertEqual(pet.root, before)
+        self.assertIsNone(pet.window_seat)
+        self.assertEqual(pet.host_layer.host, 0)
+        self.assertTrue(pet.isVisible())
+        for _ in range(100):
+            pet.last_time -= .03
+            pet.tick()
+        self.assertEqual(pet.mode, "walk")
+        self.assertIsNone(pet.descent)
+
+    def test_minimize_animation_does_not_move_the_pet_to_the_dock(self):
+        pet = self.open_pet()
+        pet.show()
+        seat = find_seat([self.host], pet.display.availableGeometry(), pet.seat_margins(), pet.root.x())
+        pet.start_perch(seat)
+        # During the OS animation the reported frame both moves and resizes.
+        for offset in (70, 98):
+            self.host.rect = seat.rect.adjusted(offset, 28, -6, 28)
+            pet.refresh_perch()
+            self.assertEqual(pet.window_seat, seat)
+        self.query.return_value = []
+        pet.refresh_perch()
+        self.assertEqual(pet.mode, "fall")
+        self.assertIsNone(pet.window_seat)
+
+    def test_large_move_with_resize_accepts_the_new_stable_frame(self):
+        pet = self.open_pet()
+        area = pet.display.availableGeometry()
+        seat = find_seat([self.host], area, pet.seat_margins(), pet.root.x())
+        pet.start_perch(seat)
+        self.host.rect = seat.rect.adjusted(85, 18, 0, 18)
+        pet.refresh_perch()
+        self.assertEqual(pet.window_seat, seat)
+        pet.refresh_perch()
+        self.assertEqual(pet.window_seat.rect, self.host.rect)
+        self.assertEqual(pet.window_seat.point.y(), self.host.rect.top())
+
+    def test_reappearance_resets_the_missing_window_timer(self):
+        pet = self.open_pet()
+        pet.show()
+        pet.start_perch(find_seat([self.host], pet.display.availableGeometry(), pet.seat_margins(), pet.root.x()))
+        with patch("pet.window_exists", return_value=True), patch("pet.time.monotonic") as clock:
+            self.query.return_value = []
+            clock.return_value = 10.
+            pet.refresh_perch()
+            self.query.return_value = [self.host]
+            clock.return_value = 10.2
+            pet.refresh_perch()
+            self.query.return_value = []
+            clock.return_value = 10.4
+            pet.refresh_perch()
+        self.assertEqual(pet.mode, "perch")
+        self.assertTrue(pet.isVisible())
 
     def test_release_at_window_and_missing_host(self):
         pet = self.open_pet()

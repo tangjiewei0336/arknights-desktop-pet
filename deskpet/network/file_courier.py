@@ -36,6 +36,7 @@ class Parcel:
     layer: HostLayer = field(default_factory=HostLayer)
     next_layer_check: float = 0.
     saving: bool = False
+    local_only: bool = False
     saved: dict = field(default_factory=dict)
 
 
@@ -129,9 +130,10 @@ class FileCourier(QObject):
             self.tip(str(exc))
             return False
         item = self.new_parcel(pet, paths)
+        item.local_only = pet.local_guest
         self.refresh(item)
         self.position()
-        if len(self.trusted_devices()) > 1:
+        if not item.local_only and len(self.trusted_devices()) > 1:
             # Finish the operating system's incoming drag before taking focus.
             QTimer.singleShot(0, self.desk.home, lambda: self.show_picker(item))
         return True
@@ -213,7 +215,7 @@ class FileCourier(QObject):
         caption, hint, fraction, cancellable = "", "", None, False
         can_resume = False
         if state == "draft":
-            devices = self.trusted_devices()
+            devices = {} if item.local_only else self.trusted_devices()
             if devices and not item.saving:
                 hint = "点击发送"
             if len(devices) == 1:
@@ -291,7 +293,7 @@ class FileCourier(QObject):
                     or (pet.portal and pet.body_region.isEmpty())):
                 shelf.hide()
                 continue
-            anchor = pet if pet.isVisible() else next((g for g in self.desk.guests.values() if g.isVisible()), None)
+            anchor = pet if pet.isVisible() else next((g for g in self.desk.visitor_pets if g.isVisible()), None)
             shift = above.get(anchor, 0)
             if anchor:
                 shelf.place(anchor, shift)
@@ -361,6 +363,9 @@ class FileCourier(QObject):
         self.transport.retry(item.job)
 
     def choose(self, item):
+        if item.local_only:
+            self.tip("按住手中的文件或头顶文件名，拖到要保存的位置")
+            return
         devices = self.devices()
         if not devices:
             self.tip("双方开启局域网穿屏，再到「设置 → 文件传输信任」选择对方电脑并申请互信。")
@@ -371,7 +376,7 @@ class FileCourier(QObject):
         self.show_picker(item)
 
     def show_picker(self, item):
-        if item not in self.parcels or item.state != "draft" or item.saving:
+        if item not in self.parcels or item.state != "draft" or item.saving or item.local_only:
             return
         if item.picker is None:
             devices = self.devices()
@@ -399,7 +404,7 @@ class FileCourier(QObject):
         dialog.activateWindow()
 
     def send(self, item, key):
-        if item not in self.parcels or item.state != "draft":
+        if item not in self.parcels or item.state != "draft" or item.local_only:
             return
         peer = self.net.file_devices().get(key)
         if not peer:

@@ -150,6 +150,8 @@ ROSTER = {
              Sole(25.69, 23.37, 6.37, -89.17), Sole(8.83, 27.12, 15.38, -91.08)),
         limb("L", palm="Palm_1"),
         limb("R", wrist="Hand_1", palm="Hand_1"),
+        # The travel case, belt and tail attach directly to the pelvis.
+        waist="F_Hip",
         foreground_dance_arm=True,
         dance=DanceStyle(stance=34., sway=.90, dip=.95, jump=.95, arm_open=4.),
     ),
@@ -197,8 +199,10 @@ ROSTER = {
     ),
     "维什戴尔": Character(
         "build_char_1035_wisdel",
-        Gait(6, .6875, 205.75, .75,
-             Sole(-18.86, 26.9, 7.76, -88.49), Sole(-2.98, 22.31, 9.66, -88.3)),
+        # The two authored steps have different lengths. Follow the shorter
+        # stride so the planted boot does not hit the IK reach limit at toe-off.
+        Gait(6, .724, 170., 1.5,
+             Sole(-25.25, 26.9, 7.76, -88.49), Sole(-11.37, 22.31, 9.66, -88.3)),
         limb("L", shoe="Foot_01", thigh="Leg_01", shin="Calf_01_01"),
         limb("R", "Hand_01", "Hand_01", "Foot_01", "Leg_01", "Calf_01"),
         head="F_Head_02",
@@ -238,6 +242,16 @@ ROSTER = {
         waist="F_Hip",
         foreground_dance_arm=True,
         dance=DanceStyle(stance=26., sway=.83, dip=.90, jump=.90, arm_open=0.),
+    ),
+    "旅骨": Character(
+        "build_char_4232_hbound",
+        Gait(1, .8073, 151., -.5,
+             Sole(-28., 22.94, -21.73, -43.09), Sole(-1.74, 22.84, -24.44, -39.06)),
+        limb("L"),
+        limb("R", palm="Hand_2"),
+        waist="F_Hip",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=30., sway=.85, dip=.95, jump=.92, arm_open=2.),
     ),
 }
 

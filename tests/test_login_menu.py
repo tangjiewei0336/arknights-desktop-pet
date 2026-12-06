@@ -121,7 +121,7 @@ class LoginMenuTest(unittest.TestCase):
     def test_window_seating_switch_is_shared_and_survives_restart(self):
         home = self.pet()
         visitor = self.pet(owner="访客")
-        host = SimpleNamespace(home=home, guests={1: visitor})
+        host = SimpleNamespace(home=home, visitor_pets=(visitor,))
         visitor.desktop = host
         self.assertTrue(home.window_seating_enabled)
         def toggle(actions):
@@ -133,7 +133,7 @@ class LoginMenuTest(unittest.TestCase):
             self.assertTrue(action.isChecked())
             action.trigger()
         home.desktop = host
-        host.add_recall_action = host.add_network_settings = Mock()
+        host.add_recall_action = host.add_network_settings = host.add_local_visits_action = Mock()
         visitor.mode = "perch"
         with (patch.object(home, "clear_window_highlight") as home_clear,
               patch.object(visitor, "clear_window_highlight") as guest_clear,

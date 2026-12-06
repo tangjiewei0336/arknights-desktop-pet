@@ -270,7 +270,7 @@ def _layer_display():
 
 
 def window_exists(host):
-    """A minimized or off-workspace host can still own a sleeping pet."""
+    """Distinguish a destroyed window from one that is temporarily off-screen."""
     platform = QGuiApplication.platformName()
     if platform == "cocoa":
         return bool(_mac_layer_api().pet_window_exists(host))
@@ -286,6 +286,9 @@ def window_exists(host):
             return True
         except error.BadWindow:
             return False
+        except (error.DisplayError, error.ConnectionClosedError, OSError):
+            _layer_display.cache_clear()
+            return True  # An unavailable connection cannot confirm destruction.
     return False
 
 

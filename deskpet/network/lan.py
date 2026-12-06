@@ -15,6 +15,7 @@ DISCOVERY_PORT = 45932
 PROTOCOL = "ark-desktop-pet/1"
 TIMEOUT = 9.
 MAX_FRAME = 1024
+MAX_DESKTOP_PETS = 5
 
 
 def clean_name(value):
@@ -122,6 +123,7 @@ class Roaming(QObject):
         self.role = "阿米娅"
         self.file_port = 0
         self.accept_delivery = lambda peer, batch: False
+        self.local_visitor_count = lambda: 0
         self.identity = ""
         self.file_identity = None
         self.peers = {}
@@ -222,6 +224,14 @@ class Roaming(QObject):
 
     def profile(self):
         return dict(name=self.name, avatar=self.role, files4=self.file_port)
+
+    def has_visitor_room(self, peer=None):
+        """Check for a new visitor place, or reuse a peer's reserved place."""
+        # Keep the home pet's place while it is visiting another desktop.
+        # Reserve places for ready/show handshakes and animated departures.
+        incoming_peers = {link.peer for link in self.incoming if link.offer}
+        occupied = 1 + len(incoming_peers) + len(self.departing) + self.local_visitor_count()
+        return occupied + (peer not in incoming_peers) <= MAX_DESKTOP_PETS
 
     def announce(self, address, port, reply=False, **extra):
         beacon = encode(dict(app=PROTOCOL, id=self.identity, port=self.server.serverPort(),
@@ -458,9 +468,7 @@ class Roaming(QObject):
                     or ("delivery" in msg and (not node_id(msg["delivery"]) or not self.accept_delivery(src, msg["delivery"])))):
                 link.close()
                 return
-            # Reserve the local pet's place so a recall can always complete.
-            # Pending ready/show handshakes count as occupied visitor places.
-            if len({other.peer for other in self.incoming if other.offer} | {src}) + len(self.departing) > 4:
+            if not self.has_visitor_room(src):
                 link.close()
                 return
             link.peer = src

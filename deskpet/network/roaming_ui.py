@@ -1,4 +1,5 @@
 import getpass
+import random
 import sys
 import time
 from pathlib import Path
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMes
 from deskpet import ROOT
 from deskpet.desktop.displays import display_distance, display_neighbor
 from deskpet.animation.duet import Duet
+from deskpet.animation.roster import ROSTER
 from deskpet.network.file_courier import FileCourier
 from deskpet.network.lan import Roaming, clean_name
 
@@ -43,6 +45,12 @@ class RoamingDesktop:
         self.net = Roaming(name, home, identity_directory=identity_directory)
         self.net.role = home.rig.name
         self.guests = {}
+        self.local_guests = {}
+        self.net.local_visitor_count = lambda: len(self.local_guests)
+        self.local_visit_timer = QTimer(home)
+        self.local_visit_timer.setInterval(1000)
+        self.local_visit_timer.timeout.connect(self.local_visit_tick)
+        self.next_local_visit = 0.
         self.duet = None
         self.duet_traveller = None
         self.net.awayChanged.connect(self.away_changed)
@@ -58,6 +66,8 @@ class RoamingDesktop:
         home.interactionStarted.connect(lambda: self.drop_duet(home))
         home.desktop = self
         self.files = FileCourier(self)
+        if self.settings.value("localVisitsEnabled", False, type=bool):
+            self.local_visit_timer.start()
         self.outbound_delivery = ""
         self.courier_wait = QTimer(home)
         self.courier_wait.setSingleShot(True)
@@ -112,8 +122,77 @@ class RoamingDesktop:
     def tray_actions(self):
         self.tray_settings.clear()
         self.add_network_settings(self.tray_settings)
+        self.add_local_visits_action(self.tray_settings)
         self.home.add_window_seating_action(self.tray_settings)
         self.home.add_autostart_action(self.tray_settings)
+
+    @property
+    def visitor_pets(self):
+        return (*self.guests.values(), *self.local_guests)
+
+    def add_local_visits_action(self, menu):
+        action = menu.addAction("单机随机串门")
+        action.setCheckable(True)
+        action.setChecked(self.local_visit_timer.isActive())
+        action.toggled.connect(self.set_local_visits)
+
+    def set_local_visits(self, enabled):
+        self.settings.setValue("localVisitsEnabled", enabled)
+        if enabled:
+            self.next_local_visit = 0.
+            self.local_visit_timer.start()
+        else:
+            self.local_visit_timer.stop()
+            for guest in tuple(self.local_guests):
+                self.end_local_visit(guest)
+
+    def local_visit_tick(self):
+        if not self.local_visit_timer.isActive():
+            return
+        now = time.monotonic()
+        for guest, deadline in tuple(self.local_guests.items()):
+            if (now >= deadline and guest.mode in ("walk", "hover", "rest")
+                    and not (guest.menu_open or guest.file_drag_over or guest.file_press is not None)
+                    and not any(item.pet is guest for item in self.files.parcels)):
+                self.end_local_visit(guest)
+        if (now < self.next_local_visit or not self.home.isVisible() or self.home.menu_open
+                or self.home.portal or self.home.mode in ("enter", "exit", "cross") or not self.net.has_visitor_room()):
+            return
+        self.next_local_visit = now + random.uniform(45., 90.)
+        present = {self.home.rig.name, *(pet.rig.name for pet in self.visitor_pets)}
+        choices = [name for name in ROSTER if name not in present]
+        if not choices:
+            return
+        role = random.choice(choices)
+        try:
+            guest = type(self.home)(role=role, size=self.home.size_percent, owner=role)
+        except (RuntimeError, OSError) as error:
+            print(f"无法创建单机访客 {role}：{error}", file=sys.stderr)
+            return
+        guest.local_guest = True
+        guest.desktop = self
+        self.local_guests[guest] = now + random.uniform(90., 180.)
+        guest.sendHome.connect(lambda: self.end_local_visit(guest))
+        guest.interactionStarted.connect(lambda: self.drop_duet(guest))
+        guest.enter_screen(random.choice((-1, 1)), screen=self.home.display)
+
+    def end_local_visit(self, guest):
+        if guest not in self.local_guests or guest.mode == "exit":
+            return
+        self.drop_duet(guest)
+        self.files.guest_left(guest)
+        guest.leave_bench()
+
+        def finished():
+            if self.local_guests.pop(guest, None) is not None:
+                self.dispose_pet(guest)
+
+        if guest.isHidden():
+            finished()
+        else:
+            guest.walkedOut.connect(finished)
+            center = guest.display.availableGeometry().center().x()
+            guest.start_exit(1 if guest.root.x() >= center else -1)
 
     def set_enabled(self, enabled):
         if enabled:
@@ -148,6 +227,8 @@ class RoamingDesktop:
     def waiting_at_wall(self, pet):
         if pet is self.home:
             return self.net.pending is not None
+        if pet.local_guest:
+            return False
         return pet.visit_link.wait_for_handoff or time.monotonic() < getattr(pet, "wall_deadline", 0.)
 
     def drop_duet(self, pet):
@@ -158,14 +239,16 @@ class RoamingDesktop:
 
     @staticmethod
     def available_for_duet(pet):
+        link = getattr(pet, "visit_link", None)
         return (pet.mode in ("walk", "dance") and not pet.rig.carrying and not pet.file_drag_over
                 and not (pet.desktop and pet in pet.desktop.files.fallen_packets)
+                and not (link and (link.wait_for_handoff or link.closed))
                 and not pet.isHidden() and not pet.menu_open)
 
     def duet_tick(self, pet, dt, now, area):
         home = self.home
         source = home.music
-        if not self.guests or not source or source.stop_event.is_set():
+        if not self.visitor_pets or not source or source.stop_event.is_set():
             self.drop_duet(home)
             return False
         state = source.state
@@ -176,7 +259,7 @@ class RoamingDesktop:
 
         if self.duet:
             guest = self.duet.guest
-            if (not self.available_for_duet(guest) or guest.visit_link.wait_for_handoff
+            if (not self.available_for_duet(guest)
                     or display_distance(guest.display, home.display) != 0
                     or home.display != self.duet.screen or home.display.availableGeometry().getRect() != self.duet.area
                     or self.duet.sizes != (home.size_percent, guest.size_percent)):
@@ -184,16 +267,23 @@ class RoamingDesktop:
         if not self.duet:
             if self.select_duet_partner(pet, dt, area):
                 return True
-        if not self.duet or pet not in (home, self.duet.guest):
-            return False
-        self.duet.advance(pet, dt, now, area.bottom()-6, state)
-        return True
+        floor = area.bottom()-6
+        if self.duet and pet in (home, self.duet.guest):
+            self.duet.advance(pet, dt, now, floor, state)
+            return True
+        if pet.local_guest and pet.display == home.display and self.available_for_duet(pet):
+            if self.duet and self.duet.move is not None:
+                return pet.dance_tick(dt, now, floor, state=state, beat=self.duet.beat, choice=self.duet.move)
+            if not self.duet and home.mode == "dance":
+                return pet.dance_tick(dt, now, floor, state=state, choice=home.dance_choice)
+        return False
 
     def select_duet_partner(self, pet, dt, area):
         home = self.home
         candidates = []
-        for link, guest in self.guests.items():
-            if link.wait_for_handoff or link.closed:
+        for guest in self.visitor_pets:
+            link = getattr(guest, "visit_link", None)
+            if link and (link.wait_for_handoff or link.closed):
                 continue
             en_route = guest is self.duet_traveller and guest.mode == "cross"
             if not en_route and not self.available_for_duet(guest):
@@ -327,7 +417,7 @@ class RoamingDesktop:
     def nearest_seat(self, pet, area):
         best = None
         nearest = float("inf")
-        for other in (self.home, *self.guests.values()):
+        for other in (self.home, *self.visitor_pets):
             bench = other.bench
             if bench is None or other is pet or other.isHidden():
                 continue
@@ -351,7 +441,8 @@ class RoamingDesktop:
             self.drop_duet(guest)
             portal_exit = link.offer and link.offer.get("delivery") and guest.mode in ("walk", "hover")
             wall_exit = guest.mode == "walk" and guest.wall_attempt == guest.facing
-            if self.net.identity and (portal_exit or wall_exit):
+            replaced = any(other.live and other.peer == link.peer for other in self.net.incoming)
+            if self.net.identity and not replaced and (portal_exit or wall_exit):
                 self.leaving.add(guest)
                 self.net.departing.add(link)
                 def finished():
@@ -382,6 +473,7 @@ class RoamingDesktop:
         pet.deleteLater()
 
     def close(self):
+        self.local_visit_timer.stop()
         if self.tray_watch:
             self.tray_watch.stop()
             self.recall_button.hide()
@@ -389,6 +481,9 @@ class RoamingDesktop:
         self.home.stop_music()
         self.files.close()
         self.net.stop()
+        for guest in self.local_guests:
+            self.dispose_pet(guest)
+        self.local_guests.clear()
         for guest in self.leaving:
             self.dispose_pet(guest)
         self.leaving.clear()

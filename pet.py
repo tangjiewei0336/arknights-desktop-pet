@@ -215,6 +215,7 @@ class Amiya(QWidget):
             role = saved_role if isinstance(saved_role, str) and saved_role in ROSTER else "阿米娅"
         self.setWindowTitle(role)
         self.owner = owner
+        self.local_guest = False
         self.effects = OperatorEffects()
         self.desktop = None
         self.file_press = None
@@ -297,7 +298,7 @@ class Amiya(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
 
-    def enter_screen(self, direction, phase=0., distance=None):
+    def enter_screen(self, direction, phase=0., distance=None, *, screen=None):
         self.cancel_pointer_interaction()
         self.clear_window_highlight()
         self.clear_crossing()
@@ -309,7 +310,7 @@ class Amiya(QWidget):
         self.leave_bench()
         self.join_after = 0.
         self.next_rest = time.monotonic()+random.uniform(120, 240)
-        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        screen = screen or QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         self.display = screen
         area = screen.availableGeometry()
         x = area.center().x()
@@ -630,6 +631,8 @@ class Amiya(QWidget):
                 self.mode = "walk"
                 self.rig.walk(True)
             self.waiting_for_duet = False
+        if self.local_guest and self.mode == "walk":
+            self.rig.walk(not carrying)
         self.file_press = None
         self.redraw()
 
@@ -981,7 +984,7 @@ class Amiya(QWidget):
             action.setEnabled(self.mode in ("walk", "hover"))
         send_home = None
         if self.owner:
-            send_home = menu.addAction("送回主人身边")
+            send_home = menu.addAction("请访客离开" if self.local_guest else "送回主人身边")
         else:
             self.add_dance_actions(menu)
             if self.desktop:
@@ -1042,6 +1045,7 @@ class Amiya(QWidget):
             action.triggered.connect(lambda checked, move=name: setattr(self, "dance_choice", move))
         self.add_window_seating_action(menu)
         if self.desktop:
+            self.desktop.add_local_visits_action(menu)
             self.desktop.add_network_settings(menu.addMenu("局域网穿屏"), settings_menu=menu)
         self.add_autostart_action(menu)
 
@@ -1060,7 +1064,7 @@ class Amiya(QWidget):
         self._window_seating_enabled = enabled
         self.settings.setValue("windowSeatingEnabled", enabled)
         if not enabled:
-            pets = (self, *self.desktop.guests.values()) if self.desktop else (self,)
+            pets = (self, *self.desktop.visitor_pets) if self.desktop else (self,)
             for pet in pets:
                 pet.clear_window_highlight()
                 if pet.perch_suspended:
@@ -1314,6 +1318,8 @@ class Amiya(QWidget):
         self.perch_duration = .34 + .14*min(1., distance) + .24*abs(self.perch_angle)/math.pi
         self.perch_progress = self.perch_beat = self.perch_amplitude = 0.
         self.perch_release_pending = False
+        self.perch_missing_since = None
+        self.perch_pending_frame = None
         self.perch_poll = time.monotonic()+.10
         self.rest_press = None
         self.mode = "perch"
@@ -1349,8 +1355,31 @@ class Amiya(QWidget):
                     best = distance, seat, screen
                 if distance == 0:
                     break
+        if seen:
+            self.perch_missing_since = None
+        else:
+            # Full-screen transitions and desktop moves can omit a window
+            # from a few snapshots. A minimized host stays absent.
+            self.perch_pending_frame = None
+            now = time.monotonic()
+            if self.perch_missing_since is None:
+                self.perch_missing_since = now
+            if now - self.perch_missing_since >= .30 or not window_exists(window_id):
+                self.leave_window()
+                self.reveal_on_desktop()
+            return
         if best:
-            _, seat, self.display = best
+            _, seat, screen = best
+            previous = self.window_seat.rect
+            # The Dock's minimize animation briefly advertises moving,
+            # stretched window frames. Confirm a large move with a resize
+            # before moving the perch. Ordinary moves can still track live.
+            moved = (seat.rect.topLeft() - previous.topLeft()).manhattanLength()
+            if moved > 64 and seat.rect.size() != previous.size() and seat.rect != self.perch_pending_frame:
+                self.perch_pending_frame = QRect(seat.rect)
+                return
+            self.perch_pending_frame = None
+            self.display = screen
             self.perch_start += seat.point - self.window_seat.point
             self.window_seat = seat
             if self.perch_suspended:
@@ -1362,12 +1391,12 @@ class Amiya(QWidget):
         elif filled_screen is not None:
             self.display = filled_screen
             self.leave_window()
-        elif seen or window_exists(window_id):
+            self.reveal_on_desktop()
+        else:
+            self.perch_pending_frame = None
             if not self.perch_suspended:
                 self.perch_suspended = True
                 self.hide()
-        else:
-            self.leave_window()
 
     def detach_window(self):
         self.window_seat = None
@@ -2022,6 +2051,9 @@ class Amiya(QWidget):
         old_center = self.basis().map(self.rig.flip_center()) if recovering else QPointF()
         self.advance_swing(dt, held)
         impact, face = self.reaction(dt)
+        holding_local_file = self.local_guest and self.rig.carrying
+        if holding_local_file and self.mode == "walk":
+            self.rig.walk(False)
         greeting = self.mode == "hover" and not self.menu_open and not self.rig.carrying and self.hover_time < .66
         speed = dt / (.24 if greeting else .30)
         self.hands = clamp(self.hands + (speed if greeting else -speed), 0., 1.)
@@ -2060,7 +2092,7 @@ class Amiya(QWidget):
         else:
             self.root.setY(ground_y)
             stride = self.rig.walk_speed * dt
-            if not self.file_drag_over and self.file_press is None:
+            if not holding_local_file and not self.file_drag_over and self.file_press is None:
                 if not self.menu_open and self.walk_to_rest(now, area, stride):
                     return
                 self.walk_across_displays(area, stride)

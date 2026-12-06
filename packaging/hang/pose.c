@@ -115,11 +115,12 @@ int hang_leg(Model *m, const char *hipName, const char *kneeName, const char *an
 }
 
 void hang_draw(Model *m, unsigned char *out, int dim, const unsigned char *tex, int tw, int th,
-               float scale, int feetOnly, const char *hand1, const char *hand2, const char *elbow1, const char *elbow2) {
+               float scale, int feetOnly, const char *hand1, const char *hand2,
+               const char *graspRoot1, const char *graspRoot2) {
     memset(out,0,(size_t)dim*dim*4);
     EyeLine eyes={0,1,{0,0}};
-    spBone *fore1=elbow1 ? spSkeleton_findBone(m->s,elbow1) : NULL;
-    spBone *fore2=elbow2 ? spSkeleton_findBone(m->s,elbow2) : NULL;
+    spBone *grasp1=graspRoot1 ? spSkeleton_findBone(m->s,graspRoot1) : NULL;
+    spBone *grasp2=graspRoot2 ? spSkeleton_findBone(m->s,graspRoot2) : NULL;
     for (int pass=0; pass<(feetOnly||!hand1 ? 1:2); ++pass) {
       for(int j=0;j<m->s->slotsCount;++j) {
         spSlot *s=m->s->drawOrder[j];spAttachment *a=s->attachment;
@@ -127,7 +128,7 @@ void hang_draw(Model *m, unsigned char *out, int dim, const unsigned char *tex, 
         // in the foreground, so a wide hair mesh cannot hide both grips.
         int grasp = hand1 && (!strcmp(s->data->name,hand1) ||
                               (hand2 && !strcmp(s->data->name,hand2)) ||
-                              descendant(s->bone,fore1) || descendant(s->bone,fore2));
+                              descendant(s->bone,grasp1) || descendant(s->bone,grasp2));
         if (!feetOnly && ((pass == 1) != grasp)) continue;
         if (feetOnly && !strstr(s->data->name,"Foot") && !strstr(s->data->name,"Shoes")) continue;
         if (s->bone->active && a) {

@@ -13,7 +13,7 @@ from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya, visible_region
-from deskpet.animation.rig import CHEST, Rig, ROOT
+from deskpet.animation.rig import CHEST, DENSITY, Rig, ROOT
 from deskpet.animation.roster import ROSTER
 
 
@@ -93,6 +93,43 @@ class RenderingTest(unittest.TestCase):
                     finally:
                         pet.close()
                         pet.rig.close()
+
+    def test_pickup_expressions_change_the_face_only(self):
+        for name in ("Mon3tr", "纯烬艾雅法拉"):
+            with self.subTest(role=name):
+                rig = Rig(name)
+                self.addCleanup(rig.close)
+                rig.walk(False)
+                rig.step(.32, 0, 1., .28, air=.4, grip=CHEST)
+                # The margin covers the mouth and brows even during their
+                # procedural expression changes.
+                head_bottom = round(rig.base.y() + rig.head_bounds().bottom()*DENSITY) + 8
+                head = QRect(0, 0, rig.frame.width(), head_bottom)
+                body = QRect(0, head_bottom, rig.frame.width(), rig.frame.height()-head_bottom)
+                neutral_face, neutral_body = rig.frame.copy(head), rig.frame.copy(body)
+                for expression in (1, 2, 3):
+                    with self.subTest(expression=expression):
+                        rig.step(0., 0, 1., .28, air=.4, face=expression, grip=CHEST)
+                        self.assertNotEqual(rig.frame.copy(head), neutral_face)
+                        self.assertEqual(rig.frame.copy(body), neutral_body)
+
+    def test_texas_right_glove_stays_visible_over_the_coat(self):
+        rig = Rig("缄默德克萨斯")
+        self.addCleanup(rig.close)
+        for phase in (0., .125, .25, .5, .75, .875):
+            with self.subTest(phase=phase):
+                rig.set_walk_phase(phase)
+                rig.step(0., 0, 0., 0.)
+                palm = (rig.base + rig.palm(1) * DENSITY).toPoint()
+                # With the authored layer order, the coat and belt obscure
+                # the white glove where it passes in front of the waist.
+                visible_glove = 0
+                for y in range(palm.y() - 10, palm.y() + 11):
+                    for x in range(palm.x() - 10, palm.x() + 11):
+                        color = rig.frame.pixelColor(x, y)
+                        visible_glove += (min(color.red(), color.green(), color.blue()) > 165
+                                          and abs(color.red() - color.blue()) < 60)
+                self.assertGreater(visible_glove, 120)
 
     def test_retina_mask_includes_faint_subpixels_without_adding_neighbours(self):
         image = QImage(6, 4, QImage.Format_ARGB32_Premultiplied)

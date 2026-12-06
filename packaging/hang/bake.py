@@ -78,11 +78,17 @@ MODELS = {
     "1016_agoat2": ([("B_L_Arm", "B_L_Forearm", "B_L_Hand_B"),
                      ("B_R_Arm", "B_R_Forearm", "B_R_Handclose")],
                     sides("B_{s}_Thigh B_{s}_Leg B_{s}_Foot"), ("C_Weapon", "C_Ling", "C_Leaf"), -1),
+    "4232_hbound": ([("B_L_Arm", "B_L_Forearm", "B_L_Hand_1"),
+                     ("B_R_Arm", "B_R_Forearm", "B_R_Hand")],
+                    LEGS, ("F_Weapon", "F_Spine", "F_Ball"), -1),
 }
 DIM, SCALE, COUNT, COLS = 1000, 1.3, 25, 5
 # These base atlases contain all regions referenced by the battle Back skeleton
 # at twice the battle atlas's texel density, including the trimmed offsets.
 HD_REAR_ATLASES = {"1041_angel2", "4247_oxi", "1028_texas2"}
+# The palms come forward over the ledge, but Logos's sleeves and forearms
+# share an authored overlap. Moving only the forearms would expose their ends.
+GRASP_ROOTS = {"4133_logos": ("B_L_Hand", "B_R_Hand")}
 
 
 def library(path):
@@ -169,13 +175,15 @@ def load_model(api, source, key, dim=DIM, scale=SCALE):
     if not model:
         raise ValueError(f"Cannot load {key}")
 
+    roots = GRASP_ROOTS.get(key, tuple(elbow for _, elbow, _ in arms))
+
     def draw(feet=False, grasp=False):
         img = QImage(dim, dim, QImage.Format_RGBA8888_Premultiplied)
         api.hang_draw(model, ct.addressof(ct.c_ubyte.from_buffer(img.bits())), dim, buf,
                       tw, th, scale, int(feet), arms[0][-1].encode() if grasp else None,
                       arms[1][-1].encode() if grasp and len(arms)>1 else None,
-                      arms[0][1].encode() if grasp else None,
-                      arms[1][1].encode() if grasp and len(arms)>1 else None)
+                      roots[0].encode() if grasp else None,
+                      roots[1].encode() if grasp and len(roots)>1 else None)
         straight = img.convertToFormat(QImage.Format_RGBA8888)
         return Image.frombytes("RGBA", (dim, dim), bytes(straight.constBits()))
 
