@@ -98,6 +98,20 @@ class RestTest(unittest.TestCase):
         self.assertEqual(p.mode, "enter")
         self.assertEqual(p.rest_progress, 0.)
 
+    def test_reversing_a_partial_sit_keeps_the_current_position(self):
+        p = self.pet
+        area = p.rest_area()
+        p.facing = 1
+        p.root.setX(area.left()+62)
+        p.start_rest()
+        p.advance_rest(.10, area)
+        x = p.root.x()
+        self.assertGreater(p.rest_x-x, 20.)
+
+        p.start_rise()
+        p.advance_rest(0., area)
+        self.assertAlmostEqual(p.root.x(), x, delta=1.)
+
     def test_talulah_raises_and_lowers_her_hand_on_the_authored_side(self):
         pet = self.pet
         pet.switch_role("塔露拉（友方）")

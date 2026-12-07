@@ -243,6 +243,7 @@ class Amiya(QWidget):
         self.join_after = 0.
         self.next_rest = time.monotonic()+random.uniform(120, 240)
         self.rest_until = None
+        self.exit_after_rise = None
         self.name_rect = QRect()
         self.native_shape = QApplication.platformName() == "cocoa" or sys.platform not in ("darwin", "win32")
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -307,6 +308,7 @@ class Amiya(QWidget):
         self.descent = None
         self.waiting_for_duet = False
         self.wall_attempt = 0
+        self.exit_after_rise = None
         self.leave_bench()
         self.join_after = 0.
         self.next_rest = time.monotonic()+random.uniform(120, 240)
@@ -1488,6 +1490,8 @@ class Amiya(QWidget):
             self.leave_window(jump=True)
 
     def start_rise(self):
+        if self.rest_progress == 1.:
+            self.sit_start_x = self.rest_x
         self.mode = "rise"
         self.rest_until = None
         self.rig.walk(True)
@@ -1561,7 +1565,7 @@ class Amiya(QWidget):
         hip = self.rig.hip()
         grounded = floor+self.rig.support()[2]
         seated = floor-seat_height-6.*factor-hip.y()
-        start_x = self.sit_start_x if self.mode == "rest" else self.rest_x
+        start_x = self.sit_start_x
         x = start_x + (self.rest_x-start_x-self.facing*hip.x())*blend
         self.root = QPointF(x, grounded+(seated-grounded)*blend)
 
@@ -1578,6 +1582,8 @@ class Amiya(QWidget):
             now = time.monotonic()
             self.join_after = now+30
             self.next_rest = now+random.uniform(120, 240)
+            if self.exit_after_rise is not None:
+                self.start_exit(self.exit_after_rise)
 
     def start_flip(self):
         if self.mode not in ("walk", "hover"):
@@ -1769,6 +1775,7 @@ class Amiya(QWidget):
         self.cancel_pointer_interaction()
         self.clear_crossing()
         self.clear_window_highlight()
+        self.exit_after_rise = None
         self.leave_bench()
         self.detach_window()
         self.descent = None
@@ -1832,6 +1839,12 @@ class Amiya(QWidget):
         self.cancel_pointer_interaction()
         self.clear_window_highlight()
         self.clear_crossing()
+        if self.mode in ("rest", "rise"):
+            self.exit_after_rise = direction
+            if self.mode == "rest":
+                self.start_rise()
+            return
+        self.exit_after_rise = None
         self.detach_window()
         self.descent = None
         self.mode = "exit"
@@ -1861,17 +1874,18 @@ class Amiya(QWidget):
         widget.update()
 
     @staticmethod
-    def place_view(widget, area, root, edge):
+    def place_view(widget, area, root):
         width = min(480, area.width())
         height = min(370, area.height())
-        x = area.left() if edge < 0 else area.right()+1-width
+        # A guest can start leaving well inside the screen. Follow it with
+        # the same viewport until the viewport reaches the screen edge.
+        x = round(clamp(root.x()-width/2, area.left(), area.right()+1-width))
         widget.setGeometry(x, area.bottom()+1-height, width, height)
         return root-QPointF(widget.pos())
 
     def draw_crossing(self):
         area = self.display.availableGeometry()
-        side = -self.facing if self.mode == "enter" else self.facing
-        self.origin = self.place_view(self, area, self.root, side)
+        self.origin = self.place_view(self, area, self.root)
         if self.owner:
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
             top = self.silhouette().boundingRect().top()
@@ -1893,7 +1907,7 @@ class Amiya(QWidget):
             if not self.edge_view:
                 self.edge_view = EdgeView(self)
             root = self.project_root(area, target)
-            self.edge_view.origin = self.place_view(self.edge_view, target, root, -side)
+            self.edge_view.origin = self.place_view(self.edge_view, target, root)
             self.draw_edge_frame(self.edge_view, self.edge_view.origin)
             self.edge_view.show()
 

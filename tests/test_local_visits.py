@@ -10,12 +10,12 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QPoint, QSettings
+from PySide6.QtCore import QPoint, QRect, QSettings
 from PySide6.QtWidgets import QApplication, QMenu
 
 from deskpet.animation.music import Rhythm
 from deskpet.network.roaming_ui import RoamingDesktop
-from pet import Amiya
+from pet import Amiya, visible_region
 
 
 class LocalVisitsTest(unittest.TestCase):
@@ -112,6 +112,63 @@ class LocalVisitsTest(unittest.TestCase):
             self.assertIs(files.parcel_in_hand(self.home), parcel)
             self.assertTrue(parcel.local_only)
             self.assertEqual(parcel.paths[0].read_text(encoding="utf-8"), "单机暂存")
+
+    def test_visit_expiry_lets_the_guest_finish_resting(self):
+        self.desk.set_local_visits(True)
+        guest = self.spawn()
+        self.home.start_rest()
+        bench = self.home.bench
+        guest.root.setX(bench.seat_x(-self.home.facing))
+        guest.start_rest(bench, automatic=True)
+        guest.advance_rest(.26, guest.rest_area())
+        self.desk.local_guests[guest] = 0.
+        self.desk.next_local_visit = math.inf
+
+        self.desk.local_visit_tick()
+        self.assertEqual(guest.mode, "rest")
+        self.assertIn(guest, bench.occupants.values())
+        guest.rest_until = 0.
+        guest.tick()
+        self.assertEqual(guest.mode, "rise")
+        self.desk.local_visit_tick()
+        self.assertEqual(guest.mode, "rise")
+        guest.advance_rest(.26, guest.rest_area())
+        self.desk.local_visit_tick()
+        self.assertEqual(guest.mode, "exit")
+        self.assertEqual(list(bench.occupants.values()), [self.home])
+
+    def test_dismissed_sitter_stands_and_walks_to_edge_without_being_clipped(self):
+        self.desk.set_local_visits(True)
+        guest = self.spawn()
+        # The default offscreen Qt display is narrow enough for the original
+        # edge viewport to reach the middle. Use a wider desktop here.
+        area = QRect(0, 0, 1920, 1080)
+        guest.display = SimpleNamespace(availableGeometry=lambda: area)
+        guest.root.setX(area.center().x() + 30)
+        guest.start_rest()
+        guest.advance_rest(.26, area)
+        bench = guest.bench
+        seated_x = guest.root.x()
+
+        guest.sendHome.emit()
+        guest.sendHome.emit()
+        self.assertEqual(guest.mode, "rise")
+        self.assertFalse(guest.acceptDrops())
+        self.assertIn(guest, bench.occupants.values())
+        self.assertEqual(guest.root.x(), seated_x)
+        guest.advance_rest(.26, area)
+        self.assertEqual(guest.mode, "exit")
+        self.assertFalse(bench.occupants)
+        for _ in range(5):
+            self.assertTrue(guest.rect().contains(guest.origin.toPoint()))
+            self.assertFalse(visible_region(guest.frame, guest.size()).isEmpty())
+            previous_x = guest.root.x()
+            guest.advance_crossing(.04)
+            self.assertAlmostEqual(guest.root.x()-previous_x, guest.rig.walk_speed*.04)
+        guest.root.setX(area.right() + 1 + guest.edge_span())
+        guest.advance_crossing(.04)
+        self.assertNotIn(guest, self.desk.local_guests)
+        self.assertTrue(guest.isHidden())
 
     def test_available_guests_share_the_same_dance_clock(self):
         self.desk.set_local_visits(True)

@@ -151,7 +151,7 @@ class RoamingDesktop:
             return
         now = time.monotonic()
         for guest, deadline in tuple(self.local_guests.items()):
-            if (now >= deadline and guest.mode in ("walk", "hover", "rest")
+            if (now >= deadline and guest.mode in ("walk", "hover")
                     and not (guest.menu_open or guest.file_drag_over or guest.file_press is not None)
                     and not any(item.pet is guest for item in self.files.parcels)):
                 self.end_local_visit(guest)
@@ -177,11 +177,11 @@ class RoamingDesktop:
         guest.enter_screen(random.choice((-1, 1)), screen=self.home.display)
 
     def end_local_visit(self, guest):
-        if guest not in self.local_guests or guest.mode == "exit":
+        if guest not in self.local_guests or guest.mode == "exit" or guest.exit_after_rise is not None:
             return
         self.drop_duet(guest)
+        guest.setAcceptDrops(False)
         self.files.guest_left(guest)
-        guest.leave_bench()
 
         def finished():
             if self.local_guests.pop(guest, None) is not None:
