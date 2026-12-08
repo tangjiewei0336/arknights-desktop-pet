@@ -1,0 +1,36 @@
+site_name: 明日方舟桌宠文档
+site_description: 明日方舟桌宠的安装、使用和开发文档
+site_url: https://tangjiewei0336.github.io/arknights-desktop-pet/
+repo_url: https://github.com/tangjiewei0336/arknights-desktop-pet
+repo_name: GitHub 源码
+site_dir: build/pages/site
+
+theme:
+  name: readthedocs
+  locale: zh_CN
+
+nav:
+  - 首页: README.md
+  - 使用手册: manual/guide.html
+  - 开发文档:
+      - 桌宠状态机: 状态机.md
+      - 动作轨道与骨骼绑定: 动作轨道与骨骼绑定.md
+      - 大肥鱼素材与动画: 大肥鱼素材与动画实现.md
+  - 来源与署名:
+      - 参考文献与动作来源: REFERENCES.md
+      - 第三方素材与署名: THIRD_PARTY.md
+
+plugins:
+  - search:
+      lang: [en, zh]
+
+hooks:
+  - packaging/docs_site.py
+
+markdown_extensions:
+  - toc:
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+
+extra_javascript:
+  - path: scripts/mermaid.js
+    type: module
