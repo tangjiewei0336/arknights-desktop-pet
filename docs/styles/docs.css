@@ -1,0 +1,83 @@
+:root {
+  --md-text-font: system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #173f3a;
+  --md-typeset-a-color: #176459;
+  --docs-hero-bg: #edf5ef;
+  --docs-hero-border: #cfe0d5;
+  --docs-hero-ink: #143d37;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #17332f;
+  --md-typeset-a-color: #8ad7bf;
+  --docs-hero-bg: #1c3430;
+  --docs-hero-border: #39544b;
+  --docs-hero-ink: #edf8f1;
+}
+
+.md-typeset .docs-hero {
+  display: grid;
+  grid-template-columns: minmax(14rem, .85fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.1rem, 4vw, 3.2rem);
+  padding: clamp(1.3rem, 4vw, 3.6rem);
+  color: var(--docs-hero-ink);
+  background-image: radial-gradient(circle, var(--docs-hero-border) 1px, transparent 1px);
+  background-color: var(--docs-hero-bg);
+  background-size: 14px 14px;
+  border: 1px solid var(--docs-hero-border);
+  border-radius: .9rem;
+}
+
+.md-typeset .docs-hero h1 {
+  margin: 0 0 .65rem;
+  color: inherit;
+  font-size: clamp(1.8rem, 4vw, 3rem);
+  font-weight: 760;
+  letter-spacing: -.045em;
+  line-height: 1.15;
+}
+
+.md-typeset .docs-hero p {
+  margin: 0 0 .9rem;
+}
+
+.md-typeset .docs-hero .md-button {
+  margin: 0 .35rem .35rem 0;
+  border-radius: .35rem;
+}
+
+.md-typeset .docs-hero-art p,
+.md-typeset .docs-hero-copy p:last-child {
+  margin: 0;
+}
+
+.md-typeset .docs-hero-art img {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 .6rem .72rem #162e322c);
+}
+
+.md-typeset .docs-cards.grid.cards > ul {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: .7rem;
+}
+
+.md-typeset .docs-cards.grid.cards > ul > li {
+  border-radius: .5rem;
+}
+
+@media (max-width: 42rem) {
+  .md-typeset .docs-hero {
+    grid-template-columns: 1fr;
+  }
+
+  .md-typeset .docs-hero-art img {
+    max-width: 23rem;
+    margin-inline: auto;
+  }
+}

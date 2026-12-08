@@ -2,7 +2,6 @@
 from pathlib import Path
 import posixpath
 import re
-from shutil import copyfile
 from urllib.parse import quote
 
 from mkdocs.structure.files import File
@@ -20,10 +19,6 @@ RELATIVE_LINK = re.compile(r"(?<=\]\()[^\s)]+(?=\))")
 def on_files(files, config):
     for source, target in EXTRA_PAGES.items():
         files.append(File.generated(config, target, content=(ROOT / source).read_bytes()))
-
-
-def on_post_build(config):
-    copyfile(ROOT / "packaging/docs_search.js", Path(config.site_dir) / "search/worker.js")
 
 
 def on_page_markdown(markdown, page, config, **kwargs):

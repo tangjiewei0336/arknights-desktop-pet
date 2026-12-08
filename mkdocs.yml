@@ -6,8 +6,30 @@ repo_name: GitHub 源码
 site_dir: build/pages/site
 
 theme:
-  name: readthedocs
-  locale: zh_CN
+  name: material
+  language: zh
+  font: false
+  icon:
+    logo: material/paw
+  features:
+    - navigation.sections
+    - navigation.footer
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: custom
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: 切换深色模式
+    - scheme: slate
+      primary: custom
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: 切换浅色模式
 
 nav:
   - 首页: README.md
@@ -22,14 +44,20 @@ nav:
 
 plugins:
   - search:
-      min_search_length: 2
+      lang: [zh, en]
+      jieba_dict_user: packaging/docs_search_terms.txt
 
 hooks:
   - packaging/docs_site.py
 
 markdown_extensions:
+  - attr_list
+  - md_in_html
   - toc:
       slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+
+extra_css:
+  - styles/docs.css
 
 extra_javascript:
   - path: scripts/mermaid.js
