@@ -22,7 +22,7 @@ nav:
 
 plugins:
   - search:
-      lang: [en, zh]
+      min_search_length: 2
 
 hooks:
   - packaging/docs_site.py
