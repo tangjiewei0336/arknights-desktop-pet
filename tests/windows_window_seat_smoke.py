@@ -27,6 +27,8 @@ class Desktop:
         self.user.WindowFromPoint.restype = wt.HWND
         self.user.GetAncestor.argtypes = [wt.HWND, wt.UINT]
         self.user.GetAncestor.restype = wt.HWND
+        self.user.GetWindow.argtypes = [wt.HWND, wt.UINT]
+        self.user.GetWindow.restype = wt.HWND
         self.user.GetCursorPos.argtypes = [ct.POINTER(wt.POINT)]
         self.user.SetCursorPos.argtypes = [ct.c_int, ct.c_int]
         self.user.mouse_event.argtypes = [wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD, ct.c_size_t]
@@ -107,7 +109,7 @@ def grab(desktop, pet, floor, lift, tolerance):
     raise AssertionError(f"The mouse could not lift the pet from the desktop at y={floor}")
 
 
-def check(pid):
+def check(pid, *, role=None, gpu=False):
     app = QApplication([])
     assert app.platformName() == "windows", "The window seat check needs a Windows desktop"
     screen = app.primaryScreen()
@@ -117,7 +119,7 @@ def check(pid):
     desktop = Desktop()
     cursor = wt.POINT()
     assert desktop.user.GetCursorPos(ct.byref(cursor))
-    role = QSettings("ArknightsDesktopPet", "ArknightsDesktopPet").value("role") or "阿米娅"
+    role = role or QSettings("ArknightsDesktopPet", "ArknightsDesktopPet").value("role") or "阿米娅"
     host = QWidget()
     host.setWindowTitle("Desktop pet window seat test")
     host.setGeometry(area.left() + area.width()//6, area.top() + area.height()//2,
@@ -130,6 +132,13 @@ def check(pid):
         pet = wait_for(lambda: next((w for w, title in desktop.windows(pid).items()
                                      if title == role), None),
                        f"Could not find the visible {role} window in process {pid}", timeout=12)
+        if gpu:
+            def gpu_follows_pet():
+                return any(title.startswith(f"{role} · ") and title != f"{role} · Qt Quick"
+                           and desktop.user.GetWindow(w, 4) == pet and desktop.rect(w) == desktop.rect(pet)
+                           for w, title in desktop.windows(pid).items())
+
+            wait_for(gpu_follows_pet, "The GPU viewport did not align with the pet before dragging")
         QTest.qWait(250)
         edge = desktop.rect(hwnd, frame=True)
         floor = desktop.rect(pet).top()
@@ -162,6 +171,8 @@ def check(pid):
         QTest.qWait(850)
         seat = desktop.rect(pet)
         assert seat.top() < floor - lift, "The pet fell back to the desktop after release"
+        if gpu:
+            wait_for(gpu_follows_pet, "The GPU viewport did not follow the pet into the seat")
 
         host.move(host.pos().x() + 44, host.pos().y() + 60)
         QTest.qWait(50)
@@ -174,12 +185,16 @@ def check(pid):
             return pet in desktop.windows(pid) and offset.manhattanLength() <= tolerance
 
         wait_for(follows_host, "The seated pet did not follow the host window")
+        if gpu:
+            wait_for(gpu_follows_pet, "The GPU viewport did not follow the moved host window")
         host.showMinimized()
         wait_for(lambda: pet in desktop.windows(pid) and abs(desktop.rect(pet).top() - floor) <= tolerance,
                  "The pet did not return to the desktop when the host was minimized")
         x = desktop.rect(pet).x()
         wait_for(lambda: abs(desktop.rect(pet).x() - x) > tolerance,
                  "The pet did not resume walking after landing")
+        if gpu:
+            wait_for(gpu_follows_pet, "The GPU viewport did not follow the pet back onto the desktop")
         print("Drag, edge highlight, seating, host movement, and return to walking passed.")
     finally:
         desktop.button(False)
@@ -192,18 +207,20 @@ def main():
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--exe", type=Path, help="unpacked ArknightsDesktopPet.exe")
     target.add_argument("--pid", type=int, help="already running desktop pet")
+    parser.add_argument("--role", help="role displayed by the pet when it differs from the saved setting")
+    parser.add_argument("--gpu", action="store_true", help="verify the GPU viewport follows the input window")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("this check requires Windows")
     if args.pid:
-        check(args.pid)
+        check(args.pid, role=args.role, gpu=args.gpu)
         return
     exe = args.exe.resolve(strict=True)
     # A hidden build console can otherwise hide the first Qt window.
     startup = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=1)  # SW_SHOWNORMAL
     app = subprocess.Popen([exe], cwd=exe.parent, startupinfo=startup)
     try:
-        check(app.pid)
+        check(app.pid, role=args.role, gpu=args.gpu)
     finally:
         app.terminate()
         app.wait(timeout=15)

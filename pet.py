@@ -17,10 +17,13 @@ from deskpet.network.file_portal import FilePortal
 from deskpet.network.file_hand import draw_packet, packet_rect
 from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
 from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
-from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_region
+from deskpet.animation.rig import (
+    CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_coverage, native_alpha_region,
+)
 from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_pose
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.role_picker import RolePicker
+from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
 from deskpet.desktop.window_edges import HostLayer, reveal_windows_overlay, visible_windows, window_exists
 from deskpet.desktop.window_highlight import WindowHighlight
 from deskpet.desktop.window_descent import WindowDescent
@@ -68,16 +71,18 @@ def visible_region(image, logical_size=None, bounds=None):
     if region is not None:
         return region
 
-    # Fractional scaling needs the full frame so the filter stays aligned.
-    alpha = image.convertToFormat(QImage.Format_Alpha8)
-    alpha.setDevicePixelRatio(1.)
-    alpha.reinterpretAsFormat(QImage.Format_Indexed8)
-    if image.size() != logical_size:
-        # Average coverage, not alpha, so a single faint Retina hair pixel
-        # preserves its logical cell. Extract only one byte per physical pixel.
-        alpha.setColorTable(COVERAGE_COLORS)
-        alpha = alpha.convertToFormat(QImage.Format_Grayscale8).scaled(
-            logical_size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    scaled = image.size() != logical_size
+    alpha = native_alpha_coverage(image) if scaled else None
+    if alpha is None:
+        alpha = image.convertToFormat(QImage.Format_Alpha8)
+        alpha.setDevicePixelRatio(1.)
+        alpha.reinterpretAsFormat(QImage.Format_Indexed8)
+        if scaled:
+            alpha.setColorTable(COVERAGE_COLORS)
+            alpha = alpha.convertToFormat(QImage.Format_Grayscale8)
+    if scaled:
+        # Scale the whole coverage map so the filter stays aligned with the frame.
+        alpha = alpha.scaled(logical_size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         alpha.reinterpretAsFormat(QImage.Format_Indexed8)
     alpha.setColorTable(ALPHA_MASK_COLORS)
     return QRegion(QBitmap.fromImage(alpha, Qt.ThresholdDither))
@@ -213,6 +218,7 @@ class EdgeView(QWidget):
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.origin = QPointF()
         self.frame = QImage()
+        self.gpu_display = PetFrameDisplay.create(self, pet.opacity_percent/100.)
 
     def paintEvent(self, event):
         """将跨屏辅助窗体缓冲中的图像画到桌面。"""
@@ -328,6 +334,7 @@ class Amiya(QWidget):
         self.cross_target = None
         self.wall_attempt = 0
         self.frame = QImage()
+        self.gpu_display = PetFrameDisplay.create(self, self.opacity_percent/100.)
         self.redraw()
         self.last_time = time.monotonic()
         self.timer = FrameTimer(self)
@@ -684,6 +691,8 @@ class Amiya(QWidget):
         if self.owner:
             painted = painted.united(self.name_rect.adjusted(-1, -1, 1, 1))
         self._painted_bounds = painted.intersected(self.rect())
+        if self.gpu_display is not None:
+            self.gpu_display.present(self.frame, self.buttons)
         # Windows layered windows already pass through zero-alpha pixels.
         # Cocoa and X11 need an explicit shape for native pointer routing.
         if self.native_shape:
@@ -1229,9 +1238,11 @@ class Amiya(QWidget):
         self.settings.setValue("opacityPercent", percent)
         for pet in (self, *self.desktop.visitor_pets) if self.desktop else (self,):
             pet.opacity_percent = percent
-            pet.setWindowOpacity(percent/100.)
-            if pet.edge_view:
-                pet.edge_view.setWindowOpacity(percent/100.)
+            for view in (pet, pet.edge_view) if pet.edge_view else (pet,):
+                if view.gpu_display is None:
+                    view.setWindowOpacity(percent/100.)
+                else:
+                    view.gpu_display.set_opacity(percent/100.)
 
     def set_mouse_passthrough(self, enabled):
         self.settings.setValue("mousePassthrough", enabled)
@@ -2134,6 +2145,8 @@ class Amiya(QWidget):
         painter.end()
         if self.native_shape:
             set_visible_shape(widget, visible_region(widget.frame, widget.size()))
+        if widget.gpu_display is not None:
+            widget.gpu_display.present(widget.frame)
         widget.update()
 
     def draw_pair_viewports(self, primary, preview):
@@ -2453,6 +2466,7 @@ def run_desktop(app, role=None):
     with lock:
         from deskpet.network.roaming_ui import RoamingDesktop
         app.setQuitOnLastWindowClosed(False)
+        enable_gpu_display(app)
         pet = Amiya(role)
         desktop = RoamingDesktop(pet)
         app.aboutToQuit.connect(desktop.close)

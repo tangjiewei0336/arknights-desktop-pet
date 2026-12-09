@@ -61,6 +61,7 @@ def load_library():
         ("model_open", ptr, [ct.c_char_p, i, ct.c_char_p, i, ct.POINTER(ct.c_char_p), ct.POINTER(f), i, i]),
         ("model_prepare_atlas", None, [ptr, i]),
         ("model_alpha_mask", None, [ptr, i, ptr, i, i, i, i, i]),
+        ("model_alpha_coverage", None, [ptr, i, ptr, i, i, i]),
         ("model_pose_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_costume_pose", None, [ptr, ct.POINTER(f)]),
         ("model_head_bounds", None, [ptr, ct.POINTER(f)]),
@@ -138,6 +139,18 @@ def native_alpha_region(image, logical_size, bounds, *, hit_test=False):
     load_library().model_alpha_mask(start, stride, int(VoidPtr(mask.bits())), mask.bytesPerLine(),
                                     rect.width(), rect.height(), scale, hit_test)
     return QRegion(QBitmap.fromImage(mask)).translated(rect.topLeft())
+
+
+def native_alpha_coverage(image):
+    """直接从预乘像素提取灰度覆盖率，方便 Qt 按原比例平滑缩放。"""
+    if (image.format() != QImage.Format_RGBA8888_Premultiplied
+            and (sys.byteorder != "little" or image.format() != QImage.Format_ARGB32_Premultiplied)):
+        return None
+    coverage = QImage(image.size(), QImage.Format_Grayscale8)
+    load_library().model_alpha_coverage(int(VoidPtr(image.constBits())), image.bytesPerLine(),
+                                         int(VoidPtr(coverage.bits())), coverage.bytesPerLine(),
+                                         image.width(), image.height())
+    return coverage
 
 
 class Rig:

@@ -217,6 +217,21 @@ class RenderingTest(unittest.TestCase):
                     self.assertEqual(native_alpha_region(image, size, bounds, hit_test=True),
                                      QRegion(QBitmap.fromImage(mask)))
 
+    def test_fractional_mask_matches_qt_for_32_bit_source_frames(self):
+        """覆盖不对齐的扫描行、极淡像素和不同的横纵缩放。"""
+        for dimensions, size in ((QSize(47, 35), QSize(29, 23)), (QSize(1211, 983), QSize(508, 405))):
+            image = QImage(dimensions, QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            for y in range(0, image.height(), 7):
+                for x in range(y % 11, image.width(), 13):
+                    alpha = (1, 2, 7, 8, 127, 255)[(x + y) % 6]
+                    image.setPixel(x, y, alpha << 24)
+            image.setDevicePixelRatio(2.5)
+            reference = visible_region(image.convertToFormat(QImage.Format_Alpha8), size)
+            for source_format in (QImage.Format_ARGB32_Premultiplied, QImage.Format_RGBA8888_Premultiplied):
+                with self.subTest(size=dimensions, source_format=source_format):
+                    self.assertEqual(visible_region(image.convertToFormat(source_format), size), reference)
+
     def test_window_mask_matches_full_frame_with_rotation_and_badge(self):
         """验证不同缩放下实际绘制范围包含旋转角色和访客标签的全部边缘。"""
         pet = Amiya("阿米娅", size=80)

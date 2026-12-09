@@ -2184,6 +2184,18 @@ void model_alpha_mask(const unsigned char *src, int stride, unsigned char *mask,
     }
 }
 
+// Preserve faint pixels through Qt's smooth downsampling. Write the same
+// grayscale values as the coverage palette without an intermediate Alpha8 image.
+void model_alpha_coverage(const unsigned char *src, int srcStride, unsigned char *coverage,
+                          int coverageStride, int width, int height) {
+    for (int y = 0; y < height; ++y) {
+        const unsigned char *row = src + (size_t)y*srcStride;
+        unsigned char *out = coverage + (size_t)y*coverageStride;
+        for (int x = 0; x < width; ++x)
+            out[x] = row[4*x+3] ? 255 : 0;
+    }
+}
+
 // Round dst * (255 - source alpha) / 255 in four independent lanes.
 // The largest intermediate is 255*255 + 128 + 254, still below 65536.
 static inline uint32_t source_over(uint32_t src, uint32_t dst) {
