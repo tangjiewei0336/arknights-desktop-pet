@@ -26,7 +26,7 @@ class WalkingTest(unittest.TestCase):
                 positions = tuple(zip(rig.support()[:2], rig.support(math.pi / 2)[:2]))
                 if previous is not None:
                     for foot, last in zip(positions, previous):
-                        self.assertLess(math.dist(foot, last), 2.1)
+                        self.assertLess(math.dist(foot, last), .024*stride)
                 previous = positions
                 for side, (x, _) in enumerate(positions):
                     offset = math.remainder(phase * gait.cycles - gait.left_midstance - .5 * side, 1.)
@@ -35,4 +35,4 @@ class WalkingTest(unittest.TestCase):
                         # in desktop coordinates over each planted interval.
                         planted[side].append(x + offset * stride)
         for samples_on_floor in planted:
-            self.assertLess(max(samples_on_floor) - min(samples_on_floor), .2)
+            self.assertLess(max(samples_on_floor) - min(samples_on_floor), .0024*stride)

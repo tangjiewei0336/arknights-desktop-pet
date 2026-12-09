@@ -57,7 +57,8 @@ class DragToWindowTest(unittest.TestCase):
             self.pet.update_window_highlight()
             seat, screen, dim = self.overlay.set_target.call_args.args
             self.assertEqual((seat.window_id, screen), (12, self.screen))
-            self.assertEqual((seat.edge_left, seat.edge_right), (self.host.rect.left(), self.host.rect.right()))
+            self.assertAlmostEqual(seat.edge_left, self.host.rect.left())
+            self.assertAlmostEqual(seat.edge_right, self.host.rect.right())
             self.hip_at(self.x, self.y + sign*2)
             self.pet.update_window_highlight()
             bright = self.overlay.set_target.call_args.args[2]

@@ -222,9 +222,6 @@ class EdgeView(QWidget):
 class Amiya(QWidget):
     """封装单个桌宠窗体的移动、输入和动作状态，使用 Rig 采样角色骨骼。"""
 
-    # Keep space around the skeleton origin for ears and swinging arms.
-    window_anchor = QPointF(240, 298)
-
     wallHit = Signal(int)
     sendHome = Signal()
     walkedOut = Signal()
@@ -285,7 +282,6 @@ class Amiya(QWidget):
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setMouseTracking(True)
-        self.resize(480, 370)
         saved = str(self.settings.value("sizePercent", 100))
         self.size_percent = next((v for v in SIZE_OPTIONS.values() if str(v) == saved), 100)
         if size in SIZE_OPTIONS.values():
@@ -601,6 +597,12 @@ class Amiya(QWidget):
         # Qt.ThresholdDither includes alpha values from 128 through 255.
         return self.logical_hit_image().pixel(point) >> 24 >= 128
 
+    def viewport_size(self, area):
+        """留出坐姿、转体及头顶控件的空间，同时把窗体限制在当前屏幕内。"""
+        height = self.rig.standing_height
+        return (min(area.width(), max(480, math.ceil(height*1.7))),
+                min(area.height(), max(370, math.ceil(height+156))))
+
     def redraw(self, refresh_hover_area=False):
         """根据姿态和当前屏幕摆放窗体，绘制角色与覆盖内容并同步命中区域。
 
@@ -610,19 +612,22 @@ class Amiya(QWidget):
             self.effects.clear(self)
             self.draw_crossing()
             return
-        corner = self.root - self.window_anchor
+        area = self.display.availableGeometry()
+        width, height = self.viewport_size(area)
+        self.resize(width, height)
+        anchor = QPointF(width/2., height-72.)
+        corner = self.root - anchor
         if self.portal:
             corner = QPointF(self.portal.corner(self))
         if self.mode in ("held", "fall", "land") or (self.mode == "perch" and self.perch_progress < 1.):
             center = self.rig.flip_center()
             corner += self.basis().map(center) - QPointF(self.facing*center.x(), center.y())
         if self.mode in ("rest", "rise"):
-            corner.setY(self.rest_floor - self.window_anchor.y())
+            corner.setY(self.rest_floor - anchor.y())
             # A nearby occupied bench can shift the new seat away from the
             # starting pose. Keep the full seat in view during the transition.
             corner.setX(clamp(corner.x(), self.bench_rect.right()-self.width(), self.bench_rect.left()))
         if self.mode in ("walk", "hover", "perch", "unperch"):
-            area = self.display.availableGeometry()
             corner.setX(clamp(corner.x(), area.left(), area.right()+1-self.width()))
             corner.setY(clamp(corner.y(), area.top(), area.bottom()+1-self.height()))
         corner = corner.toPoint()
@@ -1976,7 +1981,7 @@ class Amiya(QWidget):
     def edge_span(self):
         """返回角色与访客标签在屏幕边缘完全进出需要的余量。"""
         # Includes long hair, carried weapons and the widest visitor badge.
-        return max(100., 165.*self.size_percent/100)
+        return max(100., self.rig.horizontal_reach*self.rig.scale/DENSITY+24.)
 
     def clear_crossing(self):
         """清除跨屏用的辅助窗体和临时显示目标。"""
@@ -1995,7 +2000,7 @@ class Amiya(QWidget):
 
     def portal_span(self):
         """返回角色走进或走出传送门时需要的完整步行距离。"""
-        return 150.*self.size_percent/100
+        return self.edge_span()
 
     def start_portal_exit(self, direction=None):
         """为离开当前桌面的角色开始传送门动画。"""
@@ -2161,11 +2166,9 @@ class Amiya(QWidget):
         else:
             self.clear_crossing()
 
-    @staticmethod
-    def place_view(widget, area, root):
+    def place_view(self, widget, area, root):
         """在指定屏幕中为跨屏窗体定位，并返回根节点的局部坐标。"""
-        width = min(480, area.width())
-        height = min(370, area.height())
+        width, height = self.viewport_size(area)
         # A guest can start leaving well inside the screen. Follow it with
         # the same viewport until the viewport reaches the screen edge.
         x = round(clamp(root.x()-width/2, area.left(), area.right()+1-width))

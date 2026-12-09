@@ -6,7 +6,7 @@ import unittest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage, QPainter
 
-from deskpet.animation.rig import Rig
+from deskpet.animation.rig import DENSITY, Rig
 
 
 class ContactRigTest(unittest.TestCase):
@@ -40,7 +40,8 @@ class ContactRigTest(unittest.TestCase):
 
         rig.aim_hand(0, target)
 
-        self.assertLess((rig.palm(0)-target).manhattanLength(), .02)
+        error = (rig.palm(0)-target).manhattanLength() * DENSITY / rig.scale
+        self.assertLess(error, .06)
 
     def test_crouch_keeps_both_soles_planted(self):
         """验证下蹲时两只脚的鞋底都保持在地面上。"""

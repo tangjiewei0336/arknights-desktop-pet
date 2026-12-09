@@ -85,7 +85,7 @@ class PerchArrivalTest(unittest.TestCase):
             pet.advance_perch(1/60, 2.)
             current = palm()
             step = current-previous
-            self.assertLess(math.hypot(step.x(), step.y()), 17.)
+            self.assertLess(math.hypot(step.x(), step.y()), .10*pet.rig.standing_height)
             previous = current
 
     def test_shoes_do_not_flip_relative_to_the_shins_during_arrival(self):
@@ -105,5 +105,5 @@ class PerchArrivalTest(unittest.TestCase):
                     pet.advance_perch(1/30, 2.)
                     current = sole_offsets(pet.rig)
                     for a, b in zip(previous, current):
-                        self.assertLess(math.hypot(b.x()-a.x(), b.y()-a.y()), 7.)
+                        self.assertLess(math.hypot(b.x()-a.x(), b.y()-a.y()), .042*pet.rig.standing_height)
                     previous = current
