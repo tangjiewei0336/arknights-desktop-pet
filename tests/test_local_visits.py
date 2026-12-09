@@ -380,7 +380,10 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertEqual(guest.mode, "exit")
         self.assertFalse(bench.occupants)
         for _ in range(5):
-            self.assertTrue(guest.rect().contains(guest.origin.toPoint()))
+            # The Spine origin can be below the floor for an authored rig.
+            # The viewport must follow the departing pet horizontally.
+            self.assertGreaterEqual(guest.origin.x(), 0)
+            self.assertLess(guest.origin.x(), guest.width())
             self.assertFalse(visible_region(guest.frame, guest.size()).isEmpty())
             previous_x = guest.root.x()
             guest.advance_crossing(.04)

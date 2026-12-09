@@ -38,7 +38,7 @@ trap 'rm -rf "$image"' EXIT
 ditto "$bundle" "$image/Arknights Desktop Pet.app"
 ln -sfn /Applications "$image/Applications"
 for attempt in 1 2 3; do
-    if hdiutil create -ov -format UDZO -fs HFS+ -volname "Arknights Desktop Pet" \
+    if hdiutil create -ov -format UDZO -fs APFS -volname "Arknights Desktop Pet" \
         -srcfolder "$image" "dist/Arknights-Desktop-Pet-$version-macOS-universal.dmg"; then
         exit 0
     fi
