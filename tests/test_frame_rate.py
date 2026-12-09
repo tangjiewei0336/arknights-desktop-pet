@@ -1,0 +1,135 @@
+"""Frame pacing, persistence and visit lifecycle checks."""
+import math
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QSettings
+from PySide6.QtNetwork import QTcpSocket
+from PySide6.QtWidgets import QApplication
+
+from deskpet.desktop.frame_rate import FRAME_RATES, FrameClock
+from deskpet.network.roaming_ui import RoamingDesktop
+from pet import Amiya
+
+
+class FrameRateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.settings = QSettings(str(self.folder / "settings.ini"), QSettings.IniFormat)
+        self.enterContext(patch("pet.QSettings", return_value=self.settings))
+
+    def pet(self):
+        pet = Amiya("阿米娅", size=60)
+        self.addCleanup(pet.rig.close)
+        self.addCleanup(pet.close)
+        self.addCleanup(pet.timer.stop)
+        return pet
+
+    def test_fractional_periods_do_not_drift_or_burst_after_a_stall(self):
+        """模拟 Qt 按整数毫秒唤醒，验证长期误差与暂停后的间隔。"""
+        with patch("deskpet.desktop.frame_rate.monotonic") as clock:
+            for fps in FRAME_RATES:
+                with self.subTest(fps=fps):
+                    clock.return_value = 0.
+                    timer = FrameClock(fps)
+                    timer.frame.connect(lambda: None)
+                    timer.start()
+                    for frame in range(1, fps * 4 + 1):
+                        clock.return_value += timer.interval() / 1000
+                        self.assertAlmostEqual(clock.return_value, frame / fps, delta=.001001)
+                        timer.timeout.emit()
+                    clock.return_value += 1.
+                    timer.timeout.emit()
+                    self.assertEqual(timer.interval(), math.ceil(1000 / fps))
+                    timer.stop()
+
+    def test_standalone_rate_survives_restart_and_invalid_settings(self):
+        self.settings.setValue("frameRate", "bad")
+        home = self.pet()
+        self.assertEqual(home.frame_rate, 60)
+        home.set_frame_rate(45)
+        self.assertEqual(home.timer._clock.fps, 45)
+        with self.assertRaises(ValueError):
+            home.set_frame_rate(0)
+        self.settings.sync()
+        self.assertEqual(self.pet().frame_rate, 45)
+        self.assertEqual(self.settings.value("frameRate", type=int), 45)
+
+    def test_rate_follows_home_local_network_and_departing_pets(self):
+        home = Amiya("阿米娅", size=60)
+        desk = RoamingDesktop(home, identity_directory=self.folder)
+        self.addCleanup(desk.close)
+        home.show()
+        home.timer.stop()
+        desk.set_frame_rate(30)
+        self.assertFalse(home.timer.isActive())
+        desk.set_local_visits(True)
+        with patch("deskpet.network.roaming_ui.random.choice", side_effect=lambda values: values[0]):
+            desk.local_visit_tick()
+        local, = desk.local_guests
+        self.assertEqual(local.frame_rate, 30)
+
+        link = desk.net.watch(QTcpSocket())
+        link.live = True
+        link.offer = dict(role="阿米娅", size=60, direction=1)
+        desk.net.incoming.add(link)
+        desk.arrive(link, dict(link.offer, name="访客"))
+        remote = desk.guests[link]
+        self.assertEqual(remote.frame_rate, 30)
+        home.set_frame_rate(90)
+        self.assertEqual((desk.frame_rate, local.frame_rate, remote.frame_rate), (90, 90, 90))
+        desk.leaving.add(desk.guests.pop(link))
+        remote.start_exit(1)
+        local.set_frame_rate(120)
+        self.assertEqual(remote.timer._clock.fps, 120)
+        self.assertFalse(home.timer.isActive())
+        home.enter_screen(0)
+        self.assertIs(home.timer._clock, remote.timer._clock)
+        home.timer.stop()
+        home.start_portal_entry(1)
+        self.assertIs(home.timer._clock, remote.timer._clock)
+        self.assertTrue(home.timer.isActive())
+
+    def test_clock_batches_pets_with_independent_stop_restart_and_rate_changes(self):
+        """同一档只唤醒一次，切档和暂停不影响其余角色，也不重复订阅。"""
+        first, second = self.pet(), self.pet()
+        clock = first.timer._clock
+        self.assertIs(clock, second.timer._clock)
+        frames = []
+        first.timer.timeout.connect(lambda: frames.append(1))
+        second.timer.timeout.connect(lambda: frames.append(2))
+        first.timer.start()
+        clock.frame.emit()
+        self.assertEqual(frames, [1, 2])
+        first.timer.stop()
+        clock.frame.emit()
+        self.assertEqual(frames, [1, 2, 2])
+        second.set_frame_rate(45)
+        clock.frame.emit()
+        second.timer._clock.frame.emit()
+        self.assertEqual(frames, [1, 2, 2, 2])
+        first.timer.start()
+        clock.frame.emit()
+        self.assertEqual(frames[-1], 1)
+
+    def test_walking_speed_tracks_elapsed_time(self):
+        pet = self.pet()
+        pet.timer.stop()
+        with (patch("pet.time.monotonic") as clock, patch.object(pet, "update_hover"),
+              patch.object(pet, "redraw")):
+            for fps in (30, 120):
+                pet.set_frame_rate(fps)
+                initial = pet.root.x()
+                pet.last_time = 0.
+                for frame in range(1, fps // 2 + 1):
+                    clock.return_value = frame / fps
+                    pet.tick()
+                self.assertAlmostEqual(pet.root.x() - initial, pet.rig.walk_speed / 2)

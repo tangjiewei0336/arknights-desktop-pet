@@ -1,0 +1,275 @@
+"""Shared, non-modal settings for the pet and the system tray."""
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QCursor, QPainter, QPen
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLineEdit,
+    QMessageBox, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+)
+
+from deskpet.animation.music import FOOTWORK_MOVES, REAR_MOVES, REFERENCE_MOVES, SOFT_MOVES, STAGE_MOVES
+from deskpet.desktop import autostart
+from deskpet.desktop.frame_rate import FRAME_RATES
+from deskpet.network.file_widgets import DIALOG_STYLE, TrustPanel, label
+
+
+STYLE = DIALOG_STYLE + """
+QDialog, QTabWidget::pane, QScrollArea, QWidget#page {background: #19262d; border: none;}
+QTabWidget::tab-bar {alignment: left;}
+QTabBar::tab {background: #19262d; color: #adc1c8; padding: 10px 18px;
+              border-bottom: 2px solid #344850; font-size: 15px;}
+QTabBar::tab:selected {color: #85e7df; border-color: #85e7df; font-weight: bold;}
+QTabBar::tab:hover {background: #22343b;}
+QLabel#muted {color: #adc1c8;}
+QLabel#status, QLabel#section {color: #85e7df;}
+QLabel#empty, QListWidget {background: #21323b; border: 1px solid #354951; border-radius: 8px;}
+QLabel#empty {color: #adc1c8; padding: 16px;}
+QLineEdit, QComboBox {background: #283c45; color: #eff6f8; border: 1px solid #425a64;
+                      border-radius: 6px; padding: 6px 10px; font-size: 14px;}
+QComboBox::drop-down {border: none; width: 26px;}
+QComboBox QAbstractItemView {color: #eff6f8; background: #21323b; selection-background-color: #32565b;}
+QComboBox:focus, QLineEdit:focus {border-color: #81e1dc;}
+QListWidget {padding: 2px; font-size: 13px;}
+QListWidget::item {padding: 5px;}
+QListWidget::item:selected {background: #32565b; color: white;}
+QListWidget::item:disabled {color: #9db5bb;}
+QPushButton {font-size: 14px;}
+QPushButton:disabled, QPushButton#accept:disabled, QComboBox:disabled {
+    background: #223139; color: #92a2a5; border: 1px solid #3a494d;}
+"""
+
+
+class Switch(QCheckBox):
+    """保留复选框的键盘操作和辅助功能，用滑块显示状态。"""
+
+    def __init__(self, checked, callback):
+        super().__init__()
+        self.setFixedSize(42, 26)
+        self.setChecked(checked)
+        self.clicked.connect(callback)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        if not self.isEnabled():
+            painter.setOpacity(.5)
+        painter.setPen(QPen(QColor("#eff6f8"), 1) if self.hasFocus() else Qt.NoPen)
+        painter.setBrush(QColor("#81e1dc" if self.isChecked() else "#51646c"))
+        painter.drawRoundedRect(1, 2, 40, 22, 11, 11)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#16353b" if self.isChecked() else "#eff6f8"))
+        painter.drawEllipse(22 if self.isChecked() else 4, 5, 16, 16)
+        painter.end()
+
+
+def row(layout, title, control, detail=None):
+    """把标签和说明放在左边，键盘可操作的控件放在右边。"""
+    line = QHBoxLayout()
+    text = QVBoxLayout()
+    text.setSpacing(3)
+    caption = label(title, layout.parentWidget(), 15)
+    caption.setBuddy(control)
+    control.setAccessibleName(title)
+    text.addWidget(caption)
+    if detail is not None:
+        detail.setObjectName("muted")
+        text.addWidget(detail)
+    line.addLayout(text, 1)
+    line.addWidget(control)
+    layout.addLayout(line)
+
+
+class ChoiceBox(QComboBox):
+    """自绘深色下拉箭头，滚动页面时不意外切换选项。"""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor("#b2cdd0" if self.isEnabled() else "#657980"), 1.6, Qt.SolidLine, Qt.RoundCap))
+        x, y = self.width()-16, self.height()//2
+        painter.drawLine(x-4, y-2, x, y+2)
+        painter.drawLine(x, y+2, x+4, y-2)
+        painter.end()
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+def choice(options, value, apply):
+    """先显示当前值，避免初始化时写入配置。"""
+    box = ChoiceBox()
+    box.setMinimumWidth(176)
+    for title, data in options:
+        box.addItem(title, data)
+        if data == value:
+            box.setCurrentIndex(box.count()-1)
+    box.currentIndexChanged.connect(lambda index: apply(box.itemData(index)))
+    return box
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, home, sizes):
+        """设置页独立于透明桌宠窗体，切换标签无需重建连接。"""
+        super().__init__()
+        self.home = home
+        self.desk = home.desktop
+        self.setWindowTitle("明日方舟桌宠 · 设置")
+        self.setStyleSheet(STYLE)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 10, 16, 12)
+        self.tabs = QTabWidget(self)
+        layout.addWidget(self.tabs)
+        self.general_page(sizes)
+        if self.desk:
+            self.network_page()
+            self.tabs.currentChanged.connect(self.refresh)
+        self.refresh()
+        # Window and action state may change while this non-modal window remains open.
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(1000)
+        screen = QApplication.screenAt(QCursor.pos()) or home.display
+        area = screen.availableGeometry()
+        self.resize(min(540, area.width()), min(518, area.height()-46))
+        self.move(area.center() - self.rect().center())
+
+    def page(self, title):
+        """用滚动区兼容低分辨率屏幕、较大字体和多个在线设备。"""
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        page = QWidget()
+        page.setObjectName("page")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(10, 16, 10, 10)
+        layout.setSpacing(12)
+        scroll.setWidget(page)
+        self.tabs.addTab(scroll, title)
+        return layout
+
+    def general_page(self, sizes):
+        home = self.home
+        layout = self.page("常规")
+
+        def section(title):
+            heading = label(title, self, 14, True)
+            heading.setObjectName("section")
+            layout.addWidget(heading)
+
+        section("角色与动作")
+        self.role = QPushButton()
+        self.role.setMinimumWidth(176)
+        self.role.setAutoDefault(False)
+        self.role.clicked.connect(self.pick_role)
+        row(layout, "切换干员", self.role)
+        options = [(f"{name}（{size}%）", size) for name, size in sizes.items()]
+        self.sizes = choice(options, home.size_percent, self.change_size)
+        row(layout, "人物大小", self.sizes)
+        faces = [("随互动变化", None), ("自然", 0), ("微笑", 1), ("紧张", 2), ("闭眼", 3),
+                 ("专注", 8), ("惊讶", 9)]
+        self.faces = choice(faces, home.face_override, home.set_face_override)
+        row(layout, "表情", self.faces)
+        moves = ("自动编舞", *REFERENCE_MOVES, *SOFT_MOVES, *REAR_MOVES, *STAGE_MOVES,
+                 *FOOTWORK_MOVES, "应援跳", "交替挥手", "轻轻摇头", "点步摆臂", "乐句转身")
+        self.moves = choice(((name, name) for name in moves), home.dance_choice,
+                            lambda value: setattr(home, "dance_choice", value))
+        row(layout, "舞步", self.moves)
+        layout.addSpacing(4)
+        section("显示与运行")
+        self.opacity = choice(((f"{value}% 不透明", value) for value in range(100, 19, -10)),
+                              home.opacity_percent, home.set_character_opacity)
+        row(layout, "人物透明度", self.opacity)
+        self.passthrough = Switch(home.mouse_passthrough, home.set_mouse_passthrough)
+        row(layout, "鼠标穿透", self.passthrough, label("隐藏媒体控制，从菜单栏或托盘恢复", self, 12))
+        self.fps = choice(((f"{rate} FPS", rate) for rate in FRAME_RATES), home.frame_rate, home.set_frame_rate)
+        row(layout, "最高渲染帧率", self.fps, label("适用于本机桌宠和所有访客", self, 12))
+        self.seating = Switch(home.window_seating_enabled, home.set_window_seating_enabled)
+        row(layout, "允许坐上窗沿", self.seating)
+        if self.desk:
+            self.pet_limit = choice(((f"{limit} 人", limit) for limit in self.desk.PET_LIMITS),
+                                    self.desk.desktop_pet_limit, self.desk.set_desktop_pet_limit)
+            row(layout, "桌面人数上限", self.pet_limit, label("局域网来访和送件优先，单机访客会让位", self, 12))
+            self.visits = Switch(self.desk.local_visit_timer.isActive(), self.desk.set_local_visits)
+            row(layout, "单机随机串门", self.visits)
+        self.startup = Switch(False, self.set_startup)
+        try:
+            self.startup.setChecked(autostart.is_enabled())
+        except (OSError, ValueError) as error:
+            self.startup.setEnabled(False)
+            self.startup.setToolTip(str(error))
+        row(layout, "开机启动" if self.startup.isEnabled() else "开机启动（无法读取）", self.startup)
+        layout.addStretch()
+
+    def change_size(self, value):
+        """离窗或穿屏动作开始时可能已有打开的下拉框。"""
+        if self.home.descent is None and not self.home.pointer_locked():
+            self.home.interactionStarted.emit()
+            self.home.set_character_size(value)
+        elif self.sizes.currentData() != self.home.size_percent:
+            self.sizes.setCurrentIndex(self.sizes.findData(self.home.size_percent))
+
+    def pick_role(self):
+        """选择器关闭后立即显示新角色。"""
+        if self.home.pointer_locked():
+            return
+        self.home.interactionStarted.emit()
+        self.home.show_role_picker()
+        if self.home.role_picker:
+            self.home.role_picker.finished.connect(self.refresh)
+
+    def set_startup(self, enabled):
+        """系统拒绝更改时恢复开关状态。"""
+        try:
+            autostart.set_enabled(enabled)
+        except (OSError, ValueError) as error:
+            self.startup.setChecked(not enabled)
+            QMessageBox.warning(self, "无法更改开机启动", str(error))
+
+    def network_page(self):
+        layout = self.page("局域网与互信")
+        self.network = Switch(bool(self.desk.net.identity), self.toggle_network)
+        self.discovered = label("", self, 12)
+        row(layout, "开启局域网穿屏", self.network, self.discovered)
+        self.name = QLineEdit(self.desk.net.name)
+        self.name.setPlaceholderText("最多 32 个字符")
+        self.name.setMaxLength(32)
+        self.name.setMinimumWidth(220)
+        self.name.editingFinished.connect(self.save_name)
+        self.finished.connect(self.save_name)
+        row(layout, "我的名字", self.name)
+        files = self.desk.files
+        self.trust = TrustPanel(files.trust, self.desk.net, files.pairing)
+        self.trust.changed.connect(files.check_authorizations)
+        layout.addWidget(self.trust)
+        layout.addStretch()
+
+    def save_name(self):
+        if self.name.text() != self.desk.net.name:
+            self.desk.set_name(self.name.text())
+            self.name.setText(self.desk.net.name)
+
+    def toggle_network(self, enabled):
+        self.desk.set_enabled(enabled)
+        self.refresh()
+
+    def show_network(self):
+        if self.tabs.currentIndex() == 1:
+            self.refresh()
+        else:
+            self.tabs.setCurrentIndex(1)
+
+    def refresh(self):
+        """只刷新正在查看的页面，不覆盖正在输入的名字。"""
+        if self.tabs.currentIndex() == 0:
+            self.passthrough.setChecked(self.home.mouse_passthrough)
+            self.role.setText(self.home.rig.name + "…")
+            self.role.setEnabled(self.home.can_switch_role and not self.home.pointer_locked())
+            self.sizes.setEnabled(self.home.descent is None and not self.home.pointer_locked())
+        else:
+            net = self.desk.net
+            self.network.setChecked(bool(net.identity))
+            self.discovered.setText(f"已发现 {len(net.destinations())} 台电脑" if net.identity else "已关闭")
+            self.trust.refresh()

@@ -38,6 +38,8 @@ description: 明日方舟桌宠的动作脚本、策略执行器和底层动画�
 | [`high_five`](actions/high_five.md) | 两位 | 接近搭档，在共同触点击掌。 | [high_five.py](../../deskpet/animation/actions/high_five.py) |
 | [`drag`](actions/drag.md) | 两位 | 抓住搭档的脚踝拖行，可保持抓持，等待用户结束。 | [drag.py](../../deskpet/animation/actions/drag.py) |
 | [`carry`](actions/carry.md) | 两位 | 把搭档扛在肩上，移动后放下。 | [carry.py](../../deskpet/animation/actions/carry.py) |
+| `hand_run` | 两位 | 牵起搭档的手跑一段，减速后松手。用 `hand_run()` 调用。 | [hand_run.py](../../deskpet/animation/actions/hand_run.py) |
+| `broom_ride` | 两位，至少一位是予愿安洁莉娜 | 安洁莉娜和搭档同乘原版扫帚。用 `broom_ride()` 调用。 | [broom_ride.py](../../deskpet/animation/actions/broom_ride.py) |
 | [`pickup`](actions/pickup.md) | 一位 | 拿回自己掉下的文件包或板夹。 | [pickup.py](../../deskpet/animation/actions/pickup.py) |
 
 [文件格式](format.md) · [控制流程](flow.md) · [判断条件](conditions.md)

@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -13,7 +14,7 @@ from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
 from pet import Amiya, visible_region
-from deskpet.animation.rig import CHEST, DENSITY, Rig, ROOT
+from deskpet.animation.rig import CHEST, DENSITY, Rig, ROOT, native_alpha_region
 from deskpet.animation.roster import ROSTER
 
 
@@ -22,6 +23,22 @@ class RenderingTest(unittest.TestCase):
     def setUpClass(cls):
         """创建渲染、命中和透明窗口测试所用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_character_scale_applies_to_each_desktop_size(self):
+        """验证两位角色的站姿、坐姿和步幅在三档体型下同比缩小。"""
+        for name in ("水灯心", "星极"):
+            with patch.dict(ROSTER, {name: replace(ROSTER[name], visual_scale=1.)}):
+                original = Rig(name)
+            self.addCleanup(original.close)
+            rig = Rig(name)
+            self.addCleanup(rig.close)
+            for factor in (1., .8, .6):
+                with self.subTest(name=name, factor=factor):
+                    original.set_scale(factor)
+                    rig.set_scale(factor)
+                    self.assertAlmostEqual(rig.standing_height, original.standing_height*.95)
+                    self.assertAlmostEqual(rig.seated_height, original.seated_height*.95)
+                    self.assertAlmostEqual(rig.walk_speed, original.walk_speed*.95)
 
     def test_trimmed_mesh_cannot_read_atlas_gutters(self):
         """验证裁剪后的网格不会采样到图集块之间的边距。"""
@@ -174,6 +191,47 @@ class RenderingTest(unittest.TestCase):
         region = visible_region(image, QSize(3, 2))
         self.assertEqual([(x, y) for x in range(3) for y in range(2)
                           if region.contains(QPoint(x, y))], [(1, 1)])
+
+    def test_packed_visible_mask_matches_qt_across_byte_and_row_boundaries(self):
+        """验证局部遮罩的行距、末字节以及 Retina 的四种亚像素位置。"""
+        size = QSize(49, 27)
+        for scale in (1, 2):
+            for width in (1, 7, 8, 9, 31, 32, 33):
+                with self.subTest(scale=scale, width=width):
+                    bounds = QRect(5, 3, width, 21)
+                    image = QImage(size*scale, QImage.Format_ARGB32_Premultiplied)
+                    image.setDevicePixelRatio(scale)
+                    image.fill(Qt.transparent)
+                    for y in range(bounds.top(), bounds.bottom()+1):
+                        for x in range(bounds.left(), bounds.right()+1):
+                            if (x+3*y) % 5 < 2 or x == bounds.right():
+                                alpha = (1, 33, 127, 128, 255)[(3*x+y) % 5]
+                                image.setPixel(x*scale+y%scale, y*scale+(y//2)%scale, alpha << 24)
+                    # Alpha8 takes the original full-frame Qt coverage path.
+                    reference = visible_region(image.convertToFormat(QImage.Format_Alpha8), size)
+                    self.assertEqual(visible_region(image, size), reference)
+                    self.assertEqual(visible_region(image, size, bounds), reference)
+                    logical = image.scaled(size, Qt.IgnoreAspectRatio, Qt.FastTransformation)
+                    mask = logical.createAlphaMask(Qt.ThresholdDither)
+                    mask.setDevicePixelRatio(1.)
+                    self.assertEqual(native_alpha_region(image, size, bounds, hit_test=True),
+                                     QRegion(QBitmap.fromImage(mask)))
+
+    def test_window_mask_matches_full_frame_with_rotation_and_badge(self):
+        """验证不同缩放下实际绘制范围包含旋转角色和访客标签的全部边缘。"""
+        pet = Amiya("阿米娅", size=80)
+        self.addCleanup(pet.rig.close)
+        self.addCleanup(pet.close)
+        pet.timer.stop()
+        pet.native_shape = True
+        for ratio in (1., 1.25, 1.5, 2.):
+            pet.devicePixelRatioF = lambda: ratio
+            for facing, angle, owner in ((-1, .43, "访客"), (1, -.25, "")):
+                with self.subTest(ratio=ratio, facing=facing, owner=owner):
+                    pet.facing, pet.angle, pet.owner = facing, angle, owner
+                    pet.redraw()
+                    alpha = pet.frame.convertToFormat(QImage.Format_Alpha8)
+                    self.assertEqual(pet.mask(), visible_region(alpha, pet.size()))
 
     def test_layered_window_damage_and_hit_testing_match_full_frame(self):
         """验证局部刷新后的像素与命中结果和完整重绘一致。"""

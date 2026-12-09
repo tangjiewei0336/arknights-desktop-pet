@@ -16,7 +16,7 @@ from deskpet.network.file_transfer import FileTransfer, MAX_FILES, MAX_FILE_SIZE
 from deskpet.network.device_pairing import DevicePairing
 from deskpet.network.file_trust import TrustedDevices
 from deskpet.desktop.window_edges import HostLayer
-from deskpet.network.file_widgets import DevicePicker, FileShelf, PairInvitation, TrustList
+from deskpet.network.file_widgets import DevicePicker, FileShelf, PairInvitation
 
 
 @dataclass(eq=False)
@@ -61,7 +61,6 @@ class FileCourier(QObject):
         self.trust_timer.setInterval(1000)
         self.trust_timer.timeout.connect(self.expire_trust)
         self.eligible = set()
-        self.trust_dialog = None
         self.parcels = []
         self.fallen_packets = {}
         self.last_position = time.monotonic()
@@ -351,7 +350,7 @@ class FileCourier(QObject):
             return
         devices = self.devices()
         if not devices:
-            self.tip("双方开启局域网穿屏，再到「设置 → 文件传输信任」选择对方电脑并申请互信。")
+            self.tip("双方开启局域网穿屏，再到「设置 → 局域网与互信」选择对方电脑并申请互信。")
             return
         if len(devices) == 1 and item.picker is None:
             self.send(item, devices[0][0])
@@ -449,23 +448,6 @@ class FileCourier(QObject):
             dialog, self.invitation = self.invitation, None
             dialog.close()
             dialog.deleteLater()
-
-    def add_trust_menu(self, menu):
-        """在设置菜单中注册文件传输信任的管理入口。"""
-        menu.addAction("文件传输信任…", self.show_trust_list)
-
-    def show_trust_list(self):
-        """打开或激活信任管理窗口。"""
-        if self.trust_dialog is None:
-            dialog = TrustList(self.trust, self.net, self.pairing)
-            dialog.changed.connect(self.check_authorizations)
-            self.trust_dialog = dialog
-            def closed():
-                """清空信任管理器对已关闭窗口的引用。"""
-                self.trust_dialog = None
-                dialog.deleteLater()
-            dialog.finished.connect(closed)
-        self.show_dialog(self.trust_dialog, self.desk.home)
 
     def started(self, job, peer, outgoing):
         """收到接收任务启动信号时，将对应浮条切换到接收状态。"""
@@ -705,8 +687,6 @@ class FileCourier(QObject):
 
     def close(self):
         """关闭文件与互信功能，回收暂存浮条和掉落物窗体。"""
-        if self.trust_dialog:
-            self.trust_dialog.close()
         self.stop_network()
         for item in tuple(self.parcels):
             self.remove(item)

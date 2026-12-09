@@ -12,11 +12,15 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QContextMenuEvent, QMouseEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
+from deskpet.animation.actions._base import ease
+from deskpet.animation.actions._running import foot_sample
 from deskpet.animation.contacts import world_anchor
 from deskpet.animation.music import Rhythm
 from deskpet.animation.policy import validate_policy
+from deskpet.animation.rig import CHEST
 from deskpet.network.roaming_ui import RoamingDesktop
 from pet import Amiya, visible_region
 
@@ -54,11 +58,9 @@ class LocalVisitsTest(unittest.TestCase):
 
     def test_accessible_from_settings_and_arrivals_respect_five_pet_limit(self):
         """验证设置入口可以启用单机访客，且桌面同时最多容纳五名角色。"""
-        menu = QMenu()
-        self.home.add_pet_settings(menu)
-        toggle = next(action for action in menu.actions() if action.text() == "单机随机串门")
+        toggle = self.home.show_settings().visits
         self.assertFalse(toggle.isChecked())
-        toggle.trigger()
+        toggle.click()
         self.assertTrue(self.settings.value("localVisitsEnabled", False, type=bool))
         guests = [self.spawn() for _ in range(4)]
         self.assertFalse(self.desk.net.identity)
@@ -67,21 +69,36 @@ class LocalVisitsTest(unittest.TestCase):
             self.assertIs(guest.display, self.home.display)
             self.assertEqual(guest.owner, guest.rig.name)
             self.assertFalse(guest.name_rect.isEmpty())
-        self.assertFalse(self.desk.net.has_visitor_room("remote-peer"))
+        self.assertFalse(self.desk.has_local_visitor_room())
         self.desk.next_local_visit = 0.
         self.desk.local_visit_tick()
         self.assertEqual(len(self.desk.visitor_pets), 4)
 
-        toggle.trigger()
+        toggle.click()
         self.assertFalse(self.desk.local_visit_timer.isActive())
         self.assertTrue(all(guest.mode == "exit" for guest in guests))
-        self.assertFalse(self.desk.net.has_visitor_room())
+        self.assertFalse(self.desk.has_local_visitor_room())
         leaving = guests[0]
         area = leaving.display.availableGeometry()
         edge = area.right() + 1 if leaving.facing > 0 else area.left()
         leaving.root.setX(edge + leaving.facing * leaving.edge_span())
         leaving.advance_crossing(.04)
-        self.assertTrue(self.desk.net.has_visitor_room())
+        self.assertTrue(self.desk.has_local_visitor_room())
+
+    def test_population_setting_trims_only_the_excess_local_visitors(self):
+        dialog = self.home.show_settings()
+        self.assertEqual(dialog.pet_limit.currentData(), 5)
+        self.assertEqual([dialog.pet_limit.itemData(i) for i in range(dialog.pet_limit.count())], list(range(3, 11)))
+        dialog.visits.click()
+        guests = [self.spawn() for _ in range(4)]
+        dialog.pet_limit.setCurrentIndex(dialog.pet_limit.findData(3))
+        self.assertEqual(self.settings.value("desktopPetLimit", type=int), 3)
+        self.assertEqual(sum(guest.exit_direction is not None for guest in guests), 2)
+        self.desk.make_room_for_remote_guests()
+        self.assertEqual(sum(guest.exit_direction is not None for guest in guests), 2)
+        self.assertFalse(self.desk.has_local_visitor_room())
+        dialog.pet_limit.setCurrentIndex(dialog.pet_limit.findData(10))
+        self.assertTrue(self.desk.has_local_visitor_room())
 
     def test_held_file_stays_local_and_passes_back_on_dismissal(self):
         """验证单机访客的文件只在本机暂存，送走访客时文件交还主角。"""
@@ -145,6 +162,85 @@ class LocalVisitsTest(unittest.TestCase):
         self.desk.local_visit_tick()
         self.assertEqual(guest.mode, "exit")
         self.assertEqual(list(bench.occupants.values()), [self.home])
+
+    def test_expiry_and_walkout_both_allow_media_hover(self):
+        """访客在悬停时到期或离场途中再次悬停，都能操作完整的媒体按钮。"""
+        self.desk.set_local_visits(True)
+        guest = self.spawn()
+        guest.switch_role("缪尔赛思")
+        guest.root.setX(guest.display.availableGeometry().center().x()-80)
+        guest.redraw()
+        self.desk.next_local_visit = math.inf
+        self.desk.local_guests[guest] = 0.
+
+        def hover(point, frames):
+            with patch("pet.QCursor.pos", return_value=point):
+                for _ in range(frames):
+                    guest.last_time -= .035
+                    guest.tick()
+
+        outside = QPoint(-10000, -10000)
+        for departing in (False, True):
+            with self.subTest(departing=departing):
+                position = QPointF(guest.root)
+                chest = guest.origin + guest.basis().map(guest.rig.grip_point(CHEST, 0))
+                hover(guest.mapToGlobal(chest.toPoint()), 24)
+                self.desk.local_visit_tick()
+                self.assertEqual(guest.mode, "hover")
+                self.assertAlmostEqual(guest.root.x(), position.x())
+                self.assertTrue(all(button.isVisible() for button in guest.buttons))
+                with patch("pet.send_media", return_value=None) as send:
+                    for i, button in enumerate(guest.buttons):
+                        hover(guest.mapToGlobal(button.geometry().center()), 12)
+                        self.assertTrue(button.isVisible())
+                        QTest.mouseClick(button, Qt.LeftButton)
+                        send.assert_called_with(i, guest)
+                hover(outside, 14)
+                if not departing:
+                    self.desk.local_visit_tick()
+                    guest.timer.stop()
+                self.assertEqual(guest.mode, "exit")
+                self.assertLess(guest.facing, 0)
+                self.assertTrue(all(button.isHidden() for button in guest.buttons))
+        self.assertLess(guest.root.x(), position.x())
+
+    def test_grab_during_walkout_lands_then_finishes_once(self):
+        """离场中可直接按住访客拖动，落地后沿原方向完成离场并释放名额。"""
+        self.desk.set_local_visits(True)
+        guest = self.spawn()
+        guest.switch_role("缪尔赛思")
+        area = guest.display.availableGeometry()
+        guest.root.setX(area.center().x()+80)
+        guest.sendHome.emit()
+        guest.timer.stop()
+        guest.advance_crossing(.04)
+        point = guest.origin + guest.basis().map(guest.rig.grip_point(CHEST, 0))
+        self.assertTrue(guest.input_contains(point.toPoint()))
+        QTest.mousePress(guest, Qt.LeftButton, pos=point.toPoint())
+        self.assertEqual(guest.mode, "held")
+        self.assertIs(guest.mouseGrabber(), guest)
+        guest.sendHome.emit()
+        self.assertEqual(guest.mode, "held")
+        target = guest.mapToGlobal(point.toPoint()) - QPoint(180, 100)
+        with patch("pet.QCursor.pos", return_value=target):
+            guest.last_time -= .035
+            guest.tick()
+            self.assertLess(guest.root.x(), area.center().x())
+            self.assertLess(guest.root.y(), area.bottom()-60)
+            QTest.mouseRelease(guest, Qt.LeftButton, pos=guest.mapFromGlobal(target))
+        self.assertIsNone(guest.mouseGrabber())
+        self.assertEqual(guest.mode, "fall")
+        with patch("pet.QCursor.pos", return_value=QPoint(-10000, -10000)):
+            for _ in range(80):
+                guest.last_time -= .035
+                guest.tick()
+                if guest.mode == "exit":
+                    break
+            self.assertEqual((guest.mode, guest.facing), ("exit", 1))
+            guest.root.setX(area.right()+guest.edge_span()+1)
+            guest.tick()
+        self.assertTrue(guest.isHidden())
+        self.assertNotIn(guest, self.desk.local_guests)
 
     def test_adjacent_benches_keep_a_gap_during_resize_and_rise(self):
         """验证相邻板凳在体型变化和起身时保持间隔。"""
@@ -317,15 +413,43 @@ class LocalVisitsTest(unittest.TestCase):
         guest.redraw()
         return guest
 
+    def test_context_menu_separates_single_and_group_operations(self):
+        guest = self.pair_on_desktop("予愿安洁莉娜")
+        layout = []
+
+        class Menu(QMenu):
+            def exec(self, pos):
+                layout[:] = [(action.text(), action.isEnabled(), action.isSeparator())
+                             for action in self.actions()]
+
+        def inspect():
+            with patch("pet.QMenu", Menu):
+                self.home.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
+            return [text for text, _, _ in layout]
+
+        texts = inspect()
+        solo, group = texts.index("单人操作"), texts.index("多人操作")
+        self.assertFalse(layout[solo][1])
+        self.assertFalse(layout[group][1])
+        self.assertTrue(layout[group-1][2])
+        self.assertLess(texts.index("单手招呼"), group)
+        self.assertGreater(texts.index("一起坐安洁莉娜的魔法扫帚"), group)
+        self.assertTrue(layout[texts.index("设置")-1][2])
+        guest.hide()
+        self.assertNotIn("多人操作", inspect())
+
     def test_pair_actions_maintain_contact_and_return_to_walk(self):
         """验证双人接触动作保持锚点约束，完成后双方能继续走路。"""
         guest = self.pair_on_desktop()
         for mode in ("drag", "carry"):
             with self.subTest(mode=mode):
+                center = self.home.display.availableGeometry().center().x()
+                self.home.root.setX(center-40.)
+                guest.root.setX(center+45.)
                 self.assertTrue(self.desk.start_pair_contact(self.home, mode, guest))
                 pair = self.desk.pair_contact
                 checked = 0
-                for _ in range(190):
+                for _ in range(math.ceil((pair.travel_time+5.)/.04)):
                     self.desk.advance_pair_contact(guest, .04)
                     self.desk.advance_pair_contact(self.home, .04)
                     if self.desk.pair_contact is None:
@@ -344,6 +468,53 @@ class LocalVisitsTest(unittest.TestCase):
                 self.assertIsNone(self.desk.pair_contact)
                 self.assertEqual((self.home.mode, guest.mode), ("walk", "walk"))
 
+    def test_hand_run_and_broom_ride_are_playable_and_release_both_pets(self):
+        actor = self.home
+        guest = self.pair_on_desktop("予愿安洁莉娜")
+        center = actor.display.availableGeometry().center().x()
+        for action in ("hand_run", "broom_ride"):
+            with self.subTest(action=action):
+                actor.root.setX(center-40.)
+                guest.root.setX(center+45.)
+                self.assertTrue(self.desk.run_policy(f"{action}()", actor, guest))
+                pair = self.desk.pair_contact
+                samples = 0
+                planted, airborne = 0, 0
+                for _ in range(420):
+                    self.desk.advance_pair_contact(actor, .025)
+                    if self.desk.pair_contact is None:
+                        break
+                    t = pair.elapsed-pair.approach_time
+                    if action == "hand_run" and .32 < t < .25+pair.duration:
+                        a, b = (world_anchor(pet, "hand", hand) for pet, hand in zip(pair.pets, pair.hands))
+                        self.assertLess((a-b).manhattanLength(), 7.)
+                        samples += 1
+                        running = t-.27
+                        transition = min(.29, .24*pair.duration)
+                        if transition < running < pair.duration-transition:
+                            phase = pair.distance*ease(running/pair.duration)/pair.stride
+                            lifts = [foot_sample(phase+.5*side, pair.stride, actor.rig.standing_height)[1]
+                                     for side in (0, 1)]
+                            soles = [actor.root+actor.basis().map(actor.rig.sole_point(side)) for side in (0, 1)]
+                            for lift, sole in zip(lifts, soles):
+                                if lift == 0.:
+                                    self.assertAlmostEqual(sole.y(), pair.floor, delta=1.5)
+                                    planted += 1
+                            if min(lifts) > 2.:
+                                self.assertTrue(all(sole.y() < pair.floor-1. for sole in soles))
+                                airborne += 1
+                    if action == "broom_ride" and .65 < t < .61+pair.flight_time:
+                        self.assertIs(pair.pilot, guest)
+                        self.assertLess(actor.root.y(), pair.floor-20.)
+                        samples += 1
+                self.assertGreater(samples, 6)
+                if action == "hand_run":
+                    self.assertGreater(planted, 6)
+                    self.assertGreater(airborne, 1)
+                self.desk.advance_policy()
+                self.assertEqual(self.desk.policy_status, "completed")
+                self.assertEqual((actor.mode, guest.mode), ("walk", "walk"))
+
     def test_mon3tr_drags_face_up_by_one_ankle_on_both_sides(self):
         """验证 Mon3tr 在两种朝向下都能被拖住一只脚踝，且脸朝上。"""
         actor, guest = self.home, self.pair_on_desktop("Mon3tr")
@@ -357,7 +528,7 @@ class LocalVisitsTest(unittest.TestCase):
                 pair = self.desk.pair_contact
                 checked = 0
                 with patch.object(actor.rig, "crouch", wraps=actor.rig.crouch) as crouch:
-                    for _ in range(190):
+                    for _ in range(math.ceil((pair.travel_time+5.)/.04)):
                         self.desk.advance_pair_contact(actor, .04)
                         if self.desk.pair_contact is None:
                             break
@@ -386,7 +557,7 @@ class LocalVisitsTest(unittest.TestCase):
         actor, guest = self.home, self.pair_on_desktop("Mon3tr")
         self.assertTrue(self.desk.run_policy("drag(hold=True)\nnod()", actor, guest))
         pair = self.desk.pair_contact
-        for _ in range(165):
+        for _ in range(math.ceil((pair.travel_time+3.)/.04)):
             self.desk.advance_pair_contact(actor, .04)
         self.assertIs(self.desk.pair_contact, pair)
         self.assertIsNone(pair.release_at)
@@ -435,10 +606,13 @@ class LocalVisitsTest(unittest.TestCase):
             guest.set_character_size(size)
             for action in ("drag", "carry"):
                 with self.subTest(role=role, size=size, action=action):
+                    center = actor.display.availableGeometry().center().x()
+                    actor.root.setX(center-40.)
+                    guest.root.setX(center+45.)
                     self.assertTrue(self.desk.start_pair_contact(actor, action, guest))
                     pair = self.desk.pair_contact
                     sampled = []
-                    for _ in range(190):
+                    for _ in range(math.ceil((pair.travel_time+5.)/.04)):
                         self.desk.advance_pair_contact(actor, .04)
                         if pair.rise is not None and self.desk.pair_contact is not None:
                             sampled.append((pair.rise.elapsed, guest.angle, guest.root.y()))

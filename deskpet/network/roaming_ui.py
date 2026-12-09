@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths, QTimer
 from PySide6.QtGui import QCursor, QIcon
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLineEdit, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QToolTip
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QToolTip
 
 from deskpet import ROOT
 from deskpet.animation.actions import ACTION_HANDLERS
@@ -38,6 +38,9 @@ class RecallButton(QPushButton):
 class RoamingDesktop:
     """协调本机与访客角色的动作、穿屏和文件投递，向策略提供桌面状态。"""
 
+    PET_LIMITS = range(3, 11)
+    DEFAULT_PET_LIMIT = 5
+
     def __init__(self, home, *, identity_directory=None):
         """将管理器挂到本机角色 home 并初始化访客和交互功能。
 
@@ -57,7 +60,9 @@ class RoamingDesktop:
         self.net.role = home.rig.name
         self.guests = {}
         self.local_guests = {}
-        self.net.local_visitor_count = lambda: len(self.local_guests)
+        saved = self.settings.value("desktopPetLimit", self.DEFAULT_PET_LIMIT)
+        self.desktop_pet_limit = next((limit for limit in self.PET_LIMITS if str(limit) == str(saved)),
+                                      self.DEFAULT_PET_LIMIT)
         self.local_visit_timer = QTimer(home)
         self.local_visit_timer.setInterval(1000)
         self.local_visit_timer.timeout.connect(self.local_visit_tick)
@@ -97,34 +102,25 @@ class RoamingDesktop:
         self.tray = QSystemTrayIcon(icon, home)
         self.tray_menu = QMenu()
         self.tray_recall = self.add_recall_action(self.tray_menu)
-        self.tray_settings = self.tray_menu.addMenu("设置")
+        self.tray_passthrough = self.tray_menu.addAction("鼠标穿透")
+        self.tray_passthrough.setCheckable(True)
+        self.tray_passthrough.setChecked(home.mouse_passthrough)
+        self.tray_passthrough.triggered.connect(home.set_mouse_passthrough)
+        self.tray_menu.addAction("设置", home.show_settings)
         self.tray_menu.addAction("退出桌宠", QApplication.quit)
-        self.tray_menu.aboutToShow.connect(self.tray_actions)
-        self.tray_actions()
         self.tray.setContextMenu(self.tray_menu)
         self.tray.setToolTip("明日方舟桌宠")
         self.tray.show()
         self.recall_button = None
         self.tray_watch = None
         if sys.platform.startswith("linux"):
-            self.recall_button = RecallButton(icon, self.recall_home)
+            self.recall_button = RecallButton(icon, self.recall_or_settings)
             self.tray_watch = QTimer(home)
             self.tray_watch.setInterval(1500)
             self.tray_watch.timeout.connect(self.sync_recall_button)
         if self.settings.value("lan/enabled", False, type=bool):
             self.set_enabled(True)
-
-    def add_network_settings(self, menu, *, settings_menu=None):
-        """将穿屏、改名、设备发现状态及互信入口添加到菜单。"""
-        toggle = menu.addAction("开启局域网穿屏")
-        toggle.setCheckable(True)
-        toggle.setChecked(bool(self.net.identity))
-        toggle.triggered.connect(self.set_enabled)
-        rename = menu.addAction("修改我的名字…")
-        rename.triggered.connect(self.edit_name)
-        if self.net.identity:
-            menu.addAction(f"已发现 {len(self.net.destinations())} 台电脑").setEnabled(False)
-        self.files.add_trust_menu(settings_menu if settings_menu is not None else menu)
+        self.sync_recall_button()
 
     def add_recall_action(self, menu):
         """添加召回本机桌宠的操作并返回菜单项。"""
@@ -142,25 +138,21 @@ class RoamingDesktop:
         self.drop_duet(self.home)
         self.home.enter_screen(0)
 
-    def tray_actions(self):
-        """根据当前设置重新构建托盘菜单。"""
-        self.tray_settings.clear()
-        self.add_network_settings(self.tray_settings)
-        self.add_local_visits_action(self.tray_settings)
-        self.home.add_window_seating_action(self.tray_settings)
-        self.home.add_autostart_action(self.tray_settings)
-
     @property
     def visitor_pets(self):
         """返回局域网访客与单机来访角色的合并序列。"""
         return (*self.guests.values(), *self.local_guests)
 
-    def add_local_visits_action(self, menu):
-        """向菜单添加控制单机随机访客的开关。"""
-        action = menu.addAction("单机随机串门")
-        action.setCheckable(True)
-        action.setChecked(self.local_visit_timer.isActive())
-        action.toggled.connect(self.set_local_visits)
+    @property
+    def frame_rate(self):
+        """返回本机桌宠与访客共用的动画帧率。"""
+        return self.home.frame_rate
+
+    def set_frame_rate(self, fps):
+        """同步更新本机、来访和正在离场的角色，并保存本机选择。"""
+        for pet in (self.home, *self.visitor_pets, *self.leaving):
+            pet.timer.set_frame_rate(fps)
+        self.settings.setValue("frameRate", fps)
 
     def set_local_visits(self, enabled):
         """更新单机来访配置，开启或停止随机来访计时。"""
@@ -173,18 +165,47 @@ class RoamingDesktop:
             for guest in tuple(self.local_guests):
                 self.end_local_visit(guest)
 
+    def set_desktop_pet_limit(self, limit):
+        """Set the desktop population target and make room by sending local visitors away."""
+        if type(limit) is not int or limit not in self.PET_LIMITS:
+            raise ValueError("桌面人数可设为 3 至 10")
+        self.desktop_pet_limit = limit
+        self.settings.setValue("desktopPetLimit", limit)
+        self.make_room_for_remote_guests()
+
+    def has_local_visitor_room(self):
+        """Reserve the home pet's place and give accepted remote entries first choice."""
+        visiting_peers = {link.peer for link in self.guests}
+        reserved = len(self.net.pending_visitor_peers()-visiting_peers)
+        occupied = 1+len(self.guests)+len(self.leaving)+reserved+len(self.local_guests)
+        return occupied < self.desktop_pet_limit
+
+    def make_room_for_remote_guests(self):
+        local = [guest for guest in self.local_guests if guest.exit_direction is None]
+        remaining = max(0, self.desktop_pet_limit-1-len(self.guests))
+        excess = len(local)-remaining
+        if excess <= 0:
+            return
+        # Prefer guests already due to leave, without interrupting a visitor
+        # the user is currently holding or using to store a file if possible.
+        local.sort(key=lambda pet: (pet.mode == "held" or pet.menu_open or pet.rig.carrying
+                                    or pet.file_press is not None or pet.file_drag_over,
+                                    self.local_guests[pet]))
+        for guest in local[:excess]:
+            self.end_local_visit(guest)
+
     def local_visit_tick(self):
         """在桌面容量与角色状态允许时生成一个单机来访角色。"""
         if not self.local_visit_timer.isActive():
             return
         now = time.monotonic()
         for guest, deadline in tuple(self.local_guests.items()):
-            if (now >= deadline and guest.mode in ("walk", "hover")
+            if (now >= deadline and guest.mode == "walk"
                     and not (guest.menu_open or guest.file_drag_over or guest.file_press is not None)
                     and not any(item.pet is guest for item in self.files.parcels)):
                 self.end_local_visit(guest)
         if (now < self.next_local_visit or not self.home.isVisible() or self.home.menu_open
-                or self.home.portal or self.home.mode in ("enter", "exit", "cross") or not self.net.has_visitor_room()):
+                or self.home.portal or self.home.mode in ("enter", "exit", "cross") or not self.has_local_visitor_room()):
             return
         self.next_local_visit = now + random.uniform(45., 90.)
         present = {self.home.rig.name, *(pet.rig.name for pet in self.visitor_pets)}
@@ -199,6 +220,7 @@ class RoamingDesktop:
             return
         guest.local_guest = True
         guest.desktop = self
+        guest.timer.set_frame_rate(self.frame_rate)
         self.local_guests[guest] = now + random.uniform(90., 180.)
         guest.sendHome.connect(lambda: self.end_local_visit(guest))
         guest.interactionStarted.connect(lambda: self.drop_duet(guest))
@@ -207,7 +229,7 @@ class RoamingDesktop:
 
     def end_local_visit(self, guest):
         """让单机访客走出当前屏幕，并安排离场后的清理。"""
-        if guest not in self.local_guests or guest.mode == "exit" or guest.exit_after_rise is not None:
+        if guest not in self.local_guests or guest.exit_direction is not None:
             return
         self.interrupt_actions(guest)
         self.drop_duet(guest)
@@ -232,19 +254,17 @@ class RoamingDesktop:
             try:
                 self.net.start()
             except OSError as err:
-                QMessageBox.warning(self.home, "无法开启局域网穿屏", str(err))
+                QMessageBox.warning(self.home.settings_dialog or self.home, "无法开启局域网穿屏", str(err))
                 return
         else:
             self.drop_duet(self.home)
             self.net.stop()
         self.settings.setValue("lan/enabled", bool(enabled))
 
-    def edit_name(self):
-        """显示修改本机公开名称的对话框，并保存有效输入。"""
-        value, ok = QInputDialog.getText(None, "修改我的名字", "访客头顶显示的名字（最多 32 个字符）",
-                                         QLineEdit.Normal, self.net.name)
-        if ok and clean_name(value):
-            name = clean_name(value)
+    def set_name(self, value):
+        """同步访客头顶的公开名称，忽略空白输入和未修改的名字。"""
+        name = clean_name(value)
+        if name and name != self.net.name:
             self.net.rename(name)
             self.settings.setValue("lan/name", name)
 
@@ -467,7 +487,7 @@ class RoamingDesktop:
     def available_for_duet(pet, modes=("walk", "dance")):
         """检查角色是否可见、处于可用状态且没有需要优先处理的交互。"""
         link = getattr(pet, "visit_link", None)
-        return (pet.mode in modes and not pet.rig.carrying and not pet.file_drag_over
+        return (pet.mode in modes and pet.exit_direction is None and not pet.rig.carrying and not pet.file_drag_over
                 and not (pet.desktop and pet in pet.desktop.files.fallen_packets)
                 and not (link and (link.wait_for_handoff or link.closed))
                 and not pet.isHidden() and not pet.menu_open)
@@ -551,11 +571,21 @@ class RoamingDesktop:
 
     def sync_recall_button(self):
         """根据本机出访与托盘可用状态显示或隐藏备用召回按钮。"""
-        needed = bool(self.net.active) and not QSystemTrayIcon.isSystemTrayAvailable()
+        self.tray_passthrough.setChecked(self.home.mouse_passthrough)
+        if self.recall_button is None:
+            return
+        needed = (bool(self.net.active) or self.home.mouse_passthrough) and not QSystemTrayIcon.isSystemTrayAvailable()
+        self.recall_button.setText("召回我的桌宠" if self.net.active else "桌宠设置")
         if needed and self.recall_button.isHidden():
             self.recall_button.showNormal()
         elif not needed:
             self.recall_button.hide()
+
+    def recall_or_settings(self):
+        if self.net.active:
+            self.recall_home()
+        else:
+            self.home.show_settings()
 
     def away_changed(self, away):
         """按出发或返回状态安排跨屏或传送门动画，并更新托盘提示。"""
@@ -597,7 +627,7 @@ class RoamingDesktop:
                 elif self.home.mode in ("portal-enter", "walk", "hover"):
                     if not self.home.timer.isActive():
                         self.home.last_time = time.monotonic()
-                        self.home.timer.start(16)
+                        self.home.timer.start()
                     self.home.reveal_on_desktop()
             elif delivery and self.home.return_portal_x is not None and self.home.isHidden():
                 self.home.start_portal_entry(-self.home.facing, self.home.rig.walk_phase())
@@ -636,6 +666,7 @@ class RoamingDesktop:
             return
         guest.visit_link = link
         guest.desktop = self
+        guest.timer.set_frame_rate(self.frame_rate)
         self.guests[link] = guest
         def visit_wall(direction):
             """保存访客碰墙后的短暂等待时间，并向对端同步移动状态。"""
@@ -653,6 +684,7 @@ class RoamingDesktop:
                                      door=screen.availableGeometry().center().x())
         else:
             guest.enter_screen(data["direction"], **self.net.pose(data))
+        self.make_room_for_remote_guests()
 
     def benches_on(self, screen):
         """返回指定屏幕上供角色使用的长凳。"""
@@ -696,12 +728,11 @@ class RoamingDesktop:
             wall_exit = guest.mode == "walk" and guest.wall_attempt == guest.facing
             replaced = any(other.live and other.peer == link.peer for other in self.net.incoming)
             if self.net.identity and not replaced and (portal_exit or wall_exit):
+                guest.setAcceptDrops(False)
                 self.leaving.add(guest)
-                self.net.departing.add(link)
                 def finished():
                     """在远端访客退出画面后释放窗体和跨屏状态。"""
                     self.leaving.discard(guest)
-                    self.net.departing.discard(link)
                     self.dispose_pet(guest)
                 guest.walkedOut.connect(finished)
                 if portal_exit:
@@ -739,6 +770,8 @@ class RoamingDesktop:
             self.recall_button.hide()
         self.drop_duet(self.home)
         self.home.stop_music()
+        if self.home.settings_dialog is not None:
+            self.home.settings_dialog.close()
         self.files.close()
         self.net.stop()
         for guest in self.local_guests:
@@ -747,6 +780,5 @@ class RoamingDesktop:
         for guest in self.leaving:
             self.dispose_pet(guest)
         self.leaving.clear()
-        self.net.departing.clear()
         self.tray.hide()
         self.dispose_pet(self.home)

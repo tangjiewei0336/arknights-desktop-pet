@@ -1,12 +1,14 @@
 """Spine 3.8 adapter for the default Amiya model."""
 import ctypes as ct
+from functools import lru_cache
 import math
 import os
 import subprocess
 import sys
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QImage, QPainter, QTransform
+from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion, QTransform
+from shiboken6 import VoidPtr
 
 from deskpet import ROOT
 from deskpet.animation.roster import ROSTER
@@ -50,16 +52,21 @@ def library_path():
     return lib
 
 
+@lru_cache(maxsize=1)
 def load_library():
-    """载入原生骨骼库，并为 Python 调用绑定参数和返回类型。"""
+    """在进程内共用一份原生库，避免首次使用窗沿等功能时重新编译。"""
     api = ct.CDLL(str(library_path()))
     ptr, f, i = ct.c_void_p, ct.c_float, ct.c_int
     for name, result, args in [
         ("model_open", ptr, [ct.c_char_p, i, ct.c_char_p, i, ct.POINTER(ct.c_char_p), ct.POINTER(f), i, i]),
         ("model_prepare_atlas", None, [ptr, i]),
+        ("model_alpha_mask", None, [ptr, i, ptr, i, i, i, i, i]),
         ("model_pose_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_costume_pose", None, [ptr, ct.POINTER(f)]),
         ("model_head_bounds", None, [ptr, ct.POINTER(f)]),
+        ("model_action_face", None, [ptr, i]),
+        ("model_set_broom", None, [ptr, f, f]),
+        ("model_broom_grip", i, [ptr, ct.POINTER(i), ct.POINTER(f)]),
         ("model_halo", i, [ptr, i, ct.POINTER(f)]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
@@ -80,6 +87,9 @@ def load_library():
         ("model_seat_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_seat_swing", None, [ptr, f]),
         ("model_hip", None, [ptr, ct.POINTER(f)]),
+        ("model_sole_point", None, [ptr, i, ct.POINTER(f)]),
+        ("model_aim_sole", None, [ptr, i, f, f, f, f]),
+        ("model_sole_support_drop", f, [ptr, i, f, f, f, f, f]),
         ("model_leg_pivot", None, [ptr, i, ct.POINTER(f)]),
         ("model_flip_center", None, [ptr, ct.POINTER(f)]),
         ("model_support", None, [ptr, f, ct.POINTER(f)]),
@@ -108,6 +118,28 @@ def load_library():
     return api
 
 
+def native_alpha_region(image, logical_size, bounds, *, hit_test=False):
+    """从一倍或两倍 ARGB32 帧提取可见或点击区域，其他格式和倍率交给 Qt。"""
+    if image.format() != QImage.Format_ARGB32_Premultiplied or logical_size.isEmpty():
+        return None
+    scale = 1 if image.size() == logical_size else 2
+    if image.size() != logical_size * scale:
+        return None
+    rect = QRect(0, 0, logical_size.width(), logical_size.height())
+    if bounds is not None:
+        rect = rect.intersected(bounds)
+    if rect.isEmpty():
+        return QRegion()
+    mask = QImage(rect.size(), QImage.Format_MonoLSB)
+    mask.setColorTable([0xffffffff, 0xff000000])
+    stride = image.bytesPerLine()
+    # constBits avoids detaching a shared source image just to read its alpha.
+    start = int(VoidPtr(image.constBits())) + scale*(rect.y()*stride + rect.x()*4)
+    load_library().model_alpha_mask(start, stride, int(VoidPtr(mask.bits())), mask.bytesPerLine(),
+                                    rect.width(), rect.height(), scale, hit_test)
+    return QRegion(QBitmap.fromImage(mask)).translated(rect.topLeft())
+
+
 class Rig:
     """封装角色的原生 Spine 模型、局部姿势操作和像素帧缓冲。"""
 
@@ -118,6 +150,8 @@ class Rig:
         """
         self.name = name
         profile = ROSTER[name]
+        self.has_walk_broom = profile.walk_broom
+        self.walk_broom_mix = 0.
         asset = ROOT / "assets" / (profile.motion_asset or profile.asset)
         self.api = load_library()
         texture = QImage(str(asset.with_suffix(".png"))).convertToFormat(QImage.Format_RGBA8888)
@@ -146,6 +180,7 @@ class Rig:
         if bindings:
             self.size, self.base = 1024, QPointF(512, 800)
             self.full_scale = min(1.15, 425 / layout[1], 450 / layout[0])
+        self.full_scale *= profile.visual_scale
         style = (ct.c_float * len(profile.dance))(*profile.dance)
         self.api.model_dance_style(self.handle, style, SCALE/self.full_scale)
         self.seated_reach = self.api.model_seated_height(self.handle)
@@ -203,7 +238,7 @@ class Rig:
         self.seat_bounds = tuple(v * self.scale / DENSITY for v in self.seat_extents)
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, redraw=True):
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, walk_broom=False, redraw=True):
         """推进骨骼一帧，叠加抓取、举手、持物或舞蹈姿态。
 
         dt 以秒计，side 为骨骼侧别，weight 为抓取权重，tilt 使用弧度。
@@ -214,9 +249,15 @@ class Rig:
         dance 依次接受拍数、总混合、脚步、重拍、应援跳与挥手的六项数据。
         tracks、footwork、soft、stage 为参考舞步、步法、轻柔与舞台动作权重。
         quiet 为摇头权重，turn 为转身相位，rear_pose 为背身动作名、循环和转身相位。
+        walk_broom 为真时，有原版扫帚的角色在步行和悬停时显示它。
 
         redraw 为假时可继续修改骨骼再统一绘制。返回舞步抬升的逻辑像素数。
         """
+        show_broom = self.has_walk_broom and walk_broom and not self.carrying
+        if show_broom or self.walk_broom_mix:
+            fade = dt/.15 if dt > 0. else 1.
+            self.walk_broom_mix = min(1., max(0., self.walk_broom_mix+(fade if show_broom else -fade)))
+            self.api.model_set_broom(self.handle, self.walk_broom_mix, 0.)
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face,
                             pose, hands, grip, self.costume is not None, self.clipboard_dropped)
@@ -252,6 +293,23 @@ class Rig:
         factor = self.scale/DENSITY
         rect = QRectF(bounds.topLeft()*factor, bounds.bottomRight()*factor)
         return self.turn_projection.mapRect(rect) if self.turn_projection else rect
+
+    def set_action_face(self, face):
+        self.api.model_action_face(self.handle, face)
+
+    def set_broom(self, visibility, extension=0.):
+        # A staged broom ride controls its own fade and shaft extension.
+        self.walk_broom_mix = 0.
+        self.api.model_set_broom(self.handle, visibility, extension)
+
+    def broom_grip(self):
+        """Find a forward, reachable grip on the visible shaft."""
+        side = ct.c_int()
+        xyz = (ct.c_float * 3)()
+        if self.api.model_broom_grip(self.handle, ct.byref(side), xyz):
+            scale = self.scale/DENSITY
+            return side.value, QPointF(xyz[0], -xyz[1])*scale, xyz[2]*scale
+        return None
 
     def halo_bounds(self, mode):
         """设置光环模式并返回当前附件的逻辑坐标边界。"""
@@ -360,6 +418,23 @@ class Rig:
     def arm_span(self, side):
         """返回指定一侧手臂的可达长度，单位为逻辑像素。"""
         return self.api.model_arm_span(self.handle, side) * self.scale / DENSITY
+
+    def sole_point(self, side):
+        """Return the model's tread reference in logical rig coordinates."""
+        xy = (ct.c_float * 2)()
+        self.api.model_sole_point(self.handle, side, xy)
+        return QPointF(xy[0], -xy[1])*(self.scale/DENSITY)
+
+    def aim_sole(self, side, target, pitch, weight):
+        """Blend one leg toward a tread position and angle in rig coordinates."""
+        factor = DENSITY/self.scale
+        self.api.model_aim_sole(self.handle, side, target.x()*factor, -target.y()*factor, -pitch, weight)
+
+    def sole_support_drop(self, side, target, pitch, up):
+        """Measure how far the root must lower for the planted tread to reach."""
+        factor = DENSITY/self.scale
+        return self.api.model_sole_support_drop(self.handle, side, target.x()*factor, -target.y()*factor,
+                                                -pitch, up.x(), -up.y())/factor
 
     def aim_hand(self, side, target, weight=1., *, redraw=True):
         """以 side 指定的一侧手臂做 IK，使手掌伸向 target。

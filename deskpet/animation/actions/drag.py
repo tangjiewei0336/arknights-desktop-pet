@@ -4,9 +4,11 @@ import math
 
 from PySide6.QtCore import QPointF, QRect
 from PySide6.QtGui import QTransform
+from PySide6.QtWidgets import QApplication
 
 from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._pair import TransportAction
+from deskpet.animation.actions._route import PairRoute
 from deskpet.animation.contacts import reach_hand, world_anchor
 from deskpet.animation.recovery import DRAG_RISE
 from deskpet.animation.rig import CHEST, LEG
@@ -35,8 +37,33 @@ class Drag(TransportAction):
     def __init__(self, actor, passenger):
         """初始化拖拽动作的倾角与支撑状态。"""
         super().__init__(actor, passenger)
+        front = .48*self.height
+        rear = max(front, .36*self.height+.78*passenger.rig.standing_height)
+        options = []
+        for toward in (self.toward, -self.toward):
+            left, right = (front, rear) if toward > 0 else (rear, front)
+            stage = max(self.area.left()+left, min(self.area.right()-right,
+                        passenger.root.x()-toward*.32*self.height))
+            options.append((PairRoute(self.screen, -toward, stage, front, rear), toward, stage))
+        self.route, self.toward, self.staging_x = max(options, key=lambda option: option[0].distance)
+        self.angle = self.toward*self.passenger_tilt
+        self.distance = self.route.distance
+        self.travel_time = max(.62, self.distance/max(105., actor.rig.walk_speed*1.15))
+        self.can_start = self.distance >= .20*self.height
         self.leg = 0
         self.drag_lean = abs(self.angle)
+
+    def still_available(self):
+        return super().still_available() and self.route.valid(QApplication.screens())
+
+    def draw_transport(self):
+        for pet in self.pets:
+            self.route.draw(pet)
+
+    def release(self, interruptor=None, *, interrupted=False):
+        for pet in self.pets:
+            self.route.restore(pet, QApplication.screens())
+        super().release(interruptor, interrupted=interrupted)
 
     def prepare_passenger(self):
         """在拖拽开始前选定要抓住的乘员脚踝。"""
@@ -57,7 +84,8 @@ class Drag(TransportAction):
         """在接触求解前摆出被拖拽角色的身体和腿部姿态。"""
         passenger = self.passenger
         passenger.rig.step(dt, self.leg, 0., passenger.angle*passenger.facing,
-                           face=passenger.face_override or 2, grip=LEG, redraw=False)
+                           face=passenger.face_override if passenger.face_override is not None else 2,
+                           grip=LEG, redraw=False)
         # Keep the held leg extended and lift just that ankle. The free
         # knee folds toward the chest with a little slack in the boot.
         sway = 4.*math.sin(8.*self.elapsed)

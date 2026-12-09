@@ -60,6 +60,8 @@ class Character:
     elbows: tuple[str, str] = ("", "")
     ankles: tuple[str, str] = ("", "")
     drag_tail_turn: float = -65.
+    walk_broom: bool = False
+    visual_scale: float = 1.
 
     @property
     def hand_sides(self):
@@ -306,6 +308,7 @@ ROSTER = {
         ("F_R_C_Hand_B", "F_L_O_Hand_E2", "F_R_Leg_B", "F_R_Leg_A", "F_R_Leg_C"),
         head="F_Head_A",
         waist="F_Hip",
+        walk_broom=True,
         foreground_dance_arm=True,
         dance=DanceStyle(stance=30., sway=.88, dip=.92, jump=1.04, arm_open=5.),
     ),
@@ -328,6 +331,7 @@ ROSTER = {
         head="F_Face", waist="F_Hip",
         foreground_dance_arm=True,
         dance=DanceStyle(stance=32., sway=.87, dip=.91, jump=.92, arm_open=2., smile=.86, ready_dip=5.),
+        visual_scale=.95,
     ),
     "余": Character(
         "build_char_2026_yu",
@@ -367,6 +371,7 @@ ROSTER = {
         limb("R", palm="Hand_B"),
         foreground_dance_arm=True,
         dance=DanceStyle(stance=29., sway=.88, dip=.92, jump=.94, arm_open=2., smile=.82),
+        visual_scale=.95,
     ),
 }
 

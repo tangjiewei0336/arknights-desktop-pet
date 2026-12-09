@@ -25,8 +25,8 @@ class _MacWindow(ct.Structure):
 @lru_cache(maxsize=1)
 def _mac_reader():
     """绑定原生的 macOS 窗口列表读取接口。"""
-    from deskpet.animation.rig import library_path
-    read = ct.CDLL(str(library_path())).pet_visible_windows
+    from deskpet.animation.rig import load_library
+    read = load_library().pet_visible_windows
     read.argtypes = [ct.POINTER(_MacWindow), ct.c_int]
     read.restype = ct.c_int
     return read
@@ -264,8 +264,8 @@ def visible_windows(wait=False, screen=None):
 @lru_cache(maxsize=1)
 def _mac_layer_api():
     """绑定 macOS 桌宠与宿主窗口同步层级所需的原生接口。"""
-    from deskpet.animation.rig import library_path
-    lib = ct.CDLL(str(library_path()))
+    from deskpet.animation.rig import load_library
+    lib = load_library()
     lib.pet_host_layer.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_int]
     lib.pet_host_layer.restype = ct.c_int
     lib.pet_window_exists.argtypes = [ct.c_uint32]

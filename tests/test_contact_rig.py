@@ -55,6 +55,36 @@ class ContactRigTest(unittest.TestCase):
         for old, current in zip(before, after):
             self.assertAlmostEqual(old, current, delta=.01)
 
+    def test_angelina_grips_the_visible_broom_farther_forward(self):
+        rig = self.rig("予愿安洁莉娜")
+        rig.walk(True)
+        for _ in range(21):
+            rig.set_broom(1.)
+            rig.step(.055, 0, 0., 0., redraw=False)
+            hand, shaft, rise = rig.broom_grip()
+            self.assertGreater(shaft.x()-rig.palm(hand).x(), .02*rig.standing_height)
+            self.assertGreaterEqual(rise, 0.)
+            rig.aim_hand(hand, shaft, redraw=False)
+            self.assertLess((rig.palm(hand)-shaft).manhattanLength(), .5)
+        rig.set_broom(0.)
+        self.assertIsNone(rig.broom_grip())
+
+    def test_angelina_keeps_the_authored_broom_while_walking_and_raising_hands(self):
+        rig = self.rig("予愿安洁莉娜")
+        rig.walk(True)
+        rig.step(.30, 0, 0., 0., walk_broom=True)
+        before = rig.paint_region.right()
+        self.assertEqual(rig.walk_broom_mix, 1.)
+        rig.walk(False)
+        rig.step(.08, 0, 0., 0., hands=.4, walk_broom=True)
+        rig.step(.19, 0, 0., 0., hands=1., walk_broom=True)
+        self.assertEqual(rig.walk_broom_mix, 1.)
+        self.assertGreater(rig.paint_region.right(), before-.15*rig.standing_height)
+        rig.step(.19, 0, 0., 0.)
+        self.assertEqual(rig.walk_broom_mix, 0.)
+        self.assertIsNone(rig.broom_grip())
+        self.assertGreater(before-rig.paint_region.right(), .15*rig.standing_height)
+
     def test_arm_paint_matches_its_bounds_for_spine_and_illustrated_costumes(self):
         """验证 Spine 和自制角色的独立手臂像素都落在所报告的边界内。"""
         for name in ("阿米娅", "大肥鱼"):

@@ -6,18 +6,18 @@ import random
 import sys
 import time
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QStandardPaths, Qt, QTimer, Signal
-from PySide6.QtGui import QActionGroup, QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
+from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QStandardPaths, Qt, Signal
+from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTip, QWidget
 
-from deskpet.desktop import autostart
 from deskpet.animation.operator_effects import OperatorEffects
 from deskpet.desktop.displays import display_neighbor
+from deskpet.desktop.frame_rate import FrameTimer
 from deskpet.network.file_portal import FilePortal
 from deskpet.network.file_hand import draw_packet, packet_rect
 from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
-from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
-from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
+from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
+from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_region
 from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_pose
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.role_picker import RolePicker
@@ -60,12 +60,19 @@ ALPHA_MASK_COLORS = [0xffffffff] + [0xff000000] * 255
 COVERAGE_COLORS = [0xff000000] + [0xffffffff] * 255
 
 
-def visible_region(image, logical_size=None):
-    """从画面的透明度计算可见区域，必要时转换为逻辑像素命中区域。"""
+def visible_region(image, logical_size=None, bounds=None):
+    """按逻辑像素计算可见区域，已知绘制范围 bounds 时可略过透明边距。"""
+    if logical_size is None:
+        logical_size = image.size()
+    region = native_alpha_region(image, logical_size, bounds)
+    if region is not None:
+        return region
+
+    # Fractional scaling needs the full frame so the filter stays aligned.
     alpha = image.convertToFormat(QImage.Format_Alpha8)
     alpha.setDevicePixelRatio(1.)
     alpha.reinterpretAsFormat(QImage.Format_Indexed8)
-    if logical_size is not None and image.size() != logical_size:
+    if image.size() != logical_size:
         # Average coverage, not alpha, so a single faint Retina hair pixel
         # preserves its logical cell. Extract only one byte per physical pixel.
         alpha.setColorTable(COVERAGE_COLORS)
@@ -200,6 +207,7 @@ class EdgeView(QWidget):
         """创建在跨屏期间显示角色另一侧画面的辅助窗体。"""
         super().__init__(None, pet_window_flags() | Qt.WindowTransparentForInput)
         self.pet = pet
+        self.setWindowOpacity(pet.opacity_percent/100.)
         self.setAttribute(Qt.WA_TranslucentBackground)
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
@@ -230,6 +238,11 @@ class Amiya(QWidget):
         """
         super().__init__(None, pet_window_flags())
         self.settings = QSettings("ArknightsDesktopPet", "ArknightsDesktopPet")
+        self.mouse_passthrough = self.settings.value("mousePassthrough", False, type=bool)
+        self.opacity_percent = clamp(self.settings.value("opacityPercent", 100, type=int), 20, 100)
+        self.setWindowFlag(Qt.WindowTransparentForInput, self.mouse_passthrough)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, self.mouse_passthrough)
+        self.setWindowOpacity(self.opacity_percent/100.)
         self._window_seating_enabled = self.settings.value("windowSeatingEnabled", True, type=bool)
         if role is None:
             saved_role = self.settings.value("role", "") if not owner else ""
@@ -241,7 +254,7 @@ class Amiya(QWidget):
         self.desktop = None
         self.file_press = None
         self.file_drag_over = False
-        self.setAcceptDrops(True)
+        self.setAcceptDrops(not self.mouse_passthrough)
         self.music = None
         self.dance_blend = self.dance_steps = self.dance_accent = 0.
         self.dance_phrase = None
@@ -264,7 +277,7 @@ class Amiya(QWidget):
         self.join_after = 0.
         self.next_rest = time.monotonic()+random.uniform(120, 240)
         self.rest_until = None
-        self.exit_after_rise = None
+        self.exit_direction = None
         self.name_rect = QRect()
         self.native_shape = QApplication.platformName() == "cocoa" or sys.platform not in ("darwin", "win32")
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -282,12 +295,13 @@ class Amiya(QWidget):
         self.media_hover_bridge = QRect()
         self.leave_time = 0.
         self._menu_open = False
+        self.settings_dialog = None
         self.role_picker = None
         self.hover_time = self.hands = 0.
         self.buttons = [MediaButton(i, self) for i in range(len(MEDIA_LABELS))]
         for i, button in enumerate(self.buttons):
             button.clicked.connect(lambda checked=False, index=i: self.activate_media(index))
-        self.rig.step(0, 0, 0, 0)
+        self.rig.step(0, 0, 0, 0, walk_broom=True)
         self.display = QApplication.primaryScreen()
         QApplication.instance().screenRemoved.connect(self.display_removed)
         area = self.display.availableGeometry()
@@ -302,7 +316,8 @@ class Amiya(QWidget):
         self.fall_time = self.touch_angle = 0.
         self.air = self.leg_lag = self.leg_rate = 0.
         self.land_time = self.land_strength = self.startle = 0.
-        self.face_override = None
+        face = self.settings.value("faceOverride", -1, type=int) if not owner else -1
+        self.face_override = face if face in (0, 1, 2, 3, 8, 9) else None
         self.angle = self.spin = self.weight = self.grip_speed = 0.
         self.velocity = QPointF()
         self.last_cursor = self.grip_offset = QPointF()
@@ -315,10 +330,22 @@ class Amiya(QWidget):
         self.frame = QImage()
         self.redraw()
         self.last_time = time.monotonic()
-        self.timer = QTimer(self)
-        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer = FrameTimer(self)
         self.timer.timeout.connect(self.tick)
-        self.timer.start(16)
+        self.timer.start()
+
+    @property
+    def frame_rate(self):
+        """返回角色动画的目标帧率。"""
+        return self.timer.frame_rate
+
+    def set_frame_rate(self, fps):
+        """在本机保存帧率，并同步到当前桌面的其他角色。"""
+        if self.desktop is not None:
+            self.desktop.set_frame_rate(fps)
+        else:
+            self.timer.set_frame_rate(fps)
+            self.settings.setValue("frameRate", fps)
 
     def enter_screen(self, direction, phase=0., distance=None, *, screen=None):
         """重置角色的交互状态并进入指定屏幕，可从边缘接续步态。
@@ -333,7 +360,7 @@ class Amiya(QWidget):
         self.descent = None
         self.waiting_for_duet = False
         self.wall_attempt = 0
-        self.exit_after_rise = None
+        self.exit_direction = None
         self.leave_bench()
         self.join_after = 0.
         self.next_rest = time.monotonic()+random.uniform(120, 240)
@@ -360,7 +387,7 @@ class Amiya(QWidget):
         self.last_time = time.monotonic()
         self.redraw()
         self.reveal_on_desktop()
-        self.timer.start(16)
+        self.timer.start()
 
     def reveal_on_desktop(self):
         """在当前桌面重新显示角色，必要时恢复平台的原生窗口状态。"""
@@ -533,6 +560,9 @@ class Amiya(QWidget):
         """提取并缓存角色本体的可点击轮廓。"""
         if self._body_region is not None:
             return self._body_region
+        self._body_region = native_alpha_region(self.frame, self.size(), self._body_bounds, hit_test=True)
+        if self._body_region is not None:
+            return self._body_region
         self._body_region = QRegion()
         if not self._body_bounds.isEmpty():
             image = self.logical_hit_image()
@@ -657,7 +687,7 @@ class Amiya(QWidget):
         # Windows layered windows already pass through zero-alpha pixels.
         # Cocoa and X11 need an explicit shape for native pointer routing.
         if self.native_shape:
-            set_visible_shape(self, visible_region(self.frame, self.size()) | media_region)
+            set_visible_shape(self, visible_region(self.frame, self.size(), self._painted_bounds) | media_region)
             self.update()
         else:
             self.update(previous_bounds.united(self._painted_bounds))
@@ -746,7 +776,7 @@ class Amiya(QWidget):
         """
         region = QRegion()
         self.media_hover_bridge = QRect()
-        if self.mode != "hover" or self.menu_open or self.rig.carrying:
+        if self.mouse_passthrough or self.mode != "hover" or self.menu_open or self.rig.carrying:
             for button in self.buttons:
                 button.hide()
             return region
@@ -825,7 +855,7 @@ class Amiya(QWidget):
 
     def mouseMoveEvent(self, event):
         """更新拖住的角色、文件拖出操作或可坐窗沿的反馈。"""
-        if self.portal or self.mode in ("cross", "exit", "enter"):
+        if self.pointer_locked():
             return
         if self.file_press is not None:
             if not (event.buttons() & Qt.LeftButton):
@@ -849,7 +879,7 @@ class Amiya(QWidget):
 
     def mousePressEvent(self, event):
         """按点击目标处理持物、特效、坐姿起身或抓取角色。"""
-        if event.button() != Qt.LeftButton or self.portal or self.mode in ("cross", "exit", "enter"):
+        if self.mouse_passthrough or event.button() != Qt.LeftButton or self.pointer_locked():
             return
         if self.rig.carrying and self.desktop:
             if self.over_packet(event.position()):
@@ -886,7 +916,7 @@ class Amiya(QWidget):
         self.grip_offset = self.root + self.held_offset() - self.last_cursor
         self.velocity = QPointF()
         self.grip_speed = 0.
-        if self.mode == "walk":
+        if self.mode in ("walk", "exit"):
             self.rig.walk(False)
         self.mode = "held"
         self.startle = .48
@@ -907,7 +937,7 @@ class Amiya(QWidget):
 
     def drop_lifted_files(self, cursor):
         """在角色被提腿达到足够高度或倾角时让手中物件掉落。"""
-        if self.grip != LEG or not self.desktop:
+        if self.grip != LEG or not self.desktop or self.exit_direction is not None:
             return
         has_board = not self.rig.clipboard_dropped and not self.rig.clipboard_image.isNull()
         lifted = self.grab_start is not None and self.grab_start.y()-cursor.y() >= 18*self.size_percent/100
@@ -965,7 +995,8 @@ class Amiya(QWidget):
             elif fallen:
                 replacement.clipboard_dropped = not replacement.clipboard_image.isNull()
             replacement.step(.30 if self.mode in ("rest", "perch") else 0., self.side, self.weight, self.angle*self.facing,
-                             self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip)
+                             self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip,
+                             walk_broom=self.mode == "walk" and not self.rig.carrying)
             self.effects.clear(self)
             self.effects = OperatorEffects()
             previous, self.rig = self.rig, replacement
@@ -1023,15 +1054,20 @@ class Amiya(QWidget):
         picker.finished.connect(finish)
         picker.show()
 
+    def pointer_locked(self):
+        """访客步行离场时仍可交互，跨屏交接和传送门动画期间暂停输入。"""
+        return (self.portal is not None or self.mode in ("cross", "enter")
+                or (self.mode == "exit" and self.exit_direction is None))
+
     def update_hover(self, cursor, dt):
         """根据全局鼠标位置推进停步、举手及离开后的恢复计时。"""
-        if self.mode not in ("walk", "hover"):
+        if self.mouse_passthrough or self.mode not in ("walk", "hover", "exit"):
             return
         local = self.mapFromGlobal(cursor.toPoint())
         over_body = self.input_contains(local)
         if self.rig.carrying and self.desktop:
             over_body |= self.desktop.files.over_shelf(self, cursor.toPoint())
-        if self.mode == "walk":
+        if self.mode != "hover":
             if self.skip_hover:
                 if over_body and not self.menu_open:
                     return
@@ -1056,7 +1092,7 @@ class Amiya(QWidget):
 
     def contextMenuEvent(self, event):
         """按角色状态构建右键动作及设置菜单，并执行选中的操作。"""
-        if self.portal or self.mode in ("cross", "exit", "enter"):
+        if self.mouse_passthrough or self.exit_direction is not None or self.pointer_locked():
             return
         pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
         if pair is not None and pair.action == "drag" and pair.hold:
@@ -1087,36 +1123,46 @@ class Amiya(QWidget):
                     if self.desktop and self.desktop.gesture_available(self, command)]
         self._menu_open = True
         menu = QMenu(self)
+        menu.addAction("单人操作").setEnabled(False)
         rest = menu.addAction("坐下休息")
         flip = menu.addAction("后空翻")
         for action in (rest, flip):
             action.setEnabled(self.mode in ("walk", "hover"))
         policy_actions = {}
-        if partner is not None:
-            for label, command in ((f"拉着{partner.rig.name}走", "drag"),
-                                   (f"把{partner.rig.name}扛上肩", "carry"),
-                                   (f"和{partner.rig.name}击掌", "high_five")):
-                policy = {"op": command, "target": "partner"}
-                if command == "drag":
-                    policy["hold"] = True
-                policy_actions[menu.addAction(label)] = policy
-        load_policy_action = None
         if self.desktop:
             for label, command in gestures:
                 policy = {"op": command}
                 if partner is not None:
                     policy["target"] = "partner"
                 policy_actions[menu.addAction(label)] = policy
+        if not self.owner:
+            self.add_dance_actions(menu)
+        if partner is not None:
+            menu.addSeparator()
+            menu.addAction("多人操作").setEnabled(False)
+            for label, command in ((f"拖拉{partner.rig.name}", "drag"),
+                                   (f"拉着{partner.rig.name}的手跑", "hand_run"),
+                                   (f"把{partner.rig.name}扛上肩", "carry"),
+                                   (f"和{partner.rig.name}击掌", "high_five")):
+                policy = {"op": command, "target": "partner"}
+                if command == "drag":
+                    policy["hold"] = False
+                policy_actions[menu.addAction(label)] = policy
+            from deskpet.animation.actions.broom_ride import ANGELINA
+            if ANGELINA in (self.rig.name, partner.rig.name):
+                policy_actions[menu.addAction("一起坐安洁莉娜的魔法扫帚")] = {"op": "broom_ride", "target": "partner"}
+        load_policy_action = None
+        menu.addSeparator()
+        if self.desktop:
             load_policy_action = menu.addAction("执行动作策略…")
+            menu.addSeparator()
         send_home = None
         if self.owner:
             send_home = menu.addAction("请访客离开" if self.local_guest else "送回主人身边")
         else:
-            self.add_dance_actions(menu)
+            menu.addAction("设置", self.show_settings)
             if self.desktop:
                 self.desktop.add_recall_action(menu)
-            menu.addSeparator()
-            self.add_pet_settings(menu.addMenu("设置"))
             menu.addAction("退出桌宠", QApplication.quit)
         selected = menu.exec(event.globalPos())
         self._menu_open = False
@@ -1148,39 +1194,26 @@ class Amiya(QWidget):
                     label += f" · {state.mood} · {state.section}"
                 menu.addAction(label).setEnabled(False)
 
-    def add_pet_settings(self, menu):
-        """构造本机角色、尺寸、局域网及桌面行为的设置菜单。"""
-        roles = menu.addAction("切换干员…")
-        roles.setEnabled(self.can_switch_role)
-        roles.triggered.connect(self.show_role_picker)
-        sizes = menu.addMenu("人物大小")
-        sizes.setEnabled(self.descent is None)
-        group = QActionGroup(sizes)
-        for label, percent in SIZE_OPTIONS.items():
-            action = sizes.addAction(f"{label}（{percent}%）")
-            group.addAction(action)
-            action.setCheckable(True)
-            action.setChecked(self.size_percent == percent)
-            action.triggered.connect(lambda checked, value=percent: self.set_character_size(value))
-        faces = menu.addMenu("表情")
-        for label, value in (("随互动变化", None), ("微笑", 1), ("紧张", 2), ("闭眼", 3)):
-            action = faces.addAction(label)
-            action.setCheckable(True)
-            action.setChecked(self.face_override == value)
-            action.triggered.connect(lambda checked, face=value: setattr(self, "face_override", face))
-        moves = menu.addMenu("舞步")
-        group = QActionGroup(moves)
-        for name in ("自动编舞", *REFERENCE_MOVES, *SOFT_MOVES, *REAR_MOVES, *STAGE_MOVES, *FOOTWORK_MOVES, "应援跳", "交替挥手", "轻轻摇头", "点步摆臂", "乐句转身"):
-            action = moves.addAction(name)
-            group.addAction(action)
-            action.setCheckable(True)
-            action.setChecked(self.dance_choice == name)
-            action.triggered.connect(lambda checked, move=name: setattr(self, "dance_choice", move))
-        self.add_window_seating_action(menu)
-        if self.desktop:
-            self.desktop.add_local_visits_action(menu)
-            self.desktop.add_network_settings(menu.addMenu("局域网穿屏"), settings_menu=menu)
-        self.add_autostart_action(menu)
+    def show_settings(self, *, network=False):
+        """从桌宠或托盘打开同一设置窗口，出访时也可使用。"""
+        from deskpet.desktop.settings import SettingsDialog
+        if self.settings_dialog is None:
+            dialog = SettingsDialog(self, SIZE_OPTIONS)
+            self.settings_dialog = dialog
+
+            def closed():
+                """关闭时释放设备列表及信号连接。"""
+                self.settings_dialog = None
+                dialog.deleteLater()
+
+            dialog.finished.connect(closed)
+        dialog = self.settings_dialog
+        if network:
+            dialog.show_network()
+        dialog.showNormal()
+        dialog.raise_()
+        dialog.activateWindow()
+        return dialog
 
     @property
     def window_seating_enabled(self):
@@ -1188,12 +1221,41 @@ class Amiya(QWidget):
         home = self.desktop.home if self.desktop else self
         return home._window_seating_enabled
 
-    def add_window_seating_action(self, menu):
-        """将窗沿入座开关添加到菜单。"""
-        action = menu.addAction("允许坐上窗沿")
-        action.setCheckable(True)
-        action.setChecked(self.window_seating_enabled)
-        action.triggered.connect(self.set_window_seating_enabled)
+    def set_face_override(self, face):
+        self.face_override = face
+        self.settings.setValue("faceOverride", -1 if face is None else face)
+
+    def set_character_opacity(self, percent):
+        self.settings.setValue("opacityPercent", percent)
+        for pet in (self, *self.desktop.visitor_pets) if self.desktop else (self,):
+            pet.opacity_percent = percent
+            pet.setWindowOpacity(percent/100.)
+            if pet.edge_view:
+                pet.edge_view.setWindowOpacity(percent/100.)
+
+    def set_mouse_passthrough(self, enabled):
+        self.settings.setValue("mousePassthrough", enabled)
+        for pet in (self, *self.desktop.visitor_pets) if self.desktop else (self,):
+            if pet.mouse_passthrough == enabled:
+                continue
+            pet.cancel_pointer_interaction()
+            pet.file_drag_over = False
+            pet.mouse_passthrough = enabled
+            if pet.mode == "hover":
+                pet.mode = "walk"
+                pet.rig.walk(True)
+            elif pet.mode == "held":
+                pet.leave_window()
+            pet.hands = pet.hover_time = 0.
+            visible = pet.isVisible()
+            pet.setAttribute(Qt.WA_TransparentForMouseEvents, enabled)
+            pet.setWindowFlag(Qt.WindowTransparentForInput, enabled)
+            pet.setAcceptDrops(not enabled)
+            if visible:
+                pet.show()
+            pet.redraw()
+        if self.desktop:
+            self.desktop.sync_recall_button()
 
     def set_window_seating_enabled(self, enabled):
         """保存窗沿入座设置，并处理关闭时的现有窗沿状态。"""
@@ -1207,26 +1269,6 @@ class Amiya(QWidget):
                     pet.leave_window()
                 elif pet.mode == "perch":
                     pet.start_window_descent()
-
-    def add_autostart_action(self, menu):
-        """在系统支持时添加开机启动开关。"""
-        action = menu.addAction("开机启动")
-        action.setCheckable(True)
-        try:
-            action.setChecked(autostart.is_enabled())
-        except (OSError, ValueError) as error:
-            action.setText("开机启动（无法读取）")
-            action.setEnabled(False)
-            action.setToolTip(str(error))
-            return
-        action.triggered.connect(self.set_autostart)
-
-    def set_autostart(self, enabled):
-        """更新系统登录启动项，操作失败时报告原因。"""
-        try:
-            autostart.set_enabled(enabled)
-        except (OSError, ValueError) as error:
-            QMessageBox.warning(self, "无法更改开机启动", str(error))
 
     def stop_music(self):
         """请求系统音频采集线程停止。"""
@@ -1427,7 +1469,7 @@ class Amiya(QWidget):
 
     def drag_window_offer(self, wait=False):
         """在角色拖动点附近查找当下可以坐的窗沿。"""
-        if self.mode != "held" or not self.window_seating_enabled:
+        if self.mode != "held" or self.exit_direction is not None or not self.window_seating_enabled:
             return None
         hip = self.root + self.basis().map(self.rig.hip())
         screen = QApplication.screenAt(hip.toPoint())
@@ -1786,8 +1828,8 @@ class Amiya(QWidget):
             now = time.monotonic()
             self.join_after = now+30
             self.next_rest = now+random.uniform(120, 240)
-            if self.exit_after_rise is not None:
-                self.start_exit(self.exit_after_rise)
+            if self.exit_direction is not None:
+                self.start_exit(self.exit_direction)
 
     def start_flip(self):
         """初始化后空翻的起跳基准、支撑脚和旋转中心。"""
@@ -1990,7 +2032,7 @@ class Amiya(QWidget):
         self.cancel_pointer_interaction()
         self.clear_crossing()
         self.clear_window_highlight()
-        self.exit_after_rise = None
+        self.exit_direction = None
         self.leave_bench()
         self.detach_window()
         self.descent = None
@@ -2005,12 +2047,12 @@ class Amiya(QWidget):
         self.rig.walk(True)
         if phase is not None:
             self.rig.set_walk_phase(phase)
-        self.rig.step(0., self.side, 0., 0.)
+        self.rig.step(0., self.side, 0., 0., walk_broom=True)
         if entering:
             self.root = QPointF(self.portal.x-direction*self.portal_span(), area.bottom()-6+self.ground_offset())
         self.portal_floor_delta = self.root.y()-(area.bottom()-6+self.ground_offset())
         self.last_time = time.monotonic()
-        self.timer.start(16)
+        self.timer.start()
         self.redraw()
         if entering:
             self.reveal_on_desktop()
@@ -2022,7 +2064,7 @@ class Amiya(QWidget):
         portal = self.portal
         # Use the same stride multiplier for the feet and root translation.
         stride_time = dt*1.45
-        self.rig.step(stride_time, self.side, 0., 0., face=self.face_override or 0)
+        self.rig.step(stride_time, self.side, 0., 0., face=self.face_override or 0, walk_broom=True)
         speed = self.rig.walk_speed
         target = portal.x+self.facing*self.portal_span()
         remaining = max(0., self.facing*(target-self.root.x()))
@@ -2057,26 +2099,29 @@ class Amiya(QWidget):
         self.clear_window_highlight()
         self.clear_crossing()
         if self.mode in ("rest", "rise"):
-            self.exit_after_rise = direction
+            self.exit_direction = direction
             if self.mode == "rest":
                 self.start_rise()
             return
-        self.exit_after_rise = None
+        # Only visitors may pause their walk out. The home pet may already
+        # have appeared on the remote desktop when its exit starts.
+        self.exit_direction = direction if self.owner else None
+        self.skip_hover = False
         self.detach_window()
         self.descent = None
         self.mode = "exit"
         self.facing = direction
         self.rig.walk(True)
         self.last_time = time.monotonic()
-        self.timer.start(16)
+        self.timer.start()
         self.redraw()
 
-    def draw_edge_frame(self, widget, origin):
+    def draw_edge_frame(self, widget, origin, *, paired=False):
         """将跨屏中的角色投影并裁剪到给定窗体。"""
         painter = self.begin_frame(widget)
         painter.save()
         painter.translate(origin)
-        painter.scale(self.facing, 1)
+        painter.setTransform(self.basis() if paired else QTransform().scale(self.facing, 1), True)
         self.rig.paint(painter)
         if self.rig.carrying:
             draw_packet(painter, self)
@@ -2090,6 +2135,31 @@ class Amiya(QWidget):
         if self.native_shape:
             set_visible_shape(widget, visible_region(widget.frame, widget.size()))
         widget.update()
+
+    def draw_pair_viewports(self, primary, preview):
+        """Paint both halves of a moving pair member without changing its solver coordinates."""
+        _, area, root = primary
+        self.origin = self.place_view(self, area, root)
+        if self.rig.set_render_density(self.devicePixelRatioF()):
+            self.rig.draw()
+        self._painted_bounds = self._body_bounds = self.rect()
+        self._logical_hit_image = self._body_region = None
+        self._input_extras = QRegion()
+        if self.owner:
+            width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
+            top = self.basis().map(self.silhouette()).boundingRect().top()
+            self.edge_badge = QRect(-width//2, top-25, width, 22)
+            self.name_rect = self.edge_badge.translated(self.origin.toPoint())
+        self.draw_edge_frame(self, self.origin, paired=True)
+        if preview:
+            if self.edge_view is None:
+                self.edge_view = EdgeView(self)
+            _, other, other_root = preview
+            origin = self.place_view(self.edge_view, other, other_root)
+            self.draw_edge_frame(self.edge_view, origin, paired=True)
+            self.edge_view.show()
+        else:
+            self.clear_crossing()
 
     @staticmethod
     def place_view(widget, area, root):
@@ -2108,16 +2178,23 @@ class Amiya(QWidget):
         self.origin = self.place_view(self, area, self.root)
         if self.owner:
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
-            top = self.silhouette().boundingRect().top()
+            silhouette = self.silhouette()
+            top = silhouette.boundingRect().top()
             skill = self.effects.skill_rect(self, QPointF())
             if not skill.isEmpty():
                 top = min(top, math.floor(skill.top()))
             self.edge_badge = QRect(-width//2, top-25, width, 22)
             self.name_rect = self.edge_badge.translated(self.origin.toPoint())
-        # The crossing has no interaction. Keep the last body silhouette for
-        # any file shelf still positioned from the departing pet.
-        self.capture_body_region()
-        self._input_extras = None
+        if self.owner and self.mode == "exit" and self.exit_direction is not None:
+            transform = QTransform().translate(self.origin.x(), self.origin.y()).scale(self.facing, 1)
+            self._body_region = transform.map(silhouette).intersected(self.rect())
+            self._body_bounds = self._body_region.boundingRect()
+            self._logical_hit_image = None
+            self._input_extras = QRegion(self.name_rect).intersected(self.rect())
+        else:
+            # Preserve the last body silhouette for shelves during a handoff.
+            self.capture_body_region()
+            self._input_extras = None
         self._painted_bounds = self.rect()
         self.draw_edge_frame(self, self.origin)
         for button in self.buttons:
@@ -2140,7 +2217,7 @@ class Amiya(QWidget):
     def advance_crossing(self, dt):
         """推进屏幕边缘的进出动画，并在交接结束时更新角色所在屏幕。"""
         area = self.display.availableGeometry()
-        self.rig.step(dt, self.side, 0., 0., face=self.face_override or 0)
+        self.rig.step(dt, self.side, 0., 0., face=self.face_override or 0, walk_broom=True)
         self.root += QPointF(self.facing*self.rig.walk_speed*dt, 0)
         self.root.setY(area.bottom()-6+self.ground_offset())
         side = -self.facing if self.mode == "enter" else self.facing
@@ -2242,7 +2319,7 @@ class Amiya(QWidget):
             error = self.music.error
             self.music = None
             QMessageBox.warning(self, "随音乐起舞", error)
-        if self.mode in ("cross", "enter", "exit"):
+        if self.pointer_locked():
             self.advance_crossing(dt)
             return
         if self.mode == "perch":
@@ -2271,9 +2348,14 @@ class Amiya(QWidget):
             return
         if self.mode == "walk" and self.desktop and self.desktop.files.recover_packet(self, dt, area):
             return
-        if self.mode == "dance" and self.input_contains(self.mapFromGlobal(cursor.toPoint())):
+        if not self.mouse_passthrough and self.mode == "dance" and self.input_contains(self.mapFromGlobal(cursor.toPoint())):
             self.mode = "walk"
         self.update_hover(cursor, dt)
+        if self.exit_direction is not None and self.mode in ("walk", "exit"):
+            self.mode = "exit"
+            self.facing = self.exit_direction
+            self.advance_crossing(dt)
+            return
         policy_active = self.desktop and self.desktop.policy_controls(self)
         if not policy_active and self.desktop and self.desktop.duet_tick(self, dt, now, area):
             return
@@ -2309,7 +2391,8 @@ class Amiya(QWidget):
         pose = self.release_pose(dt)
         self.rig.step(dt, self.side, self.weight, self.angle*self.facing,
                       self.air, self.leg_lag, impact, face, flip=pose,
-                      hands=reach*(1.-self.weight), grip=self.grip)
+                      hands=reach*(1.-self.weight), grip=self.grip,
+                      walk_broom=self.mode in ("walk", "hover"))
         if recovering:
             # In flight the center of mass carries its momentum. On contact
             # it travels along the floor as the body rolls onto its feet.
@@ -2340,7 +2423,11 @@ class Amiya(QWidget):
         else:
             self.root.setY(ground_y)
             stride = self.rig.walk_speed * dt
-            if not holding_local_file and not self.file_drag_over and self.file_press is None:
+            if self.exit_direction is not None:
+                # Landing can switch back to walking in reaction() mid-frame.
+                self.mode = "exit"
+                self.facing = self.exit_direction
+            elif not holding_local_file and not self.file_drag_over and self.file_press is None:
                 if not policy_active and not self.menu_open and self.walk_to_rest(now, area, stride):
                     return
                 self.walk_across_displays(area, stride)

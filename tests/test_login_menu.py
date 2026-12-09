@@ -2,8 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, QSettings, Qt
@@ -12,6 +11,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
 from deskpet.animation.roster import ROSTER
+from deskpet.network.roaming_ui import RoamingDesktop
 from pet import Amiya
 
 
@@ -33,6 +33,7 @@ class LoginMenuTest(unittest.TestCase):
         pet.timer.stop()
         self.addCleanup(lambda: pet.rig.close())
         self.addCleanup(pet.close)
+        self.addCleanup(lambda: pet.settings_dialog and pet.settings_dialog.close())
         return pet
 
     def with_menu(self, pet, select):
@@ -44,20 +45,15 @@ class LoginMenuTest(unittest.TestCase):
         with patch("pet.QMenu", Menu):
             pet.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
 
-    @staticmethod
-    def items(action):
-        """按显示文本建立子菜单的菜单项映射。"""
-        return {item.text(): item for item in action.menu().actions()}
-
     def test_wanqing_from_menu_is_restored_for_owner_only(self):
         """验证本机角色切到万顷后可以恢复，远端访客沿用自己的角色。"""
         self.settings.setValue("role", "已经移除的干员")
         home = self.pet()
         self.assertEqual(home.rig.name, "阿米娅")
         def choose(actions):
-            """从设置子菜单打开角色选择窗口。"""
-            settings = self.items(actions["设置"])
-            settings["切换干员…"].trigger()
+            """从独立设置窗口打开角色选择器。"""
+            actions["设置"].trigger()
+            home.settings_dialog.role.click()
         self.with_menu(home, choose)
         picker = home.role_picker
         self.addCleanup(lambda: home.role_picker and home.role_picker.close())
@@ -80,7 +76,9 @@ class LoginMenuTest(unittest.TestCase):
         self.assertEqual(visitor.rig.name, "塞雷娅")
         def check_guest(actions):
             """检查访客菜单只有允许的动作且不出现设置子菜单。"""
-            self.assertEqual(set(actions), {"坐下休息", "后空翻", "送回主人身边"})
+            self.assertEqual({text for text, action in actions.items() if action.isEnabled() and not action.isSeparator()},
+                             {"坐下休息", "后空翻", "送回主人身边"})
+            self.assertFalse(actions["单人操作"].isEnabled())
             self.assertFalse(any(action.menu() for action in actions.values()))
         self.with_menu(visitor, check_guest)
         self.assertEqual(self.settings.value("role"), "万顷")
@@ -90,11 +88,10 @@ class LoginMenuTest(unittest.TestCase):
         home = self.pet()
         def choose(actions):
             """检查当前舞步选择，并在菜单中切换到背身踏拍。"""
-            settings = self.items(actions["设置"])
-            moves = self.items(settings["舞步"])
-            self.assertTrue(moves["自动编舞"].isChecked())
-            moves["背身踏拍"].trigger()
-            self.assertFalse(moves["自动编舞"].isChecked())
+            actions["设置"].trigger()
+            moves = home.settings_dialog.moves
+            self.assertEqual(moves.currentText(), "自动编舞")
+            moves.setCurrentText("背身踏拍")
         self.with_menu(home, choose)
         self.assertEqual(home.dance_choice, "背身踏拍")
         self.assertIsNone(home.music)
@@ -124,13 +121,15 @@ class LoginMenuTest(unittest.TestCase):
         home = self.pet()
         for enabled in (False, True):
             with (self.subTest(enabled=enabled),
-                  patch("pet.autostart.is_enabled", return_value=enabled),
-                  patch("pet.autostart.set_enabled") as update):
+                  patch("deskpet.desktop.autostart.is_enabled", return_value=enabled),
+                  patch("deskpet.desktop.autostart.set_enabled") as update):
                 def toggle(actions):
                     """核对开机启动菜单的勾选状态，再触发切换。"""
-                    action = self.items(actions["设置"])["开机启动"]
-                    self.assertEqual(action.isChecked(), enabled)
-                    action.trigger()
+                    actions["设置"].trigger()
+                    dialog = home.settings_dialog
+                    self.assertEqual(dialog.startup.isChecked(), enabled)
+                    dialog.startup.click()
+                    dialog.close()
                 self.with_menu(home, toggle)
                 update.assert_called_once_with(not enabled)
 
@@ -138,22 +137,19 @@ class LoginMenuTest(unittest.TestCase):
         """验证窗沿开关由本机和访客共享，重新创建角色后仍能恢复。"""
         home = self.pet()
         visitor = self.pet(owner="访客")
-        host = SimpleNamespace(home=home, visitor_pets=(visitor,))
+        host = RoamingDesktop(home, identity_directory=Path(self.settings.fileName()).parent / "identity")
+        self.addCleanup(host.close)
+        host.local_guests[visitor] = float("inf")
         visitor.desktop = host
         self.assertTrue(home.window_seating_enabled)
         def toggle(actions):
-            """核对动作菜单和设置子菜单的结构，并关闭窗沿入座。"""
-            self.assertEqual({label for label, action in actions.items() if action.menu()}, {"设置"})
-            settings = self.items(actions["设置"])
+            """核对一级动作与独立设置窗口，并关闭窗沿入座。"""
+            self.assertFalse(any(action.menu() for action in actions.values()))
+            actions["设置"].trigger()
             self.assertNotIn("允许坐上窗沿", actions)
             self.assertTrue({"坐下休息", "后空翻", "随音乐起舞", "退出桌宠"} <= actions.keys())
-            action = settings["允许坐上窗沿"]
-            self.assertTrue(action.isChecked())
-            action.trigger()
-        home.desktop = host
-        host.add_recall_action = host.add_network_settings = host.add_local_visits_action = Mock()
-        host.nearby_contact_partner = Mock(return_value=None)
-        host.gesture_available = Mock(return_value=False)
+            self.assertTrue(home.settings_dialog.seating.isChecked())
+            home.settings_dialog.seating.click()
         visitor.mode = "perch"
         with (patch.object(home, "clear_window_highlight") as home_clear,
               patch.object(visitor, "clear_window_highlight") as guest_clear,
@@ -166,5 +162,58 @@ class LoginMenuTest(unittest.TestCase):
         self.assertFalse(visitor.window_seating_enabled)
         restarted = self.pet()
         self.assertFalse(restarted.window_seating_enabled)
-        self.with_menu(restarted, lambda actions: self.items(actions["设置"])["允许坐上窗沿"].trigger())
+        restarted.show_settings().seating.click()
         self.assertTrue(self.pet().window_seating_enabled)
+
+    def test_settings_reuse_live_fps_and_controls(self):
+        """独立窗口可以调整帧率、表情和大小，关闭后重开保留上限。"""
+        home = self.pet(size=100)
+        self.with_menu(home, lambda actions: actions["设置"].trigger())
+        dialog = home.settings_dialog
+        self.assertIs(home.show_settings(), dialog)
+        self.assertFalse(dialog.isModal())
+        self.assertEqual(dialog.fps.currentData(), 60)
+        dialog.fps.setCurrentText("45 FPS")
+        self.assertEqual(home.frame_rate, 45)
+        dialog.sizes.setCurrentIndex(dialog.sizes.findData(80))
+        self.assertEqual(home.size_percent, 80)
+        dialog.faces.setCurrentText("微笑")
+        self.assertEqual(home.face_override, 1)
+        dialog.faces.setCurrentText("随互动变化")
+        self.assertIsNone(home.face_override)
+        dialog.close()
+        self.assertIsNone(home.settings_dialog)
+        self.assertEqual(self.pet().show_settings().fps.currentData(), 45)
+
+    def test_settings_persist_opacity_and_real_input_transparency(self):
+        home = self.pet(size=60)
+        home.show()
+        dialog = home.show_settings()
+        self.assertEqual(dialog.faces.count(), 7)
+        dialog.faces.setCurrentText("惊讶")
+        dialog.opacity.setCurrentIndex(dialog.opacity.findData(60))
+        self.assertAlmostEqual(home.windowOpacity(), .6, delta=.01)
+        dialog.passthrough.click()
+        self.assertTrue(home.isVisible())
+        self.assertTrue(home.windowFlags() & Qt.WindowTransparentForInput)
+        self.assertFalse(home.acceptDrops())
+        home.mode = "hover"
+        home.hover_time = 1.2
+        home.redraw()
+        self.assertFalse(any(button.isVisible() for button in home.buttons))
+        restarted = self.pet()
+        self.assertEqual((restarted.face_override, restarted.opacity_percent), (9, 60))
+        self.assertTrue(restarted.mouse_passthrough)
+        dialog.passthrough.click()
+        self.assertFalse(home.windowFlags() & Qt.WindowTransparentForInput)
+        self.assertTrue(home.acceptDrops())
+
+    def test_autostart_error_restores_switch(self):
+        """开机注册操作失败时，开关应恢复为之前的状态。"""
+        with (patch("deskpet.desktop.autostart.is_enabled", return_value=False),
+              patch("deskpet.desktop.autostart.set_enabled", side_effect=OSError("denied")),
+              patch("deskpet.desktop.settings.QMessageBox.warning") as warning):
+            dialog = self.pet().show_settings()
+            dialog.startup.click()
+            warning.assert_called_once()
+            self.assertFalse(dialog.startup.isChecked())

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 
 from deskpet.network.lan import Roaming
 from deskpet.animation.music import Rhythm
+from deskpet.animation.rig import CHEST
 from pet import Amiya, display_neighbor
 from deskpet.network.roaming_ui import RoamingDesktop
 
@@ -106,22 +107,61 @@ class RoamingTest(unittest.TestCase):
 
     def test_tray_window_seating_switch_applies_to_arriving_guests(self):
         """验证托盘修改的窗沿开关也作用于随后到访的角色。"""
-        self.host.tray_actions()
         groups = {a.text(): a for a in self.host.tray_menu.actions()}
-        self.assertEqual(set(groups), {"召回我的桌宠", "设置", "退出桌宠"})
-        self.assertEqual({text for text, action in groups.items() if action.menu()}, {"设置"})
-        toggle = next(a for a in groups["设置"].menu().actions() if a.text() == "允许坐上窗沿")
+        self.assertEqual(set(groups), {"召回我的桌宠", "鼠标穿透", "设置", "退出桌宠"})
+        self.assertIsNone(groups["设置"].menu())
+        groups["设置"].trigger()
+        dialog = self.host.home.settings_dialog
+        self.assertIs(dialog, self.host.home.show_settings())
+        toggle = dialog.seating
         self.assertTrue(toggle.isChecked())
-        toggle.trigger()
+        toggle.click()
         self.discover_mesh()
         visitor = self.visit()
         self.assertFalse(visitor.window_seating_enabled)
         self.assertTrue(self.owner.home.window_seating_enabled)
-        self.host.tray_actions()
-        toggle = next(a for a in groups["设置"].menu().actions() if a.text() == "允许坐上窗沿")
+        groups["鼠标穿透"].trigger()
+        self.assertTrue(visitor.mouse_passthrough)
+        self.assertFalse(self.owner.home.mouse_passthrough)
+        groups["鼠标穿透"].trigger()
+        self.assertFalse(visitor.mouse_passthrough)
+        groups["设置"].trigger()
+        dialog = self.host.home.settings_dialog
+        self.assertIs(dialog, self.host.home.show_settings())
+        toggle = dialog.seating
         self.assertFalse(toggle.isChecked())
-        toggle.trigger()
+        toggle.click()
         self.assertTrue(visitor.window_seating_enabled)
+
+    def test_settings_network_switch_updates_embedded_trust_and_handles_failure(self):
+        """关闭穿屏仍可管理信任，启动失败时还原开关，重启后显示相同身份。"""
+        desk = self.host
+        peer = self.owner.net.identity
+        local = desk.net.identity
+        desk.files.trust.grant(peer, "同伴")
+        dialog = desk.home.show_settings()
+        dialog.tabs.setCurrentIndex(1)
+        self.assertIs(dialog.trust.window(), dialog)
+        self.assertEqual(dialog.trust.devices.count(), 1)
+        self.assertIn(local, dialog.trust.identity.text())
+        dialog.network.click()
+        self.assertFalse(desk.net.identity)
+        self.assertFalse(dialog.trust.add.isEnabled())
+        self.assertEqual(dialog.trust.devices.count(), 1)
+        with (patch.object(desk.net, "start", side_effect=OSError("占用")),
+              patch("deskpet.network.roaming_ui.QMessageBox.warning") as warning):
+            dialog.network.click()
+            warning.assert_called_once()
+            self.assertFalse(dialog.network.isChecked())
+        start = desk.net.start
+        with patch.object(desk.net, "start", side_effect=lambda: start(QHostAddress.LocalHost, 0)):
+            dialog.network.click()
+        self.assertTrue(dialog.network.isChecked())
+        self.assertIn(local, dialog.trust.identity.text())
+        self.assertTrue(desk.settings.value("lan/enabled", type=bool))
+        dialog.name.setText("新名字")
+        dialog.close()
+        self.assertEqual(desk.net.name, "新名字")
 
     def test_recall_a_dancing_visitor_over_the_visit_connection(self):
         """验证可以通过串门连接召回正在跳舞的访客。"""
@@ -173,7 +213,6 @@ class RoamingTest(unittest.TestCase):
         """验证没有当前串门时，托盘召回仍能恢复隐藏的本机角色。"""
         home = self.owner.home
         home.hide()
-        self.owner.tray_actions()
         self.assertTrue(self.owner.tray_recall.isEnabled())
         self.owner.tray_recall.trigger()
         self.assertTrue(home.isVisible())
@@ -198,13 +237,17 @@ class RoamingTest(unittest.TestCase):
         self.assertTrue(self.host.home.isVisible() and visitor.isVisible())
         self.assertEqual((visitor.rig.name, visitor.size_percent, visitor.owner), ("缪尔赛思", 80, "博士"))
         self.assertFalse(visitor.name_rect.isEmpty())
-        with patch("deskpet.network.roaming_ui.QInputDialog.getText", return_value=("小兔", True)):
-            self.owner.edit_name()
+        settings = self.owner.home.show_settings(network=True)
+        settings.name.setText(" 小兔 ")
+        settings.name.editingFinished.emit()
+        self.assertEqual(settings.name.text(), "小兔")
+        self.assertEqual(self.owner.settings.value("lan/name"), "小兔")
+        self.assertTrue(settings.trust.isVisible())
+        settings.close()
         self.until(lambda: visitor.owner == "小兔")
         with self.choose(self.third), patch("deskpet.network.lan.random.random", return_value=.1):
             self.walk_to_wall(visitor)
             self.until(lambda: self.third.guests and not self.host.guests)
-        self.owner.tray_actions()
         recall = next(a for a in self.owner.tray_menu.actions() if a.text() == "召回我的桌宠")
         self.assertTrue(recall.isEnabled())
         recall.trigger()
@@ -234,6 +277,39 @@ class RoamingTest(unittest.TestCase):
         self.finish_walk(visitor)
         self.assertTrue(home.isHidden() and visitor.isVisible())
         self.assertEqual(visitor.mode, "walk")
+
+    def test_departing_visitor_can_hover_at_edge_and_release_capacity(self):
+        """已断开连接的步行访客可在边缘悬停，离场后收回预留的访客名额。"""
+        self.discover_mesh()
+        guest = self.visit()
+        guest.timer.stop()
+        self.finish_walk(guest)
+        link = guest.visit_link
+        area = guest.display.availableGeometry()
+        guest.root.setX(area.left()+35)
+        guest.wall_attempt = guest.facing = -1
+        link.close()
+        guest.timer.stop()
+        self.assertIn(guest, self.host.leaving)
+        self.assertFalse(guest.acceptDrops())
+        guest.advance_crossing(.04)
+        chest = guest.origin + guest.basis().map(guest.rig.grip_point(CHEST, 0))
+        with patch("pet.QCursor.pos", return_value=guest.mapToGlobal(chest.toPoint())):
+            for _ in range(24):
+                guest.last_time -= .035
+                guest.tick()
+        self.assertEqual(guest.mode, "hover")
+        for button in guest.buttons:
+            self.assertTrue(button.isVisible())
+            self.assertTrue(area.contains(button.rect().translated(button.mapToGlobal(QPoint()))))
+        with patch("pet.QCursor.pos", return_value=QPoint(-10000, -10000)):
+            for _ in range(180):
+                guest.last_time -= .035
+                guest.tick()
+                if guest.isHidden():
+                    break
+        self.assertTrue(guest.isHidden())
+        self.assertNotIn(guest, self.host.leaving)
 
     def test_shared_bench_arrival_expiry_and_recall(self):
         """验证访客可以共坐板凳，并在停留结束或召回时正确离场。"""
@@ -276,25 +352,34 @@ class RoamingTest(unittest.TestCase):
         self.until(lambda: not self.host.guests)
         self.assertEqual(list(bench.occupants.values()), [home])
 
-    def test_four_visitor_reservations_then_reuse(self):
-        """验证本机最多预留四个访客位置，离场后可以复用名额。"""
+    def test_remote_visitors_replace_local_visitors_and_can_exceed_the_target(self):
+        """远端可先入场，让对应数量的单机访客走离。"""
         host = self.host.net
-        visitors = [Roaming(str(i)) for i in range(5)]
+        self.host.set_desktop_pet_limit(3)
+        self.host.set_local_visits(True)
+        for _ in range(2):
+            self.host.next_local_visit = 0.
+            self.host.local_visit_tick()
+        locals_at_capacity = list(self.host.local_guests)
+        self.assertEqual(len(locals_at_capacity), 2)
+        for guest in locals_at_capacity:
+            self.finish_walk(guest)
+            guest.root.setX(guest.display.availableGeometry().center().x())
+            guest.timer.stop()
+        visitors = [Roaming(str(i)) for i in range(9)]
         offer = dict(role="阿米娅", size=60, direction=1)
-        for visitor in visitors:
+        for index, visitor in enumerate(visitors, 1):
             self.addCleanup(visitor.stop)
             visitor.local_networks = lambda: []
             visitor.start(QHostAddress.LocalHost, 0)
             host.announce(QHostAddress.LocalHost, visitor.udp.localPort())
             self.until(lambda: host.identity in visitor.peers)
-        for visitor in visitors:
             visitor.begin_visit(host.identity, offer)
-        self.until(lambda: len(self.host.guests) == 4 and all(v.pending is None for v in visitors))
-        refused, = [v for v in visitors if v.active is None]
-        next(v for v in visitors if v.active).recall()
-        self.until(lambda: len(self.host.guests) == 3)
-        refused.begin_visit(host.identity, offer)
-        self.until(lambda: len(self.host.guests) == 4 and refused.active)
+            self.until(lambda: len(self.host.guests) == index and visitor.active)
+            if index <= 2:
+                self.assertEqual(sum(guest.exit_direction is not None for guest in locals_at_capacity), index)
+        self.assertTrue(all(visitor.active for visitor in visitors))
+        self.assertFalse(self.host.has_local_visitor_room())
 
     def test_one_way_discovery_unicast_and_reciprocal_visits(self):
         """验证单向广播发现可由单播补齐，并允许双方开始串门。"""

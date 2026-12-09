@@ -167,6 +167,10 @@ class TransportAction(PairAction):
     def after_draw(self, weight):
         """在双方重绘后按当前接触权重 weight 更新覆盖层。"""
 
+    def draw_transport(self):
+        self.actor.redraw()
+        self.passenger.redraw()
+
     def request_release(self):
         """从当前站位开始松开接触；靠近阶段收到请求时直接结束。"""
         if self.elapsed is None:
@@ -184,8 +188,7 @@ class TransportAction(PairAction):
         step_grounded(actor, actor.root.x(), dt, False, self.floor, redraw=False)
         moving = self.rise.advance(dt)
         actor.rig.draw()
-        actor.redraw()
-        passenger.redraw()
+        self.draw_transport()
         self.after_draw(0.)
         return moving
 
@@ -226,8 +229,7 @@ class TransportAction(PairAction):
             self.rise = GroundRise.from_pet(passenger, self.floor, self.rise_keys)
             self.rise.advance(0.)
         actor.rig.draw()
-        actor.redraw()
-        passenger.redraw()
+        self.draw_transport()
         self.after_draw(weight)
         return True
 

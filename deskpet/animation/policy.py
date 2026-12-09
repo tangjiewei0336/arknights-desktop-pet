@@ -6,7 +6,7 @@ import math
 MAX_POLICY_BYTES = 16 * 1024
 MAX_REPEAT_COUNT = 16
 MAX_EXPANDED_NODES = 256
-PAIR_ACTIONS = ("drag", "carry", "high_five")
+PAIR_ACTIONS = ("drag", "carry", "high_five", "hand_run", "broom_ride")
 GESTURES = ("nod", "wave")
 ACTIONS = (*GESTURES, *PAIR_ACTIONS, "pickup")
 ACTORS = ("self", "partner", "home")

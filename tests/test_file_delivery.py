@@ -286,8 +286,7 @@ class CourierDeliveryTest(unittest.TestCase):
             try:
                 parcel.shelf.clicked.emit()
                 self.until(paused.is_set)
-                receiver.files.show_trust_list()
-                dialog = receiver.files.trust_dialog
+                dialog = receiver.home.show_settings(network=True).trust
                 dialog.devices.setCurrentRow(0)
                 dialog.revoke.click()
                 self.assertFalse(receiver.files.transport.jobs)
@@ -504,15 +503,34 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(sender.files.parcels, [])
         self.assertTrue(one.is_file() and (self.root/"inbox"/one.name).is_file())
 
-    def send_until_portal_opens(self):
+    def send_until_portal_opens(self, *, full_receiver=False):
         """发起一批文件传输，并等待发送方开始通行传送门。"""
         sender, receiver = self.desk("发件"), self.desk("收件")
+        if full_receiver:
+            receiver.set_desktop_pet_limit(3)
+            receiver.set_local_visits(True)
+            for _ in range(2):
+                receiver.next_local_visit = 0.
+                receiver.local_visit_tick()
+            self.assertEqual(len(receiver.local_guests), 2)
+            for guest in receiver.local_guests:
+                guest.timer.stop()
+                guest.root.setX(guest.display.availableGeometry().center().x())
         path = self.root / "信.txt"
         path.write_bytes(b"delivery")
         self.drop(sender.home, [path])
         sender.files.parcels[0].shelf.clicked.emit()
         self.until(lambda: receiver.guests and receiver.files.parcels[0].state == "received")
         return sender, receiver, next(iter(receiver.guests.values()))
+
+    def test_file_delivery_can_temporarily_exceed_desktop_pet_limit(self):
+        """验证满员时仍接收文件和送件角色，并安排一位单机访客走离。"""
+        _, receiver, courier = self.send_until_portal_opens(full_receiver=True)
+        self.assertEqual(courier.mode, "portal-enter")
+        self.assertEqual(len(receiver.local_guests), 2)
+        self.assertEqual(sum(guest.exit_direction is not None for guest in receiver.local_guests), 1)
+        self.assertIs(receiver.files.parcels[0].pet, courier)
+        self.assertEqual(receiver.files.parcels[0].paths[0].read_bytes(), b"delivery")
 
     def test_unclaimed_files_remain_available_when_courier_returns(self):
         """验证送件角色返回以后尚未领走的文件仍可从接收浮条取出。"""
@@ -648,8 +666,7 @@ class CourierDeliveryTest(unittest.TestCase):
 
         def request(desk, peer):
             """为指定桌面发起互信申请，并等待对端显示邀请。"""
-            desk.files.show_trust_list()
-            dialog = desk.files.trust_dialog
+            dialog = desk.home.show_settings(network=True).trust
             dialog.refresh()
             matched = [dialog.online.item(i) for i in range(dialog.online.count())
                        if dialog.online.item(i).data(Qt.UserRole) == peer.net.identity]
@@ -659,23 +676,20 @@ class CourierDeliveryTest(unittest.TestCase):
             return peer.files.invitation
 
         invitation = request(sender, receiver)
-        sender.files.trust_dialog.close()
-        sender.files.show_trust_list()
-        pending = sender.files.trust_dialog
+        sender.home.settings_dialog.close()
+        pending = sender.home.show_settings(network=True).trust
         self.assertIn("等待对方确认", pending.result.text())
         self.assertFalse(pending.add.isEnabled())
         self.assertFalse(sender.files.trust.entries() or receiver.files.trust.entries())
         self.assertEqual(receiver.files.pairing.incoming.peer, sender.net.identity)
         invitation.allow.click()
         self.until(lambda: sender.files.trust.get(receiver.net.identity))
-        pending.close()
-        sender.files.show_trust_list()
-        dialog = sender.files.trust_dialog
+        sender.home.settings_dialog.close()
+        dialog = sender.home.show_settings(network=True).trust
         self.assertNotIn(receiver.net.identity, [dialog.online.item(i).data(Qt.UserRole) for i in range(dialog.online.count())])
         sender.files.pairing.request(receiver.net.identity)
         self.assertIsNone(sender.files.pairing.outgoing)
-        receiver.files.show_trust_list()
-        controls = receiver.files.trust_dialog
+        controls = receiver.home.show_settings(network=True).trust
         self.assertIsNone(receiver.files.trust.get(other.net.identity))
         reopened = TrustedDevices(QSettings(receiver.settings.fileName(), QSettings.IniFormat), lambda: receiver.net.identity)
         replaced_local = TrustedDevices(receiver.settings, lambda: "a" * 32)

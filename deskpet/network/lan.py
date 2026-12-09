@@ -15,7 +15,7 @@ DISCOVERY_PORT = 45932
 PROTOCOL = "ark-desktop-pet/1"
 TIMEOUT = 9.
 MAX_FRAME = 1024
-MAX_DESKTOP_PETS = 5
+MAX_PENDING_VISITS = 8
 
 
 def clean_name(value):
@@ -133,7 +133,6 @@ class Roaming(QObject):
         self.role = "阿米娅"
         self.file_port = 0
         self.accept_delivery = lambda peer, batch: False
-        self.local_visitor_count = lambda: 0
         self.identity = ""
         self.file_identity = None
         self.peers = {}
@@ -144,7 +143,6 @@ class Roaming(QObject):
         self.return_direction = 0
         self.return_portal = 0
         self.return_pose = {}
-        self.departing = set()
         self.networks = []
         self.udp = QUdpSocket(self)
         self.server = QTcpServer(self)
@@ -241,13 +239,13 @@ class Roaming(QObject):
         """返回本机随发现消息发布的名称、角色和文件服务端口。"""
         return dict(name=self.name, avatar=self.role, files4=self.file_port)
 
-    def has_visitor_room(self, peer=None):
-        """检查是否还能接纳访客，允许已有预留席位的设备复用其名额。"""
-        # Keep the home pet's place while it is visiting another desktop.
-        # Reserve places for ready/show handshakes and animated departures.
-        incoming_peers = {link.peer for link in self.incoming if link.offer}
-        occupied = 1 + len(incoming_peers) + len(self.departing) + self.local_visitor_count()
-        return occupied + (peer not in incoming_peers) <= MAX_DESKTOP_PETS
+    def pending_visitor_peers(self):
+        """Return peers with a validated offer awaiting their entry animation."""
+        return {link.peer for link in self.incoming if link.offer and not link.live}
+
+    def has_handshake_room(self):
+        """Bound unfinished handshakes independently of active visits."""
+        return sum(not link.live for link in self.incoming) < MAX_PENDING_VISITS
 
     def announce(self, address, port, reply=False, **extra):
         """向指定地址发送一条发现广播或带设备信息的单播回复。"""
@@ -299,7 +297,7 @@ class Roaming(QObject):
         """接收新连接，只为允许的局域网来源建立入站串门链路。"""
         while self.server.hasPendingConnections():
             sock = self.server.nextPendingConnection()
-            if not self.identity or len(self.incoming) >= 8 or not self.local(sock.peerAddress()):
+            if not self.identity or not self.has_handshake_room() or not self.local(sock.peerAddress()):
                 sock.abort()
                 sock.deleteLater()
                 continue
@@ -464,7 +462,7 @@ class Roaming(QObject):
                 self.set_link_profile(link, msg)
                 link.deadline = time.monotonic() + TIMEOUT
                 return
-            if kind != "visit" or not link.standby or msg.get("src") != link.peer or len(self.incoming) >= 8:
+            if kind != "visit" or not link.standby or msg.get("src") != link.peer or not self.has_handshake_room():
                 link.close()
                 return
             del self.inviting[link.peer]
@@ -500,9 +498,6 @@ class Roaming(QObject):
                     or msg["role"] not in ROSTER or type(msg.get("size")) is not int
                     or msg["size"] not in (60, 80, 100) or not self.direction(msg)
                     or ("delivery" in msg and (not node_id(msg["delivery"]) or not self.accept_delivery(src, msg["delivery"])))):
-                link.close()
-                return
-            if not self.has_visitor_room(src):
                 link.close()
                 return
             link.peer = src

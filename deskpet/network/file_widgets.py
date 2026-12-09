@@ -208,83 +208,67 @@ class PairInvitation(QDialog):
         deny.setFocus()
 
 
-class TrustList(QDialog):
+class TrustPanel(QWidget):
     changed = Signal()
 
     def __init__(self, trust, net, pairing, parent=None):
-        """创建信任管理窗口，显示在线候选、已有信任和申请状态。"""
+        """在局域网设置页中管理设备互信，复用当前传输会话。"""
         super().__init__(parent)
         self.trust, self.net, self.pairing = trust, net, pairing
         self.rows = self.online_rows = None
-        layout = dialog_layout(self)
-        self.setWindowTitle("文件传输信任")
-        self.setMinimumWidth(430)
-        self.setStyleSheet(DIALOG_STYLE + """
-            QListWidget { background: #23343d; border: 1px solid #49606b; border-radius: 7px; padding: 3px; }
-            QListWidget::item { padding: 5px; }
-            QListWidget::item:selected { background: #32565b; color: white; }
-            QLabel#identity, QLabel#status { color: #aed0d3; }
-            QPushButton:disabled, QPushButton#accept:disabled { background: #253239; color: #92a2a5; border: 1px solid #3a494d; }
-        """)
-        layout.addWidget(label("文件传输信任", self, 21, True))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         self.identity = label("", self, 13)
-        self.identity.setObjectName("identity")
+        self.identity.setObjectName("muted")
         self.identity.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self.identity)
-        layout.addSpacing(5)
-        layout.addWidget(label("可申请互信的电脑", self, 16, True))
-        self.online = QListWidget(self)
-        self.online.setAccessibleName("在线电脑及设备 ID")
-        self.online.setFixedHeight(100)
-        layout.addWidget(self.online)
-        self.no_candidates = label("暂无可申请的在线电脑", self, 13)
-        layout.addWidget(self.no_candidates)
-        self.add = QPushButton("申请互信", self)
+
+        def group(title, action):
+            """将操作按钮和设备分组标题放在同一行。"""
+            row = QHBoxLayout()
+            row.addWidget(label(title, self, 16, True))
+            row.addStretch()
+            button = QPushButton(action, self)
+            button.setAutoDefault(False)
+            row.addWidget(button)
+            layout.addLayout(row)
+            devices = QListWidget(self)
+            devices.setAccessibleName(title)
+            devices.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+            layout.addWidget(devices)
+            return button, devices
+
+        self.add, self.online = group("可申请互信的电脑", "申请互信")
         self.add.setObjectName("accept")
-        self.add.setAutoDefault(False)
         self.add.clicked.connect(self.send_request)
         self.online.currentRowChanged.connect(self.update_button)
-        layout.addWidget(self.add)
+        self.no_candidates = label("", self, 14)
+        self.no_candidates.setObjectName("empty")
+        layout.addWidget(self.no_candidates)
         self.result = label("", self, 13)
         self.result.setObjectName("status")
         self.result.setWordWrap(True)
+        self.result.hide()
         pairing.status.connect(self.show_status)
         layout.addWidget(self.result)
-        warning = label("对方同意后可双向收发，收到的文件会自动保存。连续 7 天无成功传输，信任自动到期。", self, 13)
-        warning.setWordWrap(True)
-        layout.addWidget(warning)
-        layout.addSpacing(5)
-        layout.addWidget(label("已信任的电脑", self, 16, True))
-        self.devices = QListWidget(self)
-        self.devices.setAccessibleName("已信任的电脑")
-        layout.addWidget(self.devices)
-        self.empty = label("目前没有已信任的设备", self, 14)
-        layout.addWidget(self.empty)
-        buttons = QHBoxLayout()
-        buttons.addStretch()
-        self.revoke = QPushButton("撤回信任", self)
+        self.revoke, self.devices = group("已信任的电脑", "撤回信任")
         self.revoke.clicked.connect(self.forget_selected)
         self.devices.currentRowChanged.connect(lambda row: self.revoke.setEnabled(row >= 0))
-        self.revoke.setEnabled(False)
-        buttons.addWidget(self.revoke)
-        close = QPushButton("关闭", self)
-        close.clicked.connect(self.accept)
-        buttons.addWidget(close)
-        layout.addLayout(buttons)
-        self.refresh()
-        self.refresh_timer = self.startTimer(1000)
-
-    def timerEvent(self, event):
-        """定期刷新在线设备与信任到期状态。"""
-        if event.timerId() == self.refresh_timer:
-            self.refresh()
-        else:
-            super().timerEvent(event)
+        self.empty = label("目前没有已信任的设备", self, 14)
+        self.empty.setObjectName("empty")
+        layout.addWidget(self.empty)
+        warning = label("互信后，双方发送的文件会自动保存。请只信任熟悉的设备。连续 7 天未成功传输文件，互信将自动到期。", self, 13)
+        warning.setObjectName("muted")
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
 
     def show_status(self, message):
         """显示互信申请的反馈消息并同步可操作设备。"""
         self.result.setText(message)
-        self.refresh()
+        self.result.setVisible(bool(message))
+        if self.isVisible():
+            self.refresh()
 
     def update_button(self):
         """按设备选择与待确认状态更新申请按钮的文本和可用性。"""
@@ -303,7 +287,9 @@ class TrustList(QDialog):
     def refresh(self):
         """同步本机身份、候选设备和互信列表，更新时尝试保留选中项。"""
         local = self.net.identity
-        self.identity.setText(f"本机　{self.net.name}\n设备 ID　{local}" if local else "请先开启局域网穿屏")
+        self.identity.setText(f"本机设备 ID　{local}" if local else "")
+        self.identity.setVisible(bool(local))
+        self.no_candidates.setText("暂无可申请的在线电脑" if local else "开启局域网穿屏后可发现附近的电脑")
         rows = self.trust.entries()
         trusted = {key for key, _, _ in rows}
         pending = self.pairing.outgoing
@@ -324,10 +310,15 @@ class TrustList(QDialog):
                     item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
                 elif key == previous:
                     self.online.setCurrentItem(item)
+            self.fit_list(self.online)
             self.online.setVisible(bool(online))
             self.no_candidates.setVisible(not online)
         if pending:
             self.result.setText(f"已向 {pending.name} 申请互信，等待对方确认。")
+            self.result.show()
+        elif not local:
+            self.result.clear()
+            self.result.hide()
         self.update_button()
         if rows == self.rows:
             return
@@ -341,9 +332,16 @@ class TrustList(QDialog):
             item.setData(Qt.UserRole, peer)
             if peer == previous:
                 self.devices.setCurrentItem(item)
+        self.fit_list(self.devices)
         self.empty.setVisible(not rows)
         self.devices.setVisible(bool(rows))
         self.revoke.setEnabled(self.devices.currentRow() >= 0)
+
+    @staticmethod
+    def fit_list(devices):
+        """为一台或两台电脑留出完整行高，更多设备在列表内滚动。"""
+        if devices.count():
+            devices.setFixedHeight(min(2, devices.count()) * devices.sizeHintForRow(0) + 10)
 
     def forget_selected(self):
         """撤回选中设备的互信记录并更新界面。"""
@@ -351,6 +349,7 @@ class TrustList(QDialog):
         if item is not None:
             self.pairing.cancel(item.data(Qt.UserRole))
             self.trust.revoke(item.data(Qt.UserRole))
+            self.result.hide()
             self.changed.emit()
             self.refresh()
 
@@ -465,9 +464,9 @@ def file_glyph(p, rect):
 def mac_file_drag(paths, token):
     """尝试使用 Cocoa 发起文件拖放，并返回拖放结果或 Qt 回退信号。"""
     import ctypes as ct
-    from deskpet.animation.rig import library_path
+    from deskpet.animation.rig import load_library
 
-    lib = ct.CDLL(str(library_path()))
+    lib = load_library()
     lib.pet_begin_file_drag.argtypes = [ct.POINTER(ct.c_char_p), ct.c_int, ct.c_char_p]
     lib.pet_begin_file_drag.restype = ct.c_void_p
     lib.pet_file_drag_result.argtypes = [ct.c_void_p]

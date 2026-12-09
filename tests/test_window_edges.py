@@ -3,6 +3,7 @@ import time
 import unittest
 import ctypes as ct
 import os
+import sys
 from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QRect, Qt
@@ -11,6 +12,18 @@ from deskpet.desktop.window_edges import HostLayer, WindowEdge, _win_order, _on_
 
 
 class WindowEdgesTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "macOS window APIs")
+    def test_window_apis_reuse_loaded_rig_without_checking_build_inputs(self):
+        """首次靠近窗沿和落座不应重新检查或编译已载入的原生库。"""
+        from deskpet.animation.rig import load_library
+        from deskpet.desktop.window_edges import _mac_layer_api, _mac_reader
+        api = load_library()
+        _mac_reader.cache_clear()
+        _mac_layer_api.cache_clear()
+        with patch("deskpet.animation.rig.library_path", side_effect=AssertionError("rebuild")):
+            self.assertIs(_mac_reader(), api.pet_visible_windows)
+            self.assertIs(_mac_layer_api(), api)
+
     def test_win32_omits_hidden_shell_and_own_windows_but_keeps_tool_occluders(self):
         """验证 Windows 窗口枚举过滤隐藏窗体、桌面外壳和自身窗体，并保留可遮挡的工具窗。"""
         api = Mock()
