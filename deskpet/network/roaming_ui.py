@@ -13,7 +13,7 @@ from deskpet.animation.actions import ACTION_HANDLERS
 from deskpet.animation.duet import Duet
 from deskpet.animation.policy import ActionReceipt, GESTURES, MAX_POLICY_BYTES, PAIR_ACTIONS, PolicyRunner, validate_policy
 from deskpet.animation.policy_source import load_policy_source
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.role_assets import installed_roles, role_available
 from deskpet.desktop.displays import display_distance, display_neighbor
 from deskpet.network.file_courier import FileCourier
 from deskpet.network.lan import Roaming, clean_name
@@ -209,7 +209,7 @@ class RoamingDesktop:
             return
         self.next_local_visit = now + random.uniform(45., 90.)
         present = {self.home.rig.name, *(pet.rig.name for pet in self.visitor_pets)}
-        choices = [name for name in ROSTER if name not in present]
+        choices = [name for name in installed_roles() if name not in present]
         if not choices:
             return
         role = random.choice(choices)
@@ -659,8 +659,9 @@ class RoamingDesktop:
 
     def arrive(self, link, data):
         """建立远端访客并接入桌面交互，按普通串门或收件地点播放入场。"""
+        role = data["role"] if role_available(data["role"]) else "阿米娅"
         try:
-            guest = type(self.home)(role=data["role"], size=data["size"], owner=data["name"])
+            guest = type(self.home)(role=role, size=data["size"], owner=data["name"])
         except (RuntimeError, OSError):
             link.close()
             return

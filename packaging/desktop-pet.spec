@@ -4,6 +4,18 @@ import sys
 import sysconfig
 
 root = Path(SPECPATH).parent
+sys.path.insert(0, str(root))
+from deskpet.animation.role_assets import BUILTIN_ROLES, SHARED_FILES, role_files
+
+assets = root / "assets"
+bundled_assets = set(SHARED_FILES)
+if sys.platform == "win32":
+    bundled_assets.update(("shaders/pet_mesh.vert.qsb", "shaders/pet_mesh.frag.qsb"))
+for role in BUILTIN_ROLES:
+    bundled_assets.update(role_files(role))
+asset_data = [(str(assets / name), str(Path("assets") / Path(name).parent))
+              for name in sorted(bundled_assets)]
+
 windows = sys.platform == "win32"
 macos = sys.platform == "darwin"
 python_license = Path(sys.base_prefix) / "LICENSE.txt" if windows else Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
@@ -47,7 +59,7 @@ analysis = Analysis(
     [str(root / "pet.py")], pathex=[str(root)], hiddenimports=xlib_imports,
     excludes=["cryptography"] if macos else [],
     binaries=[(str(native_library), ".")],
-    datas=[(str(root / "assets"), "assets"), (str(root / "packaging/Amiya.ico"), "packaging"), *notices],
+    datas=[*asset_data, (str(root / "packaging/Amiya.ico"), "packaging"), *notices],
 )
 if sys.platform.startswith("linux"):
     import subprocess
@@ -84,6 +96,6 @@ if macos:
     app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
                  bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
                  info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": release_version.split("-")[0],
-                             "CFBundleVersion": "34", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
+                             "CFBundleVersion": "35", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
                              "NSAudioCaptureUsageDescription": "开启随音乐起舞时，在本机分析系统音频的节拍和强弱，驱动桌宠跳舞。",
                              "NSLocalNetworkUsageDescription": "发现开启穿屏的桌宠，让角色在局域网电脑间串门，并向你选定的设备投递文件。"})

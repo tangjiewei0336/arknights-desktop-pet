@@ -4,7 +4,6 @@ import os
 import re
 import sys
 import unittest
-from dataclasses import replace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -24,21 +23,41 @@ class RenderingTest(unittest.TestCase):
         """创建渲染、命中和透明窗口测试所用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_character_scale_applies_to_each_desktop_size(self):
-        """验证两位角色的站姿、坐姿和步幅在三档体型下同比缩小。"""
-        for name in ("水灯心", "星极"):
-            with patch.dict(ROSTER, {name: replace(ROSTER[name], visual_scale=1.)}):
-                original = Rig(name)
-            self.addCleanup(original.close)
+    def test_desktop_sizes_keep_the_original_character_proportions(self):
+        """验证大档直接使用原始骨骼单位，三档按相同倍率改变身高和步幅。"""
+        standing = {}
+        for name in ("水灯心", "星极", "阿米娅", "赫拉格", "大肥鱼"):
             rig = Rig(name)
             self.addCleanup(rig.close)
+            standing[name] = rig.standing_height
+            speed = rig.walk_speed
             for factor in (1., .8, .6):
                 with self.subTest(name=name, factor=factor):
-                    original.set_scale(factor)
                     rig.set_scale(factor)
-                    self.assertAlmostEqual(rig.standing_height, original.standing_height*.95)
-                    self.assertAlmostEqual(rig.seated_height, original.seated_height*.95)
-                    self.assertAlmostEqual(rig.walk_speed, original.walk_speed*.95)
+                    self.assertAlmostEqual(rig.scale / DENSITY, factor)
+                    self.assertAlmostEqual(rig.standing_height, rig.standing_reach*factor)
+                    self.assertAlmostEqual(rig.seated_height, rig.seated_reach*factor)
+                    self.assertAlmostEqual(rig.walk_speed, speed*factor)
+        self.assertGreater(standing["赫拉格"] - standing["水灯心"], 60.)
+
+    def test_tall_operator_keeps_its_full_outline_at_the_screen_edge(self):
+        """验证大档窗体和跨屏窗体都给高个干员留出足够空间。"""
+        pet = Amiya("异客", size=100)
+        self.addCleanup(pet.rig.close)
+        self.addCleanup(pet.close)
+        pet.timer.stop()
+        area = pet.display.availableGeometry()
+        pet.root.setX(area.center().x())
+        pet.redraw()
+        outline = pet.body_region.boundingRect()
+        self.assertGreater(outline.height(), 420)
+        self.assertGreater(outline.top(), 0)
+
+        pet.start_exit(1)
+        pet.timer.stop()
+        crossing = visible_region(pet.frame, pet.size()).boundingRect()
+        self.assertGreaterEqual(crossing.height(), outline.height()-1)
+        self.assertGreater(crossing.top(), 0)
 
     def test_trimmed_mesh_cannot_read_atlas_gutters(self):
         """验证裁剪后的网格不会采样到图集块之间的边距。"""

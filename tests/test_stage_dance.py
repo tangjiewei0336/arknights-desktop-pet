@@ -47,9 +47,9 @@ class StageDanceTest(unittest.TestCase):
                         rises = [max(col)-min(col) for col in zip(*ys)]
                         support = rises.index(min(rises))
                         lateral = [point[support] for point in xs]
-                        self.assertLess(max(lateral)-min(lateral), .8)
-                        self.assertLess(rises[support], .9)
-                        self.assertGreater(rises[1-support], 2.)
+                        self.assertLess(max(lateral)-min(lateral), .004*rig.standing_height)
+                        self.assertLess(rises[support], .0045*rig.standing_height)
+                        self.assertGreater(rises[1-support], .01*rig.standing_height)
                         planted.append(support)
                         separation.append(xs[-1][0]-xs[-1][1])
                     if move == 2:
@@ -78,7 +78,7 @@ class StageDanceTest(unittest.TestCase):
                     self.assertGreater(abs((a[0].y()-a[1].y())-(b[0].y()-b[1].y())), 12.)
                 else:
                     self.assertGreater(abs((a[0].y()-hip.y())-(b[0].y()-other_hip.y())), 6.)
-                self.assertLess(abs(hip.x()-other_hip.x()), 4.)
+                self.assertLess(abs(hip.x()-other_hip.x()), .019*rig.standing_height)
                 low,_ = hands_and_hip(1,0.)
                 high,_ = hands_and_hip(1,4.6)
                 self.assertGreater(max(p.y()-q.y() for p,q in zip(low,high)), 50.)
@@ -112,7 +112,7 @@ class StageDanceTest(unittest.TestCase):
                             palms = [rig.palm(i) for i in range(2)]
                             if frame > 0:
                                 for a,b in zip(previous,palms):
-                                    self.assertLess(math.hypot(a.x()-b.x(),a.y()-b.y()), 17.)
+                                    self.assertLess(math.hypot(a.x()-b.x(),a.y()-b.y()), .083*rig.standing_height)
                             previous = palms
 
     def test_walking_into_a_stage_pose_keeps_the_elbow_on_its_arc(self):
@@ -140,5 +140,5 @@ class StageDanceTest(unittest.TestCase):
                         self.assertTrue(pet.dance_tick(.02,now,600.))
                         palms = [pet.rig.palm(i) for i in range(2)]
                         for a,b in zip(previous,palms):
-                            self.assertLess(math.hypot(a.x()-b.x(),a.y()-b.y()), 15.)
+                            self.assertLess(math.hypot(a.x()-b.x(),a.y()-b.y()), .073*pet.rig.standing_height)
                         previous = palms

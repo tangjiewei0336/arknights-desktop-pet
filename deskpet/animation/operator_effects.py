@@ -7,17 +7,21 @@ from PySide6.QtCore import QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-from deskpet import ROOT
+from deskpet.animation.role_assets import asset_path
 
-ASSETS = ROOT / "assets/effects"
 ANGEL = "新约能天使"
 TALULAH = "塔露拉（友方）"
 
 
 @lru_cache(maxsize=2)
-def sprite(name):
+def _sprite(path):
     """按资源名读取特效贴图，缓存预乘透明度格式的图像。"""
-    return QImage(str(ASSETS/name)).convertToFormat(QImage.Format_ARGB32_Premultiplied)
+    return QImage(str(path)).convertToFormat(QImage.Format_ARGB32_Premultiplied)
+
+
+def sprite(name):
+    path = asset_path(TALULAH, f"effects/{name}")
+    return _sprite(path) if path.is_file() else QImage()
 
 
 class FireRain(QWidget):
@@ -26,7 +30,7 @@ class FireRain(QWidget):
     interval = .85
     travel_time = 2.6
 
-    def __init__(self, pet):
+    def __init__(self, pet, image):
         """在角色所在屏幕建立允许鼠标穿透的火雨覆盖层。"""
         super().__init__(pet, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
                          Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
@@ -34,6 +38,7 @@ class FireRain(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setGeometry(pet.display.availableGeometry())
+        self.image = image
         self.started = time.monotonic()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.advance)
@@ -58,7 +63,6 @@ class FireRain(QWidget):
         elapsed = time.monotonic()-self.started
         width = min(190., self.height()/self.lanes*1.45, self.width()*.17)
         height = width*72/192
-        image = sprite("oxi_fire.png")
         for wave in range(self.waves):
             age = elapsed-wave*self.interval
             if not 0 <= age < self.travel_time:
@@ -67,19 +71,21 @@ class FireRain(QWidget):
             for lane in range(self.lanes):
                 center = (lane+.5)*self.height()/self.lanes
                 frame = (int(age*24)+lane*5+wave*3)%16
-                p.drawImage(QRectF(left, center-height/2, width, height), image,
+                p.drawImage(QRectF(left, center-height/2, width, height), self.image,
                             QRectF(frame%4*192, frame//4*72, 192, 72))
         p.end()
 
 
 class OperatorEffects:
-    def __init__(self):
+    def __init__(self, role):
         """初始化光环亮度、技能冷却及火雨窗体引用。"""
         self.halo = 0
         self.edr_active = False
         self.ready_at = time.monotonic()+45
         self.target = QRectF()
         self.rain = None
+        self.skill_image = sprite("skill_ready.png") if role == TALULAH else QImage()
+        self.rain_image = sprite("oxi_fire.png") if role == TALULAH else QImage()
 
     def clear(self, pet):
         """关闭当前角色的高亮光环和火雨，并清空特效命中区域。"""
@@ -93,7 +99,8 @@ class OperatorEffects:
 
     def skill_rect(self, pet, origin, rear=False):
         """技能就绪时计算贴着塔露拉头顶的图标区域，并支持背面帧。"""
-        if pet.rig.name != TALULAH or time.monotonic() < self.ready_at:
+        if (pet.rig.name != TALULAH or time.monotonic() < self.ready_at
+                or self.skill_image.isNull() or self.rain_image.isNull()):
             return QRectF()
         if rear:
             # The baked rear frames have their own head pose. Measure the
@@ -106,12 +113,11 @@ class OperatorEffects:
         size = 27*pet.size_percent/100
         return QRectF(head.center().x()-size/2, head.top()-size-3*pet.size_percent/100, size, size)
 
-    @staticmethod
-    def paint_skill(painter, rect):
+    def paint_skill(self, painter, rect):
         """在指定区域绘制带轻微脉动的技能就绪图标。"""
         pulse = rect.width()*.04*(1+math.sin(4*time.monotonic()))
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.drawImage(rect.adjusted(pulse,pulse,-pulse,-pulse), sprite("skill_ready.png"))
+        painter.drawImage(rect.adjusted(pulse,pulse,-pulse,-pulse), self.skill_image)
 
     def layout(self, pet):
         """按角色和当前骨骼姿态更新光环或技能图标的绘制及命中区域。"""
@@ -146,7 +152,7 @@ class OperatorEffects:
             pet.rig.draw()
         else:
             self.ready_at = time.monotonic()+45
-            self.rain = FireRain(pet)
+            self.rain = FireRain(pet, self.rain_image)
             self.rain.destroyed.connect(self.rain_closed)
         pet.redraw()
         return True

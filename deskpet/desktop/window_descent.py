@@ -19,10 +19,9 @@ class WindowDescent:
     jump_time = 1.50
     release_turn_time = .29
 
-    def __init__(self, pet):
+    def __init__(self, pet, back):
         """为角色创建从窗沿下来的动作，并准备背身扒窗素材。"""
-        from deskpet.desktop.window_hang import WindowHang
-        self.back = WindowHang(pet.rig.name)
+        self.back = back
         hips = pet.root + pet.basis().map(pet.rig.hip())
         hands = [pet.basis().map(pet.rig.palm(i)) for i in ROSTER[pet.rig.name].hand_sides]
         self.start_hands = pet.root + sum(hands, QPointF())/len(hands) - pet.window_seat.point

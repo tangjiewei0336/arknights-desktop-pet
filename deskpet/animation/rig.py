@@ -11,12 +11,14 @@ from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion, QTransform
 from shiboken6 import VoidPtr
 
 from deskpet import ROOT
+from deskpet.animation.role_assets import role_asset_root
 from deskpet.animation.roster import ROSTER
 
-SIZE = 576  # Leave room below the origin for Amiya's seated boots.
-BASE = QPointF(256, 456)
-SCALE = 0.94
 DENSITY = 2
+FRAME_RADIUS = 416
+FRAME_HEADROOM = 576
+# Procedural dance distances are calibrated on an approximately 452-unit rig.
+DANCE_REFERENCE_HEIGHT = 425 / 0.94
 HAND, CHEST, LEG = range(3)
 DANCE_AUTO_FACE = 7
 
@@ -201,13 +203,16 @@ class Rig:
     def __init__(self, name="阿米娅", factor=1.):
         """按 ROSTER 中的名称 name 加载骨架和贴图。
 
-        factor 是相对角色标准体型的倍率，桌宠的小档使用 0.6。
+        factor 为每个 Spine 单位对应的逻辑像素数，大档为 1.0。
         """
         self.name = name
         profile = ROSTER[name]
         self.has_walk_broom = profile.walk_broom
         self.walk_broom_mix = 0.
-        asset = ROOT / "assets" / (profile.motion_asset or profile.asset)
+        root = role_asset_root(name)
+        if root is None:
+            raise RuntimeError(f"{name}的资源包尚未安装，请在切换干员中下载。")
+        asset = root / (profile.motion_asset or profile.asset)
         self.api = load_library()
         texture = QImage(str(asset.with_suffix(".png"))).convertToFormat(QImage.Format_RGBA8888)
         if texture.isNull():
@@ -228,16 +233,12 @@ class Rig:
                                           bindings, gait, g.keep_authored_pose, profile.foreground_dance_arm)
         if not self.handle:
             raise RuntimeError(f"无法加载{name}的模型或骨骼绑定")
-        self.size, self.base, self.full_scale = SIZE, BASE, SCALE
         layout = (ct.c_float * 2)()
         self.api.model_layout(self.handle, layout)
+        self.horizontal_reach = layout[0]
         self.standing_reach = layout[1]-g.floor
-        if bindings:
-            self.size, self.base = 1024, QPointF(512, 800)
-            self.full_scale = min(1.15, 425 / layout[1], 450 / layout[0])
-        self.full_scale *= profile.visual_scale
         style = (ct.c_float * len(profile.dance))(*profile.dance)
-        self.api.model_dance_style(self.handle, style, SCALE/self.full_scale)
+        self.api.model_dance_style(self.handle, style, layout[1]/DANCE_REFERENCE_HEIGHT)
         self.seated_reach = self.api.model_seated_height(self.handle)
         bounds = (ct.c_float * 4)()
         self.api.model_seat_bounds(self.handle, bounds)
@@ -258,13 +259,13 @@ class Rig:
         self.costume = None
         if profile.motion_asset:
             from deskpet.animation.whale_costume import WhaleCostume
-            self.costume = WhaleCostume(self)
-        self.set_scale(factor)
+            self.costume = WhaleCostume(self, root)
         self.frame = QImage()
         self.mesh_enabled = False
         self.mesh_frame = None
         self._mesh_buffer = None
-        self.set_render_density(1.)
+        self.device_ratio = 1.
+        self.set_scale(factor)
 
     def paints_mesh(self):
         return self.mesh_enabled and self.costume is None and self.turn_phase is None and self.rear_pose is None
@@ -293,13 +294,17 @@ class Rig:
 
     def set_scale(self, factor):
         """按标准体型倍率 factor 更新高度、坐姿范围和走路速度。"""
-        self.scale = self.full_scale * factor
+        self.scale = DENSITY * factor
         self.standing_height = self.standing_reach * self.scale / DENSITY
         if self.turn_view:
             self.turn_view.height = None
         self.seated_height = self.seated_reach * self.scale / DENSITY
         self.seat_bounds = tuple(v * self.scale / DENSITY for v in self.seat_extents)
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
+        radius = math.ceil(FRAME_RADIUS * factor) * DENSITY
+        self.size = 2 * radius
+        self.base = QPointF(radius, math.ceil(FRAME_HEADROOM * factor) * DENSITY)
+        self.set_render_density(self.device_ratio)
 
     def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, walk_broom=False, redraw=True):
         """推进骨骼一帧，叠加抓取、举手、持物或舞蹈姿态。

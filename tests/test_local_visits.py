@@ -56,6 +56,18 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertEqual(guest.mode, "walk")
         return guest
 
+    def use_wide_display(self, *pets):
+        """为需要并排摆放大角色或板凳的测试提供有足够空位的屏幕。"""
+        area = QRect(0, 0, 1440, 900)
+        display = self.home.display
+        self.enterContext(patch.object(display, "geometry", return_value=area))
+        self.enterContext(patch.object(display, "availableGeometry", return_value=area))
+        self.enterContext(patch.object(display, "virtualSiblings", return_value=[display]))
+        for pet in pets:
+            pet.display = display
+            pet.root = QPointF(area.center().x(), area.bottom()-6+pet.ground_offset())
+        return area
+
     def test_accessible_from_settings_and_arrivals_respect_five_pet_limit(self):
         """验证设置入口可以启用单机访客，且桌面同时最多容纳五名角色。"""
         toggle = self.home.show_settings().visits
@@ -270,7 +282,7 @@ class LocalVisitsTest(unittest.TestCase):
         """验证已坐满的板凳不会使经过的自动休息角色停在原地。"""
         self.desk.set_local_visits(True)
         sitter, walker = self.spawn(), self.spawn()
-        area = self.home.rest_area()
+        area = self.use_wide_display(self.home, sitter, walker)
         self.home.start_rest()
         sitter.start_rest(self.home.bench)
         walker.root.setX(self.home.root.x())
@@ -297,7 +309,8 @@ class LocalVisitsTest(unittest.TestCase):
             pet.start_rest()
             pet.advance_rest(.3, area)
 
-        area.setWidth(235)
+        width = self.home.bench.rect.width()
+        area.setWidth(math.ceil(2*max(width/2, 62+.21*width)+10))
         self.home.advance_rest(.04, area)
         guest.advance_rest(.04, area)
         self.assertIsNone(guest.bench)
@@ -480,8 +493,8 @@ class LocalVisitsTest(unittest.TestCase):
                 pair = self.desk.pair_contact
                 samples = 0
                 planted, airborne = 0, 0
-                for _ in range(420):
-                    self.desk.advance_pair_contact(actor, .025)
+                for _ in range(840):
+                    self.desk.advance_pair_contact(actor, .0125)
                     if self.desk.pair_contact is None:
                         break
                     t = pair.elapsed-pair.approach_time
@@ -600,6 +613,7 @@ class LocalVisitsTest(unittest.TestCase):
     def test_recovery_is_shared_by_drag_and_carry(self):
         """验证不同体型的拖行和肩扛共用起身流程，并恢复正确的鞋底高度。"""
         actor = self.home
+        self.use_wide_display(actor)
         for role, size in (("缄默德克萨斯", 60), ("纯烬艾雅法拉", 80), ("Mon3tr", 100)):
             guest = self.pair_on_desktop(role)
             actor.set_character_size(size)

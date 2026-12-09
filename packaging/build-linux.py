@@ -86,7 +86,8 @@ def verify(archive, machine):
                     raise RuntimeError("The audio backend must load the host PulseAudio client library")
         print(f"Testing {machine}, built for glibc {MACHINES[machine]}+, host {os.confstr('CS_GNU_LIBC_VERSION')}", flush=True)
 
-        env = dict(os.environ, QT_QPA_PLATFORM="xcb", XDG_CONFIG_HOME=str(where / "设置目录"))
+        env = dict(os.environ, QT_QPA_PLATFORM="xcb", XDG_CONFIG_HOME=str(where / "设置目录"),
+                   XDG_DATA_HOME=str(where / "资源目录"))
         run_from = where / "工作 目录"
         run_from.mkdir()
         subprocess.run([program, "--check-assets"], cwd=run_from, env=env, check=True, timeout=180)

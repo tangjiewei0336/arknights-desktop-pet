@@ -1,0 +1,388 @@
+"""Catalog, installation and discovery of optional operator asset packs."""
+
+import hashlib
+from http.client import HTTPException
+import json
+from pathlib import Path
+import ssl
+import stat
+import sys
+import tempfile
+from time import monotonic, sleep
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
+from zlib import error as InvalidCompressedData
+
+from deskpet import ROOT
+from deskpet.animation.roster import ROSTER
+from deskpet.desktop.single_instance import acquire_instance
+
+
+BUILTIN_ROLES = ("阿米娅", "新约能天使")
+SHARED_FILES = ("rest_bench.png", "hang/frames.json")
+ASSET_ROOT = ROOT / "assets"
+PACK_FORMAT = 1
+PACK_REPOSITORY_PATH = f"role-packs/v{PACK_FORMAT}"
+_GITHUB_RAW = "https://raw.githubusercontent.com/tangjiewei0336/arknights-desktop-pet/"
+_PINNED_ASSETS = f"{_GITHUB_RAW}0ce04b2001b65733ad742ae1351a54a954f2b96d/assets/"
+_MANIFEST = "manifest.json"
+_LIMIT = 64 * 1024 * 1024
+_MANIFEST_LIMIT = 32 * 1024
+_CHUNK = 128 * 1024
+_WHALE_PARTS = ("head", "back", "hair", "tail", "dress", "dress_back", "upper_arm", "sleeve", "hand", "thigh", "sock", "shoe")
+
+
+class PackError(RuntimeError):
+    """资源包无效、不可读取或下载失败。"""
+
+
+def pack_id(role):
+    """从稳定的角色资源名推导资源包标识。"""
+    return ROSTER[role].asset
+
+
+def pack_filename(role):
+    return f"{pack_id(role)}.zip"
+
+
+def _official_pack_url(role):
+    return f"{_GITHUB_RAW}refs/heads/main/{PACK_REPOSITORY_PATH}/{pack_filename(role)}"
+
+
+def download_url(role):
+    """返回对应 GitHub 文件的原始 ZIP 地址。"""
+    return _official_pack_url(role)
+
+
+def pack_directory():
+    """返回当前用户可读写的角色资源包目录。"""
+    from PySide6.QtCore import QStandardPaths
+
+    data = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
+    return Path(data) / "ArknightsDesktopPet" / "role-packs"
+
+
+def required_role_files(role):
+    """列出启动角色所需的基础动画资源。"""
+    profile = ROSTER[role]
+    rig = profile.motion_asset or profile.asset
+    files = tuple(f"{rig}.{suffix}" for suffix in ("atlas", "skel", "png"))
+    if profile.asset == "dafeiyu":
+        files += tuple(f"dafeiyu/{part}.png" for part in _WHALE_PARTS)
+    return files
+
+
+def role_files(role):
+    """列出角色包拥有的文件，含可选动作、头像和特效。"""
+    asset = pack_id(role)
+    dance = asset.removeprefix("build_")
+    files = required_role_files(role) + (
+        f"portraits/{asset}.png", f"back/{asset}.png", f"hang/{asset}.png",
+        f"back-dance/{dance}-step.webp", f"back-dance/{dance}-glance.webp",
+    )
+    if asset == "dafeiyu":
+        files += ("dafeiyu/heel.png", "dafeiyu/rear_hair.png")
+    if asset == "build_char_4247_oxi":
+        files += ("effects/oxi_fire.png", "effects/skill_ready.png")
+    return files
+
+
+def _cached_pack(role):
+    return pack_directory() / f".installed-v{PACK_FORMAT}" / pack_id(role)
+
+
+def _has_required_files(directory, role):
+    return all((directory / name).is_file() for name in required_role_files(role))
+
+
+def _check_manifest(manifest, role):
+    if (not isinstance(manifest, dict) or type(manifest.get("format")) is not int
+            or manifest["format"] != PACK_FORMAT
+            or manifest.get("id") != pack_id(role)):
+        raise PackError("资源包版本或干员标识不匹配")
+    files = manifest.get("files")
+    if not isinstance(files, dict) or (not set(required_role_files(role)) <= files.keys()
+                                      or not files.keys() <= set(role_files(role))):
+        raise PackError("资源包文件清单不完整或包含未知文件")
+    total = 0
+    for item in files.values():
+        if not isinstance(item, dict):
+            raise PackError("资源包文件清单无效")
+        size, digest = item.get("size"), item.get("sha256")
+        if (type(size) is not int or not 0 < size <= _LIMIT or not isinstance(digest, str)
+                or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)):
+            raise PackError("资源包文件清单无效")
+        total += size
+    if total > _LIMIT:
+        raise PackError("资源包解压后超出大小限制")
+    return files
+
+
+def _pack_ready(directory, role):
+    """快速检查已解压的基础动画文件和清单，避免角色列表逐个散列图集。"""
+    try:
+        with (directory / _MANIFEST).open("rb") as manifest:
+            encoded = manifest.read(_MANIFEST_LIMIT + 1)
+        if len(encoded) > _MANIFEST_LIMIT:
+            return False
+        files = _check_manifest(json.loads(encoded), role)
+        return all((directory / name).stat().st_size == files[name]["size"]
+                   and (directory / name).is_file() for name in required_role_files(role))
+    except (OSError, ValueError, RecursionError, PackError):
+        return False
+
+
+def role_asset_root(role):
+    """返回可使用的完整基础动画根目录，优先使用随应用提供的资源。"""
+    if role not in ROSTER:
+        return None
+    if _has_required_files(ASSET_ROOT, role):
+        return ASSET_ROOT
+    cached = _cached_pack(role)
+    if _pack_ready(cached, role):
+        return cached
+    manual = pack_directory() / pack_id(role)
+    return manual if _pack_ready(manual, role) else None
+
+
+def role_available(role):
+    return role_asset_root(role) is not None
+
+
+def installed_roles():
+    """按角色列表顺序返回可以直接使用的角色。"""
+    return tuple(role for role in ROSTER if role_available(role))
+
+
+def asset_path(role, relative):
+    """在该角色的根目录查找资源，返回可检查的路径。"""
+    return (role_asset_root(role) or ASSET_ROOT) / relative
+
+
+def copied_archive(role):
+    archive = pack_directory() / pack_filename(role)
+    return archive if archive.is_file() else None
+
+
+def prepare_role(role, *, cancelled=None):
+    """优先使用现有目录，也可安装用户复制进资源目录的 ZIP。"""
+    if role not in ROSTER:
+        return False
+    if role_available(role):
+        return True
+    archive = copied_archive(role)
+    if archive is None:
+        return False
+    install_role_pack(role, archive, cancelled=cancelled)
+    return True
+
+
+def _check_cancelled(cancelled):
+    if cancelled is not None and cancelled():
+        raise PackError("已取消资源包操作")
+
+
+def _archive_files(source, role):
+    entries = source.infolist()
+    by_name = {entry.filename: entry for entry in entries}
+    if (len(entries) != len(by_name) or _MANIFEST not in by_name
+            or not by_name.keys() <= set(role_files(role)) | {_MANIFEST}):
+        raise PackError("资源包包含重复、未知或不安全的文件路径")
+    for entry in entries:
+        kind = stat.S_IFMT(entry.external_attr >> 16)
+        if (entry.orig_filename != entry.filename or entry.is_dir() or entry.flag_bits & 1
+                or kind not in (0, stat.S_IFREG)):
+            raise PackError("资源包包含链接、目录、加密文件或其他不支持的条目")
+    if by_name[_MANIFEST].file_size > _MANIFEST_LIMIT:
+        raise PackError("资源包清单过大")
+    manifest = source.read(_MANIFEST)
+    files = _check_manifest(json.loads(manifest), role)
+    if by_name.keys() != files.keys() | {_MANIFEST}:
+        raise PackError("资源包内容与清单不一致")
+    if any(by_name[name].file_size != item["size"] for name, item in files.items()):
+        raise PackError("资源包文件大小与清单不一致")
+    return files, manifest
+
+
+def _unpack(source, files, destination, cancelled):
+    for name, item in files.items():
+        _check_cancelled(cancelled)
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256()
+        total = 0
+        with source.open(name) as packed, target.open("xb") as unpacked:
+            while chunk := packed.read(_CHUNK):
+                _check_cancelled(cancelled)
+                total += len(chunk)
+                if total > item["size"]:
+                    raise PackError(f"资源包文件超出清单长度：{name}")
+                unpacked.write(chunk)
+                digest.update(chunk)
+        if total != item["size"] or digest.hexdigest() != item["sha256"]:
+            raise PackError(f"资源包文件校验失败：{name}")
+
+
+def _publish_pack(role, staged, cached, cancelled):
+    lock_dir = cached.parent / ".locks" / cached.name
+    deadline = monotonic() + 10
+    while True:
+        _check_cancelled(cancelled)
+        lock = acquire_instance(lock_dir)
+        if lock is not None:
+            break
+        if monotonic() >= deadline:
+            raise PackError("另一个进程正在安装该资源包，请稍后重试")
+        sleep(.05)
+    with lock:
+        if _pack_ready(cached, role):
+            return
+        previous = staged.parent / "previous"
+        if cached.exists():
+            cached.rename(previous)
+        try:
+            staged.rename(cached)
+        except OSError:
+            if previous.exists():
+                previous.rename(cached)
+            raise
+
+
+def install_role_pack(role, archive, *, cancelled=None):
+    """校验并安装 ZIP，只在完整解包后发布目录。"""
+    archive = Path(archive)
+    cached = _cached_pack(role)
+    _check_cancelled(cancelled)
+    try:
+        if archive.stat().st_size > _LIMIT:
+            raise PackError("资源包超出下载大小限制")
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        with ZipFile(archive) as source, tempfile.TemporaryDirectory(dir=cached.parent) as work:
+            files, manifest = _archive_files(source, role)
+            staged = Path(work) / "complete"
+            staged.mkdir()
+            _unpack(source, files, staged, cancelled)
+            (staged / _MANIFEST).write_bytes(manifest)
+            _publish_pack(role, staged, cached, cancelled)
+    except (OSError, ValueError, BadZipFile, InvalidCompressedData, NotImplementedError, RecursionError) as error:
+        raise PackError(f"无法安装资源包：{error}") from error
+    return cached
+
+
+def _tls_context():
+    context = ssl.create_default_context()
+    if sys.platform == "darwin":
+        # The Python.org interpreter in a frozen app may not have its optional
+        # certificate installer configured. Qt can read macOS system roots.
+        from PySide6.QtNetwork import QSslConfiguration
+
+        roots = b"".join(bytes(cert.toPem()) for cert in QSslConfiguration.systemCaCertificates())
+        if roots:
+            context.load_verify_locations(cadata=roots.decode("ascii"))
+    return context
+
+
+def _download(url, target, context, limit, progress, cancelled):
+    _check_cancelled(cancelled)
+    request = Request(url, headers={"User-Agent": "ArknightsDesktopPet/AssetPacks-v1"})
+    with urlopen(request, timeout=15, context=context) as response:
+        if not response.geturl().startswith("https://"):
+            raise PackError("资源包的下载连接不安全")
+        length = response.headers.get("Content-Length", "")
+        total = int(length) if length.isdecimal() else 0
+        if total > limit:
+            raise PackError("资源包超出下载大小限制")
+        received = 0
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as output:
+            while chunk := response.read(_CHUNK):
+                _check_cancelled(cancelled)
+                received += len(chunk)
+                if received > limit:
+                    raise PackError("资源包超出下载大小限制")
+                output.write(chunk)
+                if progress is not None:
+                    progress(received, total)
+        if total and received != total:
+            raise PackError("资源包下载不完整，请重试")
+        return received
+
+
+def _download_release_assets(role, work, context, progress, cancelled):
+    assets = work / "assets"
+    required = set(required_role_files(role))
+    received = 0
+
+    def report(current, _total):
+        if progress is not None:
+            progress(received + current, 0)
+
+    for name in role_files(role):
+        try:
+            received += _download(_PINNED_ASSETS + quote(name), assets / name, context,
+                                  _LIMIT - received, report if progress is not None else None, cancelled)
+        except HTTPError as error:
+            if error.code != 404 or name in required:
+                raise
+            error.close()
+    _check_cancelled(cancelled)
+    return build_role_pack(role, work, assets=assets)
+
+
+def download_role_pack(role, progress=None, cancelled=None):
+    """优先从 GitHub 下载 ZIP，缺包时从官方固定提交取回文件后安装。"""
+    directory = pack_directory()
+    url = download_url(role)
+    _check_cancelled(cancelled)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        context = _tls_context()
+        with tempfile.TemporaryDirectory(dir=directory) as working:
+            work = Path(working)
+            archive = work / pack_filename(role)
+            try:
+                _download(url, archive, context, _LIMIT, progress, cancelled)
+            except HTTPError as error:
+                if error.code != 404 or url != _official_pack_url(role):
+                    raise
+                error.close()
+                archive = _download_release_assets(role, work, context, progress, cancelled)
+            return install_role_pack(role, archive, cancelled=cancelled)
+    except HTTPError as error:
+        error.close()
+        detail = "GitHub 上尚未发布该资源包" if error.code == 404 else f"GitHub 返回了 HTTP {error.code}"
+        raise PackError(detail) from error
+    except (URLError, HTTPException, OSError, ValueError) as error:
+        raise PackError(f"无法下载资源包：{error}") from error
+
+
+def build_role_pack(role, output, *, assets=ASSET_ROOT):
+    """以确定的文件顺序和 ZIP 元数据打包一个角色。"""
+    assets, output = Path(assets), Path(output)
+    missing = [name for name in required_role_files(role) if not (assets / name).is_file()]
+    if missing:
+        raise PackError(f"{role}缺少基础资源：{', '.join(missing)}")
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / pack_filename(role)
+    manifest = {"format": PACK_FORMAT, "id": pack_id(role), "files": {}}
+    entries = sorted(name for name in role_files(role) if (assets / name).is_file())
+
+    def add(pack, name, contents):
+        info = ZipInfo(name)
+        info.create_system = 3
+        info.external_attr = (stat.S_IFREG | 0o644) << 16
+        pack.writestr(info, contents, compress_type=ZIP_DEFLATED, compresslevel=6)
+
+    with tempfile.TemporaryDirectory(dir=output) as work:
+        staged = Path(work) / destination.name
+        with ZipFile(staged, "w") as pack:
+            for name in entries:
+                contents = (assets / name).read_bytes()
+                manifest["files"][name] = {"size": len(contents), "sha256": hashlib.sha256(contents).hexdigest()}
+                add(pack, name, contents)
+            _check_manifest(manifest, role)
+            add(pack, _MANIFEST, json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        staged.replace(destination)
+    return destination

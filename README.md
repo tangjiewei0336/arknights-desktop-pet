@@ -6,7 +6,7 @@ QQ群：978533157
 
 干员们和大肥鱼会沿桌面下沿行走。右键可以直接选择「坐下休息」「后空翻」或「随音乐起舞」。右键自己的桌宠或系统托盘图标，选择「设置」可打开同一个独立窗口。切换干员、人物大小和舞步等选项都在「常规」页。按住手掌、头部、胸口或任意一条小腿，可以用不同的姿势拎起角色。
 
-**2.3 正式版**新增独立设置窗口、十位可选干员和双人动作。附近有搭档时，可以牵手跑，也可以和予愿安洁莉娜一起坐魔法扫帚。[下载 2.3 正式版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.3.0) · [在线阅读中文手册](output/pdf/桌宠使用说明.pdf) · [下载手册 PDF](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/download/v2.3.0/Arknights-Desktop-Pet-2.3.0-User-Guide-zh-CN.pdf)
+**2.4 正式版**优化 Windows 多角色的 GPU 绘制。各平台的安装包预装阿米娅和新约能天使，其他干员可在「设置 → 常规 → 切换干员」内下载，下载后可离线使用。[下载最新版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) · [中文手册 PDF](output/pdf/桌宠使用说明.pdf)
 
 | 干员在桌面散步 | 串门后一起跳舞 | 帮忙送文件 |
 | :---: | :---: | :---: |
@@ -16,7 +16,7 @@ QQ群：978533157
 
 ### Linux
 
-从 [2.3 正式版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.3.0) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
+从 [最新发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载与你的电脑架构对应的压缩包。运行 `uname -m` 即可查看架构。
 
 | 架构 | 下载文件后缀 | 构建环境 |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ QQ群：978533157
 在下载目录执行以下命令，将示例版本号换成你下载的版本。解压后也可以在文件管理器里打开 `ArknightsDesktopPet` 目录，双击同名程序。程序自带 Python、Qt 和角色资源，移动时请保留整个目录。
 
 ```sh
-tar -xzf "Arknights-Desktop-Pet-2.3.0-Linux-$(uname -m).tar.gz"
+tar -xzf "Arknights-Desktop-Pet-2.4.0-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet
 ```
 
@@ -36,11 +36,11 @@ tar -xzf "Arknights-Desktop-Pet-2.3.0-Linux-$(uname -m).tar.gz"
 
 ### Windows
 
-从 [2.3 正式版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.3.0) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。应用内置角色模型和运行环境，可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
+从 [最新发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载 **Windows-x64.zip**，将整个压缩包解压，双击文件夹中的 **ArknightsDesktopPet.exe**。预装干员可以离线使用。移动桌宠时请一并移动旁边的 `_internal` 文件夹。
 
 ### macOS
 
-从 [2.3 正式版发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.3.0) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。应用自带角色模型、Python、Qt 和 Spine 运行时，安装后可离线使用。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
+从 [最新发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) 下载 DMG，打开后将 **Arknights Desktop Pet** 拖入 **Applications**。通用二进制面向 macOS 14.4 及以上的 Apple Silicon 与 Intel Mac。此版本使用本地临时签名，尚未取得 Apple Developer ID 签名及公证，首次打开时 Gatekeeper 可能拦截。
 
 ### 开机启动
 
@@ -52,7 +52,9 @@ tar -xzf "Arknights-Desktop-Pet-2.3.0-Linux-$(uname -m).tar.gz"
 
 ### 切换角色与外观
 
-在「设置 → 常规」中点击「切换干员」右侧的名字，在头像列表中选择角色。头像下方是名字，当前角色会显示勾选标记。「人物大小」提供大（100%）、中（80%）、小（60%）三档。「表情」可随互动变化，也可手动选自然、微笑、紧张、闭眼、专注或惊讶。干员和大小会在重启后保留。
+在「设置 → 常规」中点击「切换干员」右侧的名字，在头像列表中选择角色。头像下方是名字，当前角色会显示勾选标记。「人物大小」以各干员的 Spine 原始比例为基准，提供大（100%）、中（80%）、小（60%）三档。「表情」可随互动变化，也可手动选自然、微笑、紧张、闭眼、专注或惊讶。干员和大小会在重启后保留。
+
+采用按需资源的安装包预装阿米娅和新约能天使。其他角色可在「切换干员」中点击「下载资源」。手动安装时，点击同一窗口的「打开资源文件夹」，将预先打好的角色 ZIP 按原文件名复制进去，再点击「刷新资源」并选择标有「导入资源」的角色。已安装的角色可以离线使用。
 
 「设置 → 常规 → 最高渲染帧率」提供 30、45、60、90、120 FPS 五档，默认 60。修改后本机桌宠和访客立即一起生效，重启后保留。实际帧率受设备性能和同屏人数影响。多人同屏时可以调到 45 或 30 FPS 来降低负载，走路速度不变。
 
@@ -130,7 +132,7 @@ macOS 首次开启需要允许录制系统音频，可在系统设置的「隐�
 
 ### 单机随机串门
 
-右键打开「设置 → 常规 → 单机随机串门」，随机干员会从自己的桌宠所在屏幕边缘走进来，头顶显示干员名。把文件拖给访客后，他会停在原地等你取走或保存。右键「请访客离开」时，尚未取走的文件会交回给自己的桌宠。
+右键打开「设置 → 常规 → 单机随机串门」，程序会从已安装的干员中随机选一位来访。访客从自己的桌宠所在屏幕边缘走进来，头顶显示干员名。把文件拖给访客后，他会停在原地等你取走或保存。右键「请访客离开」时，尚未取走的文件会交回给自己的桌宠。
 
 开启「随音乐起舞」后，空手的访客可以跟着主人的桌宠共舞。「设置 → 常规 → 桌面人数上限」可选 3–10 人，默认 5 人，包含自己的桌宠。局域网访客和送件干员优先到场，超出上限时会请相应数量的单机访客走离。局域网访客可以单独超过这个上限。
 
@@ -138,7 +140,7 @@ macOS 首次开启需要允许录制系统音频，可在系统设置的「隐�
 
 两台电脑连到同一个可互访的局域网，在各自的桌宠上右键打开「设置 → 局域网与互信」，打开「开启局域网穿屏」开关。下方会显示已发现的电脑数。名字默认取自电脑账号，可直接编辑「我的名字」，重启后会记住名字和开关。
 
-- 每次走到桌面的左墙或右墙，桌宠有 **25%** 的概率随机去另一台已开启的电脑。两端更新到 1.9.1 后，桌宠会沿原方向走出本机，访客在对面从对应边缘迈着相同的步子走进来，头顶显示主人的名字，也可以和当地桌宠一起活动。访客再次碰壁可以继续串门或回家。
+- 每次走到桌面的左墙或右墙，桌宠有 **25%** 的概率随机去另一台已开启的电脑。两端更新到 1.9.1 后，桌宠会沿原方向走出本机，访客在对面从对应边缘迈着相同的步子走进来，头顶显示主人的名字，也可以和当地桌宠一起活动。接待方缺少来访干员的资源时，访客以阿米娅的外观显示，照常串门和送件。访客再次碰壁可以继续串门或回家。
 - 在 Mac 菜单栏、Windows 或 Linux 系统托盘右键点击阿米娅图标，选择「召回我的桌宠」，她就会回到鼠标所在的屏幕。Linux 桌面没有托盘时，会在桌宠外出后显示召回窗口。接待方也可以右键访客选择「送回主人身边」。关闭穿屏或连接中断时，桌宠会自动回家。
 - 两端通过 IPv4 广播与单播应答发现彼此（UDP 45932）。1.6.1 起，即使只有一方能主动建立 TCP 连接，对方也可以用这条连接送桌宠来访。两台都更新即可使用双向邀请。第一次开启时，如系统询问，请允许桌宠访问本地网络；Windows 防火墙需允许应用在对应的专用网络通信。访客 Wi-Fi 的设备隔离或跨子网会影响发现。
 
@@ -177,6 +179,8 @@ Qt 6 提供透明置顶窗口、鼠标事件与桌面坐标。画布按所在屏
 
 ### 构建发布包
 
+Windows、macOS 和 Linux 的安装包只内置阿米娅、新约能天使和共享资源。发行时，在仓库根目录运行 `python packaging/build-role-packs.py`，为名单中的每个角色生成独立的 ZIP。产物默认位于 `build/role-packs/v1/`。将这些 ZIP 保留原名上传到 GitHub 仓库 `main` 分支的 `role-packs/v1/`，程序会优先下载整包。整包尚未发布时，程序会从仓库固定版本下载该角色的素材并在本地组装资源包。也可以把打好的 ZIP 单独分发给用户手动复制。
+
 #### macOS
 
 在安装了 Xcode Command Line Tools 的 Mac 上，使用 python.org 的通用版 Python 3.12 创建 `.venv`。以下命令在仓库根目录执行，产物位于 `dist/`。
@@ -189,7 +193,7 @@ python3.12 -m venv .venv
 
 #### Windows
 
-在 Windows x64 上使用 64 位 Python 3.12 和 MinGW-w64 的 `gcc`。把编译器加入 PATH，在仓库根目录运行以下命令。脚本会解压 ZIP 到含中文的临时目录，检查所有角色资源并测试应用启动。
+在 Windows x64 上使用 64 位 Python 3.12 和 MinGW-w64 的 `gcc`。把编译器加入 PATH，在仓库根目录运行以下命令。脚本会解压 ZIP 到含中文的临时目录，检查预装角色资源并测试应用启动。
 
 ```powershell
 py -3.12 -m venv .venv

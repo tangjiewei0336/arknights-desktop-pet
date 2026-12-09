@@ -18,13 +18,14 @@ class SoftDanceTest(unittest.TestCase):
         """按拍数混合轻柔舞步和安静状态，更新当前骨骼。"""
         return rig.step(.02, 0, 0., 0., face=DANCE_AUTO_FACE,
                         dance=(beat, 1., 1., .5, 0., 0.),
-                        soft=(courtesy, flower), quiet=quiet)
+                        soft=(courtesy, flower), quiet=quiet, redraw=False)
 
     def test_courtesy_brushes_and_closes_each_foot_on_the_floor(self):
         """验证轻柔礼步中两脚交替点地并回拢。"""
         for role in ROSTER:
             with self.subTest(role=role):
                 rig = self.rig(role)
+                height = rig.standing_height
                 working = []
                 for half in (0., 4.):
                     xs, ys, chest = [], [], []
@@ -35,12 +36,12 @@ class SoftDanceTest(unittest.TestCase):
                         chest.append(rig.grip_point(CHEST, 0).y())
                         self.assertAlmostEqual(lift, 0.)
                     ranges = [max(axis)-min(axis) for axis in zip(*xs)]
-                    self.assertLess(min(ranges), .6)
-                    self.assertGreater(max(ranges), 14.)
-                    self.assertLess(max(max(axis)-min(axis) for axis in zip(*ys)), 2.4)
-                    self.assertGreater(chest[48]-chest[32], 3.)  # soften both knees into the bow
+                    self.assertLess(min(ranges), .003*height)
+                    self.assertGreater(max(ranges), .065*height)
+                    self.assertLess(max(max(axis)-min(axis) for axis in zip(*ys)), .012*height)
+                    self.assertGreater(chest[48]-chest[32], .014*height)  # soften both knees into the bow
                     for first,last in zip(xs[0],xs[-1]):
-                        self.assertAlmostEqual(first,last,delta=.6)
+                        self.assertAlmostEqual(first, last, delta=.003*height)
                     working.append(ranges.index(max(ranges)))
                 self.assertNotEqual(*working)
 
@@ -49,6 +50,7 @@ class SoftDanceTest(unittest.TestCase):
         for role in ROSTER:
             with self.subTest(role=role):
                 rig = self.rig(role)
+                height = rig.standing_height
                 xs, ys = [], []
                 for frame in range(81):
                     beat = frame/10
@@ -59,14 +61,14 @@ class SoftDanceTest(unittest.TestCase):
                         near, far = sorted((rig.palm(0),rig.palm(1)), key=lambda p:p.x())
                         chest = rig.grip_point(CHEST, 0)
                         if len(ROSTER[role].hand_sides) == 2:
-                            self.assertGreater(far.x()-near.x(), 15.)
-                            self.assertGreater(far.y()-near.y(), 9.)
+                            self.assertGreater(far.x()-near.x(), .07*height)
+                            self.assertGreater(far.y()-near.y(), .04*height)
                         else:
-                            self.assertLess(near.x(), chest.x()-8.)
+                            self.assertLess(near.x(), chest.x()-.036*height)
                             self.assertLess(near.y(), chest.y())
-                        self.assertLess(chest.y()-near.y(), 15.)  # below the eye line
-                self.assertLess(max(max(col)-min(col) for col in zip(*xs)), .65)
-                self.assertLess(max(max(col)-min(col) for col in zip(*ys)), 1.2)
+                        self.assertLess(chest.y()-near.y(), .07*height)  # below the eye line
+                self.assertLess(max(max(col)-min(col) for col in zip(*xs)), .0032*height)
+                self.assertLess(max(max(col)-min(col) for col in zip(*ys)), .006*height)
 
     def test_palms_take_a_continuous_arc_between_soft_poses_and_nodding(self):
         """验证柔和姿势与点头之间切换时掌心沿连续轨迹移动。"""
@@ -82,5 +84,5 @@ class SoftDanceTest(unittest.TestCase):
                         palms = [rig.palm(i) for i in range(2)]
                         if frame > 0:
                             for a,b in zip(palms,previous):
-                                self.assertLess(math.hypot(a.x()-b.x(),a.y()-b.y()), 16.)
+                                self.assertLess(math.hypot(a.x()-b.x(), a.y()-b.y()), .078*rig.standing_height)
                         previous = palms

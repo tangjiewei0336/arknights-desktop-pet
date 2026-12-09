@@ -200,9 +200,10 @@ class WindowSeatTest(unittest.TestCase):
         self.assertFalse(pet.perch_suspended)
 
         self.host.rect = original
-        for _ in range(100):
-            pet.last_time -= .03
-            pet.tick()
+        with patch("pet.QCursor", SimpleNamespace(pos=lambda: area.topLeft())):
+            for _ in range(100):
+                pet.last_time -= .03
+                pet.tick()
         self.assertEqual(pet.mode, "walk")
 
     def test_minimizing_during_descent_releases_from_the_last_window_position(self):

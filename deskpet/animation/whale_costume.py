@@ -6,13 +6,9 @@ from functools import lru_cache
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QTransform
 
-from deskpet import ROOT
-
-
 @lru_cache(maxsize=1)
-def parts():
+def parts(root):
     """读取并缓存大肥鱼前景部件、肢体贴图与绘制数据。"""
-    root = ROOT / "assets/dafeiyu"
     images = {}
     for name in ("head", "back", "hair", "tail", "dress", "dress_back",
                  "upper_arm", "sleeve", "hand", "thigh", "sock", "shoe"):
@@ -78,11 +74,11 @@ def segment(p, image, start, end, width):
 
 
 class WhaleCostume:
-    def __init__(self, rig):
+    def __init__(self, rig, root):
         """通过参考骨骼创建大肥鱼的分件外观，并记录局部对齐参数。"""
         self.pose = (ct.c_float * 36)()
         self.head_bounds = QRectF()
-        self.images = parts()
+        self.images = parts(root / "dafeiyu")
         rig.api.model_costume_pose(rig.handle, self.pose)
         self.head_rest = self.pose[34]
 

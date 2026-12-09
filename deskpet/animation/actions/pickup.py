@@ -97,7 +97,7 @@ def _step_pickup(courier, pet, packet, dt, floor):
     lift = ease(min(1., packet.lift_time/PICKUP_LIFT))
     dip = bend*(1.-lift)
     if bending:
-        pet.angle = math.radians(50.*dip)*pet.facing
+        pet.angle = math.radians(65.*dip)*pet.facing
     pet.rig.walk(not bending)
     face = pet.face_override if pet.face_override is not None else 0
     pet.rig.step(dt, pet.side, 0., 0., face=face,

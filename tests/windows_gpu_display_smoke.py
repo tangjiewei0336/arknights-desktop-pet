@@ -30,7 +30,8 @@ def compare_silhouette(reference, actual):
 
 def check(actor, backdrop):
     actor.timer.stop()
-    actor.root = QPointF(QApplication.primaryScreen().availableGeometry().center())
+    area = QApplication.primaryScreen().availableGeometry()
+    actor.root = QPointF(area.center().x(), area.bottom() - 16 + actor.ground_offset())
     actor.redraw()
     backdrop.setStyleSheet("background: #1d6e2b")
     backdrop.setGeometry(actor.geometry())
@@ -78,9 +79,9 @@ def check(actor, backdrop):
     actor.mode = "hover"
     actor.hover_time = 1.2
     actor.redraw()
-    QTest.qWait(60)
     media = actor.buttons[0]
-    assert media.isVisible() and hit(pet, media.geometry().center())
+    wait_for(lambda: media.isVisible() and hit(pet, media.geometry().center()),
+             "The hover media button did not receive native input")
     assert window.grabWindow().pixelColor(physical(media.geometry().center())).alpha() > 100
 
     actions = []

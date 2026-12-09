@@ -1,0 +1,119 @@
+"""Check missing-role actions without downloading real GitHub assets."""
+
+import os
+from pathlib import Path
+from threading import Event
+from time import monotonic, sleep
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import QApplication, QDialog
+
+from deskpet.desktop.role_picker import PACK_ACTION, PackError, RolePicker
+
+
+class RolePickerPacksTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.installed = {"阿米娅"}
+        self.copied = {}
+        self.enterContext(patch("deskpet.desktop.role_picker.role_available", side_effect=self.installed.__contains__))
+        self.enterContext(patch("deskpet.desktop.role_picker.copied_archive", side_effect=self.copied.get))
+        self.enterContext(patch("deskpet.desktop.role_picker.portrait", side_effect=lambda _role: QPixmap()))
+        self.picker = RolePicker("阿米娅", QRect(0, 0, 1024, 680))
+        self.addCleanup(self.picker.close)
+        self.picker.show()
+        self.item = self.picker.roles.findItems("万顷", Qt.MatchExactly)[0]
+
+    def wait_for(self, condition):
+        deadline = monotonic() + 2
+        while not condition() and monotonic() < deadline:
+            self.app.processEvents()
+            sleep(.01)
+        self.assertTrue(condition())
+
+    def test_uninstalled_role_switches_only_after_background_download(self):
+        release = Event()
+        started = Event()
+
+        def install(role, progress, cancelled):
+            progress(2, 4)
+            started.set()
+            if release.wait(2) and not cancelled():
+                self.installed.add(role)
+
+        self.assertTrue(self.item.data(Qt.DecorationRole).isNull())
+        self.assertEqual(self.item.data(PACK_ACTION), "下载资源")
+        with patch("deskpet.desktop.role_picker.download_role_pack", side_effect=install):
+            self.picker.choose(self.item)
+            try:
+                self.wait_for(lambda: started.is_set() and self.picker.progress_bar.value() == 50)
+                self.assertIsNone(self.picker.role)
+            finally:
+                release.set()
+            self.wait_for(lambda: self.picker.result() == QDialog.Accepted)
+        self.assertEqual(self.picker.role, "万顷")
+
+    def test_refresh_offers_local_import_and_download_after_bad_archive(self):
+        self.copied["万顷"] = Path("pack.zip")
+        self.picker.refresh.click()
+        self.assertEqual(self.item.data(PACK_ACTION), "导入资源")
+
+        def install(role, **_):
+            self.installed.add(role)
+
+        with (patch("deskpet.desktop.role_picker.prepare_role", side_effect=PackError("ZIP 已损坏")) as local,
+              patch("deskpet.desktop.role_picker.download_role_pack", side_effect=install) as online):
+            self.picker.choose(self.item)
+            self.wait_for(self.picker.retry.isVisible)
+            self.assertIsNone(self.picker.role)
+            self.assertIn("ZIP 已损坏", self.picker.message.text())
+            online.assert_not_called()
+            local.assert_called_once()
+            self.assertEqual(local.call_args.args, ("万顷",))
+            self.assertTrue(callable(local.call_args.kwargs["cancelled"]))
+            self.picker.retry.click()
+            self.wait_for(lambda: self.picker.result() == QDialog.Accepted)
+            online.assert_called_once()
+        self.assertEqual(self.picker.role, "万顷")
+
+    def test_copied_zip_installs_without_network(self):
+        self.copied["万顷"] = Path("pack.zip")
+
+        def install(role, *, cancelled):
+            self.installed.add(role)
+            return True
+
+        with (patch("deskpet.desktop.role_picker.prepare_role", side_effect=install),
+              patch("deskpet.desktop.role_picker.download_role_pack") as online):
+            self.picker.choose(self.item)
+            self.wait_for(lambda: self.picker.result() == QDialog.Accepted)
+            online.assert_not_called()
+        self.assertEqual(self.picker.role, "万顷")
+
+    def test_closing_picker_cancels_pending_download(self):
+        started = Event()
+        stopped = Event()
+
+        def install(role, progress, cancelled):
+            started.set()
+            deadline = monotonic() + 2
+            while not cancelled() and monotonic() < deadline:
+                sleep(.01)
+            if cancelled():
+                stopped.set()
+                raise PackError("已取消")
+
+        with patch("deskpet.desktop.role_picker.download_role_pack", side_effect=install):
+            self.picker.choose(self.item)
+            self.wait_for(started.is_set)
+            self.picker.reject()
+            self.wait_for(stopped.is_set)
+        self.assertIsNone(self.picker.role)
+        self.assertIsNone(self.picker.task)

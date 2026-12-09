@@ -21,10 +21,12 @@ from deskpet.animation.rig import (
     CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_coverage, native_alpha_region, native_alpha_top,
 )
 from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_pose
+from deskpet.animation.role_assets import BUILTIN_ROLES, installed_roles, role_asset_root, role_available
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.role_picker import RolePicker
 from deskpet.desktop.quick_display import PetFrameDisplay, enable_gpu_display
 from deskpet.desktop.window_edges import HostLayer, reveal_windows_overlay, visible_windows, window_exists
+from deskpet.desktop.window_hang import WindowHang
 from deskpet.desktop.window_highlight import WindowHighlight
 from deskpet.desktop.window_descent import WindowDescent
 from deskpet.desktop.window_seat import find_seat
@@ -228,9 +230,6 @@ class EdgeView(QWidget):
 class Amiya(QWidget):
     """封装单个桌宠窗体的移动、输入和动作状态，使用 Rig 采样角色骨骼。"""
 
-    # Keep space around the skeleton origin for ears and swinging arms.
-    window_anchor = QPointF(240, 298)
-
     wallHit = Signal(int)
     sendHome = Signal()
     walkedOut = Signal()
@@ -252,11 +251,11 @@ class Amiya(QWidget):
         self._window_seating_enabled = self.settings.value("windowSeatingEnabled", True, type=bool)
         if role is None:
             saved_role = self.settings.value("role", "") if not owner else ""
-            role = saved_role if isinstance(saved_role, str) and saved_role in ROSTER else "阿米娅"
+            role = saved_role if isinstance(saved_role, str) and role_available(saved_role) else "阿米娅"
         self.setWindowTitle(role)
         self.owner = owner
         self.local_guest = False
-        self.effects = OperatorEffects()
+        self.effects = OperatorEffects(role)
         self.desktop = None
         self.file_press = None
         self.file_drag_over = False
@@ -291,7 +290,6 @@ class Amiya(QWidget):
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setMouseTracking(True)
-        self.resize(480, 370)
         saved = str(self.settings.value("sizePercent", 100))
         self.size_percent = next((v for v in SIZE_OPTIONS.values() if str(v) == saved), 100)
         if size in SIZE_OPTIONS.values():
@@ -609,23 +607,29 @@ class Amiya(QWidget):
         # Qt.ThresholdDither includes alpha values from 128 through 255.
         return self.logical_hit_image().pixel(point) >> 24 >= 128
 
-    def frame_corner(self):
+    def viewport_size(self, area):
+        """留出坐姿、转体及头顶控件的空间，同时把窗体限制在当前屏幕内。"""
+        height = self.rig.standing_height
+        return (min(area.width(), max(480, math.ceil(height*1.7))),
+                min(area.height(), max(370, math.ceil(height+156))))
+
+    def frame_corner(self, area, width, height):
         """返回当前姿态所需的逻辑窗体位置。"""
-        corner = self.root - self.window_anchor
+        anchor = QPointF(width/2., height-72.)
+        corner = self.root - anchor
         if self.portal:
             corner = QPointF(self.portal.corner(self))
         if self.mode in ("held", "fall", "land") or (self.mode == "perch" and self.perch_progress < 1.):
             center = self.rig.flip_center()
             corner += self.basis().map(center) - QPointF(self.facing*center.x(), center.y())
         if self.mode in ("rest", "rise"):
-            corner.setY(self.rest_floor - self.window_anchor.y())
+            corner.setY(self.rest_floor - anchor.y())
             # A nearby occupied bench can shift the new seat away from the
             # starting pose. Keep the full seat in view during the transition.
-            corner.setX(clamp(corner.x(), self.bench_rect.right()-self.width(), self.bench_rect.left()))
+            corner.setX(clamp(corner.x(), self.bench_rect.right()-width, self.bench_rect.left()))
         if self.mode in ("walk", "hover", "perch", "unperch"):
-            area = self.display.availableGeometry()
-            corner.setX(clamp(corner.x(), area.left(), area.right()+1-self.width()))
-            corner.setY(clamp(corner.y(), area.top(), area.bottom()+1-self.height()))
+            corner.setX(clamp(corner.x(), area.left(), area.right()+1-width))
+            corner.setY(clamp(corner.y(), area.top(), area.bottom()+1-height))
         return corner.toPoint()
 
     def redraw(self, refresh_hover_area=False):
@@ -637,7 +641,11 @@ class Amiya(QWidget):
             self.effects.clear(self)
             self.draw_crossing()
             return
-        corner = self.frame_corner()
+        area = self.display.availableGeometry()
+        width, height = self.viewport_size(area)
+        if width != self.width() or height != self.height():
+            self.resize(width, height)
+        corner = self.frame_corner(area, width, height)
         if self.pos() != corner:
             self.move(corner)
         self.origin = self.root - QPointF(corner)
@@ -682,7 +690,7 @@ class Amiya(QWidget):
         if refresh_hover_area and self.mode == "hover":
             self.hover_area = self.body_region
         self.effects.layout(self)
-        area = self.display.availableGeometry().translated(-self.pos()).intersected(self.rect())
+        area = area.translated(-corner).intersected(self.rect())
         media_region = self.layout_media(area)
         if self.owner:
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
@@ -1027,7 +1035,7 @@ class Amiya(QWidget):
                              self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip,
                              walk_broom=self.mode == "walk" and not self.rig.carrying)
             self.effects.clear(self)
-            self.effects = OperatorEffects()
+            self.effects = OperatorEffects(name)
             previous, self.rig = self.rig, replacement
             if previous.carrying:
                 self.rig.carrying = True
@@ -1710,7 +1718,11 @@ class Amiya(QWidget):
         if self.perch_progress < 1.:
             self.perch_release_pending = True
             return
-        self.descent = WindowDescent(self)
+        back = WindowHang(self.rig.name)
+        if not back.available:
+            self.leave_window(jump=True)
+            return
+        self.descent = WindowDescent(self, back)
         self.mode, self.grip, self.side = "unperch", CHEST, 0
         self.hands = self.angle = 0.
         self.unsetCursor()
@@ -2007,7 +2019,7 @@ class Amiya(QWidget):
     def edge_span(self):
         """返回角色与访客标签在屏幕边缘完全进出需要的余量。"""
         # Includes long hair, carried weapons and the widest visitor badge.
-        return max(100., 165.*self.size_percent/100)
+        return max(100., self.rig.horizontal_reach*self.rig.scale/DENSITY+24.)
 
     def clear_crossing(self):
         """清除跨屏用的辅助窗体和临时显示目标。"""
@@ -2026,7 +2038,7 @@ class Amiya(QWidget):
 
     def portal_span(self):
         """返回角色走进或走出传送门时需要的完整步行距离。"""
-        return 150.*self.size_percent/100
+        return self.edge_span()
 
     def start_portal_exit(self, direction=None):
         """为离开当前桌面的角色开始传送门动画。"""
@@ -2198,11 +2210,9 @@ class Amiya(QWidget):
         else:
             self.clear_crossing()
 
-    @staticmethod
-    def place_view(widget, area, root):
+    def place_view(self, widget, area, root):
         """在指定屏幕中为跨屏窗体定位，并返回根节点的局部坐标。"""
-        width = min(480, area.width())
-        height = min(370, area.height())
+        width, height = self.viewport_size(area)
         # A guest can start leaving well inside the screen. Follow it with
         # the same viewport until the viewport reaches the screen edge.
         x = round(clamp(root.x()-width/2, area.left(), area.right()+1-width))
@@ -2473,8 +2483,11 @@ class Amiya(QWidget):
         if self.descent and not self.descent.airborne(self, dt):
             self.descent = None
         if batch_draw:
-            if self.mode == "walk" and self.timer.defer_draw(self.rig.draw, self.redraw, self.frame_corner()):
-                return
+            if self.mode == "walk":
+                width, height = self.viewport_size(area)
+                if width == self.width() and height == self.height():
+                    if self.timer.defer_draw(self.rig.draw, self.redraw, self.frame_corner(area, width, height)):
+                        return
             self.rig.draw()
         self.redraw()
 
@@ -2522,12 +2535,21 @@ if __name__ == "__main__":
         QMessageBox.information(None, "明日方舟桌宠 · 需要 X11 或 XWayland", wayland_message)
         sys.exit(1)
     if sys.argv[1:] == ["--check-assets"]:
-        from deskpet.desktop.window_hang import WindowHang
         bench_image()
-        for role in ROSTER:
+        if sys.platform == "win32":
+            from deskpet.desktop.mesh_display import shader
+            shader("vert")
+            shader("frag")
+        for role in BUILTIN_ROLES:
+            if role_asset_root(role) != ROOT / "assets":
+                raise RuntimeError(f"缺少预装角色资源 {role}")
+        roles = BUILTIN_ROLES if getattr(sys, "frozen", False) else installed_roles()
+        for role in roles:
             model = Rig(role)
             try:
                 hanging = WindowHang(role)
+                if not hanging.available:
+                    raise RuntimeError(f"{role} 扒窗素材缺失")
                 for extension in (0., .5, 1.):
                     frame, grip, soles = hanging.frame(extension, 160)
                     if frame.isNull() or not frame.rect().contains(grip.toPoint()) or soles.y() <= grip.y():
