@@ -5,6 +5,7 @@ from deskpet.animation.policy import ActionReceipt, PolicyRunner, validate_polic
 
 class PolicyTest(unittest.TestCase):
     def test_validator_rejects_malformed_or_unbounded_commands(self):
+        """验证动作验证器拒绝无效字段及超出限额的命令。"""
         for node in (
             {"op": "exec", "code": "print(1)"},
             {"op": "wait", "seconds": 1000},
@@ -18,6 +19,7 @@ class PolicyTest(unittest.TestCase):
             validate_policy({"op": "sequence", "steps": [{"op": "nod"}]*64})
 
     def test_repeat_rejects_invalid_counts_and_excessive_expansion(self):
+        """验证循环次数和展开后的规模不能超过策略限制。"""
         for count in (0, -1, 17, True, 2., "2", None):
             with self.subTest(count=count), self.assertRaisesRegex(ValueError, "count"):
                 validate_policy({"op": "repeat", "count": count, "body": {"op": "nod"}})
@@ -27,6 +29,7 @@ class PolicyTest(unittest.TestCase):
             }})
 
     def test_can_start_validates_the_same_actions_as_execution(self):
+        """验证预检查和动作执行使用相同的动作参数规则。"""
         actions = (
             {"op": "nod"}, {"op": "wave", "target": "home", "duration_s": .5, "intensity": .4},
             {"op": "drag"}, {"op": "carry", "actor": "home"}, {"op": "high_five"},
@@ -39,6 +42,7 @@ class PolicyTest(unittest.TestCase):
                 self.assertEqual(program["condition"]["action"], program["then"])
 
     def test_predicate_validation_rejects_malformed_trees_and_counts_nested_nodes(self):
+        """验证条件节点的结构限制和递归节点数限制。"""
         fact = {"op": "has_fallen_item"}
         invalid_conditions = (
             {"op": "all", "conditions": []}, {"op": "any", "conditions": fact}, {"op": "not"},
@@ -66,6 +70,7 @@ class PolicyTest(unittest.TestCase):
             validate_policy(program)
 
     def test_boolean_predicates_short_circuit_and_recheck_live_state(self):
+        """验证布尔条件短路求值，并在下一轮按角色实时状态重新检查。"""
         action = {"op": "high_five", "actor": "home", "target": "partner"}
         program = validate_policy({"op": "repeat", "count": 2, "body": {
             "op": "if", "condition": {"op": "all", "conditions": [
@@ -81,6 +86,7 @@ class PolicyTest(unittest.TestCase):
         ready = True
 
         def check(node, bindings):
+            """记录原子条件的求值次序，并用可变的测试状态决定结果。"""
             self.assertIs(bindings, roles)
             checked.append(node["op"])
             if node["op"] == "can_start":
@@ -102,6 +108,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(checked, ["can_start", "has_fallen_item", "can_start"])
 
     def test_repeat_rechecks_guards_waits_for_receipts_and_stops_on_interrupt(self):
+        """验证循环重查条件、等待每个回执，并在动作中断时停止。"""
         program = validate_policy({"op": "repeat", "count": 3, "body": {
             "op": "if", "condition": {"op": "can_start", "action": {"op": "wave", "actor": "home"}},
             "then": {"op": "wave", "actor": "home"}, "else": {"op": "nod"},
@@ -111,6 +118,7 @@ class PolicyTest(unittest.TestCase):
         available = True
 
         def start(node, roles):
+            """记录本次执行的动作和绑定角色，并返回可由测试推进的回执。"""
             started.append((node["op"], roles[node["actor"]]))
             return ActionReceipt(node)
 
@@ -130,6 +138,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(len(started), 2)
 
     def test_nested_repeat_completes_after_exactly_the_requested_iterations(self):
+        """验证嵌套循环只执行指定次数后完成。"""
         program = validate_policy({"op": "repeat", "count": 3, "body": {
             "op": "repeat", "count": 2, "body": {"op": "nod"},
         }})
@@ -142,6 +151,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(runner.status, "completed")
 
     def test_condition_uses_live_state_and_wait_starts_after_action_completes(self):
+        """验证动作结束后才开始等待，且分支使用执行时的实时条件。"""
         program = validate_policy({"op": "sequence", "steps": [
             {"op": "wave"}, {"op": "wait", "seconds": .2},
             {"op": "if", "condition": {"op": "can_start", "action": {"op": "high_five"}},
@@ -151,6 +161,7 @@ class PolicyTest(unittest.TestCase):
         started = []
 
         def start(node, roles):
+            """记录已启动的动作，并提供供测试设置完成状态的回执。"""
             started.append(node["op"])
             return ActionReceipt(node)
 
@@ -171,6 +182,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(runner.status, "completed")
 
     def test_attempt_falls_back_only_when_the_primary_is_unavailable(self):
+        """验证主动作无法开始时才尝试备用动作。"""
         program = validate_policy({"op": "attempt", "action": {"op": "high_five"}, "else": {"op": "nod"}})
         roles = {"self": object(), "partner": object()}
         for available in (True, False):
@@ -178,6 +190,7 @@ class PolicyTest(unittest.TestCase):
                 started = []
 
                 def start(node, roles):
+                    """模拟主动作是否可启动，并记录尝试过的动作。"""
                     started.append(node["op"])
                     if node["op"] == "high_five" and not available:
                         return None
@@ -194,6 +207,7 @@ class PolicyTest(unittest.TestCase):
                 self.assertEqual(started, ["high_five"] if available else ["high_five", "nod"])
 
     def test_attempt_without_fallback_skips_action_and_unavailable_fallback_rejects(self):
+        """验证无备用时跳过无法开始的主动作，有备用但无法开始时拒绝执行。"""
         action = {"op": "carry"}
         options = ({"op": "attempt", "action": action},
                    {"op": "attempt", "action": action, "else": {"op": "nod"}})
@@ -204,6 +218,7 @@ class PolicyTest(unittest.TestCase):
             self.assertEqual(runner.status, expected)
 
     def test_attempt_counts_both_actions_in_the_execution_limit(self):
+        """验证主动作与备用动作都计入策略执行限额。"""
         node = {"op": "attempt", "action": {"op": "drag"}, "else": {"op": "nod"}}
         with self.assertRaisesRegex(ValueError, "展开"):
             validate_policy({"op": "repeat", "count": 16, "body": {"op": "repeat", "count": 6, "body": node}})

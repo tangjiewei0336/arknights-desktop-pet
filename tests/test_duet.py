@@ -26,10 +26,12 @@ class DuetTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        """创建双人舞测试所需的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
+        """建立隔离的桌宠、虚拟节拍和桌面控制器。"""
         temp = self.enterContext(tempfile.TemporaryDirectory())
         settings = QSettings(str(Path(temp) / "desktop.ini"), QSettings.IniFormat)
         self.enterContext(patch("pet.QSettings", return_value=settings))
@@ -47,12 +49,14 @@ class DuetTest(unittest.TestCase):
         self.playing = False
 
     def close_desktop(self):
+        """停止测试桌面及角色，并清理 Qt 窗体。"""
         for link in tuple(self.desk.guests):
             self.desk.net.visitorLeft.emit(link)
         self.desk.close()
         self.home.close()
 
     def arrive(self, role, direction=1):
+        """按指定角色和方向模拟一名访客到达。"""
         link = Link(QTcpSocket(), self.desk.net)
         self.desk.net.visitorArrived.emit(link, dict(role=role, name="访客", size=100,
                                                      direction=direction, distance=0.))
@@ -61,6 +65,7 @@ class DuetTest(unittest.TestCase):
         return link, guest
 
     def frame(self):
+        """推进一帧测试时钟、音频和桌面角色状态。"""
         self.now += self.step
         if self.playing:
             self.source.state = Rhythm(self.now, self.origin, .5, True, .82, "轻快", "展开")
@@ -68,6 +73,7 @@ class DuetTest(unittest.TestCase):
             pet.tick()
 
     def until(self, condition, seconds=18):
+        """持续推进帧，直到给定条件成立或超过模拟时限。"""
         for _ in range(round(seconds/self.step)):
             self.frame()
             if condition():
@@ -75,14 +81,17 @@ class DuetTest(unittest.TestCase):
         self.fail("Timed out waiting for duet stage")
 
     def partnered(self, guest):
+        """判断指定访客是否成为本机角色的当前舞伴。"""
         return (self.desk.duet is not None and self.desk.duet.guest is guest and
                 self.home.mode == guest.mode == "dance")
 
     def start_music(self):
+        """将测试音乐源切换到可供双人舞使用的播放状态。"""
         self.home.toggle_music(True)
         self.playing = True
 
     def test_silent_desktop_never_starts_a_capture_or_a_duet(self):
+        """验证安静桌面不会为访客另开录音或触发共舞。"""
         _, guest = self.arrive("缪尔赛思")
         self.until(lambda: guest.mode == "walk")
         for _ in range(65):
@@ -98,6 +107,7 @@ class DuetTest(unittest.TestCase):
         self.capture.assert_called_once()
 
     def test_solo_guest_walks_in_and_both_follow_one_song_until_silence(self):
+        """验证访客会走到本机角色身边共舞，音乐结束后恢复原状态。"""
         self.start_music()
         self.until(lambda: self.home.mode == "dance")
         self.assertIsNone(self.desk.duet)
@@ -139,6 +149,7 @@ class DuetTest(unittest.TestCase):
         self.assertFalse(self.source.stop_event.is_set())
 
     def test_second_visitor_does_not_steal_partner_and_can_join_after_recall(self):
+        """验证第二个访客不会抢占当前舞伴，在原舞伴被召回后可以加入。"""
         self.start_music()
         first, guest = self.arrive("缪尔赛思")
         self.until(lambda: self.partnered(guest))
@@ -158,6 +169,7 @@ class DuetTest(unittest.TestCase):
         self.assertFalse(self.source.stop_event.is_set())
 
     def test_visitor_on_second_display_walks_across_the_shared_edge_to_dance(self):
+        """验证另一块屏幕的访客会跨过相邻边缘来与本机角色共舞。"""
         screens = []
         left = Display(screens, (0, 0, 640, 720))
         right = Display(screens, (640, 0, 640, 720))

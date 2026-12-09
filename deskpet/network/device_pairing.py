@@ -27,6 +27,7 @@ class DevicePairing(QObject):
     changed = Signal()
 
     def __init__(self, transport, trust):
+        """绑定文件传输后端、信任列表和互信申请接收回调。"""
         super().__init__(transport)
         self.transport, self.net, self.trust = transport, transport.net, trust
         self.incoming = self.outgoing = None
@@ -35,6 +36,7 @@ class DevicePairing(QObject):
         transport.pair_received = self.receive
 
     def request(self, peer):
+        """向在线且尚未互信的候选设备发出申请，并在后台等待确认。"""
         route = self.net.file_devices().get(peer)
         if (self.outgoing or not self.transport.listener or not route or peer == self.net.identity
                 or self.trust.get(peer) or (self.incoming and self.incoming.peer == peer)):
@@ -46,6 +48,7 @@ class DevicePairing(QObject):
         self.outgoing = req
         self.status.emit(f"等待 {req.name} 确认 · {req.peer}")
         def exchange():
+            """在绑定对方证书的 TLS 会话中完成申请、确认与回执交换。"""
             outcome = "连接失败或申请超时。可以请对方从设置里向本机发起申请。"
             ok = False
             try:
@@ -66,6 +69,7 @@ class DevicePairing(QObject):
             except (OSError, ValueError):
                 pass
             def finish():
+                """处理仍有效的主动申请结果，成功时记录信任并刷新界面状态。"""
                 if self.outgoing is req:
                     self.outgoing = None
                     if ok and self.net.identity == identity.id:
@@ -78,6 +82,7 @@ class DevicePairing(QObject):
         _thread(exchange)
 
     def receive(self, tls, peer, message):
+        """校验收到的互信申请，执行冷却限制并向界面发出邀请信号。"""
         remote = self.net.file_devices().get(peer)
         nonce = message.get("nonce")
         name = clean_name(message.get("name"))
@@ -97,6 +102,7 @@ class DevicePairing(QObject):
         self.invitation.emit(req)
 
     def answer(self, req, allowed):
+        """回复当前的互信邀请，拒绝时关闭连接，同意时等待对端确认。"""
         if self.incoming is not req or req.deciding:
             return
         req.deciding = True
@@ -109,6 +115,7 @@ class DevicePairing(QObject):
             return
 
         def confirm():
+            """在后台发送同意消息并验证对端返回的确认。"""
             ok = False
             try:
                 req.sock.settimeout(5)
@@ -118,6 +125,7 @@ class DevicePairing(QObject):
             except (OSError, ValueError):
                 pass
             def finish():
+                """在确认通过且本机身份未变时记录互信，随后通知对方。"""
                 if self.incoming is not req:
                     return
                 self.incoming = None
@@ -131,6 +139,7 @@ class DevicePairing(QObject):
         _thread(confirm)
 
     def cancel(self, peer=None):
+        """取消指定设备或所有待处理申请，关闭相应连接并撤下提示。"""
         if self.outgoing and (peer is None or self.outgoing.peer == peer):
             req, self.outgoing = self.outgoing, None
             _close(req.sock)

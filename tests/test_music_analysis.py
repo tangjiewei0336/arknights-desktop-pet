@@ -8,6 +8,7 @@ from deskpet.animation.music import BeatTracker, MusicPhrases, Rhythm, choose_mo
 
 class AnalysisTest(unittest.TestCase):
     def test_syncopated_layer_keeps_fast_quarter_notes(self):
+        """验证加入切分节奏后仍识别到较快的四分音符节拍。"""
         bpm = 174
         period = 60/bpm
         rng = random.Random(1)
@@ -40,9 +41,11 @@ class AnalysisTest(unittest.TestCase):
         self.assertGreater(accurate/checked, .90)
 
     def test_level_plateau_does_not_latch_chorus(self):
+        """验证稳定的音量平台不会让分析器长期锁定在副歌段。"""
         phrases = MusicPhrases()
 
         def feed(level, count):
+            """将同一响度的特征送入分析器指定帧数。"""
             for _ in range(200*count):
                 phrases.feed(level,.55,.21,.12,.5,True)
 
@@ -55,6 +58,7 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(phrases.section, "展开")
 
     def test_same_tempo_and_volume_can_call_for_different_chorus_moves(self):
+        """验证副歌即使速度和响度相同也能按其他特征分配不同的舞步。"""
         for period in (.34, .68):
             for gain in (.025, .2):
                 for melodic in (False, True):
@@ -77,6 +81,7 @@ class AnalysisTest(unittest.TestCase):
                             self.assertIn("应援跳", moves)
 
     def test_gentle_pitched_sound_nods_and_silence_clears_expression(self):
+        """验证舒缓有音高的声音触发轻点头，静音后清空对应表现。"""
         tracker = BeatTracker()
         for i in range(550):
             rms = .10 + .008*math.sin(i*.04)
@@ -91,12 +96,14 @@ class AnalysisTest(unittest.TestCase):
         self.assertFalse(tracker.snapshot(7.).lyrical)
 
     def test_steady_broadband_noise_does_not_nod(self):
+        """验证稳定的宽带噪声不会触发跟随音乐点头。"""
         tracker = BeatTracker()
         for i in range(500):
             tracker.feed(i/100, .12, .04, .035, (.004,)*12)
         self.assertFalse(tracker.snapshot(5.).calm)
 
     def test_short_tuned_drum_hits_do_not_form_a_sustained_melody(self):
+        """验证有音高的短鼓点不会被识别为持续旋律。"""
         phrases = MusicPhrases()
         for i in range(800):
             rms = .5*math.exp(-(i%50)/3.)
@@ -106,6 +113,7 @@ class AnalysisTest(unittest.TestCase):
         self.assertFalse(phrases.lyrical)
 
     def test_slow_bass_accents_and_bright_backing_stay_active_across_gains(self):
+        """验证慢速低频重音和明亮伴奏在增益变化后仍保持活动判定。"""
         for gain in (.04, .32):
             tracker = BeatTracker()
             for i in range(1600):
@@ -120,6 +128,7 @@ class AnalysisTest(unittest.TestCase):
             self.assertFalse(state.calm)
 
     def test_loud_sustained_chords_do_not_imply_high_arousal(self):
+        """验证响亮的持续和弦不会仅凭音量被识别为高唤醒状态。"""
         tracker = BeatTracker()
         for i in range(1200):
             rms = .35 + .02*math.sin(i*.007)

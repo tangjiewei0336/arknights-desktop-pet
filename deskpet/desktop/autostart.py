@@ -18,6 +18,7 @@ RUN_VALUE = "ArknightsDesktopPet"
 
 
 def _command():
+    """生成登录后启动当前桌宠所需的可执行文件路径和参数。"""
     # Resolving a virtualenv's interpreter symlink would lose its site-packages.
     exe = Path(sys.executable).absolute()
     if getattr(sys, "frozen", False):
@@ -30,6 +31,7 @@ def _command():
 
 
 def _entry_path():
+    """返回 macOS 或 Linux 下该桌宠的登录项配置路径。"""
     if sys.platform == "darwin":
         return Path.home() / "Library/LaunchAgents" / (AGENT_LABEL + ".plist")
     if sys.platform.startswith("linux"):
@@ -41,6 +43,7 @@ def _entry_path():
 
 
 def _desktop_arg(arg):
+    """按桌面入口文件的转义规则引用单个 Exec 参数。"""
     # Exec quoting is parsed after the desktop-entry string escapes.
     quoted = "".join("\\" + c if c in '"`$\\' else c for c in arg)
     quoted = quoted.replace("\\", "\\\\").replace("%", "%%")
@@ -48,6 +51,7 @@ def _desktop_arg(arg):
 
 
 def _desktop_exec(command):
+    """将启动命令编码为 Linux 桌面入口的 Exec 字段。"""
     # Some launchers validate the first token before expanding literal %%.
     # The Exec specification also excludes '=' in the executable path.
     if "%" in command[0] or "=" in command[0]:
@@ -56,7 +60,7 @@ def _desktop_exec(command):
 
 
 def is_enabled():
-    """Read the login item on disk/in the registry for this executable."""
+    """查询当前可执行文件是否已写入系统的桌宠登录项。"""
     command = _command()
     try:
         if sys.platform == "win32":
@@ -87,7 +91,7 @@ def is_enabled():
 
 
 def set_enabled(enabled):
-    """Install or remove the login item. OSError/ValueError can be shown in the UI."""
+    """安装或删除系统登录项，操作失败时将异常交给设置界面处理。"""
     command = _command()
     if sys.platform == "win32":
         import winreg

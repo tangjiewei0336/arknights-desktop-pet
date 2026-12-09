@@ -9,6 +9,7 @@ from deskpet.animation.roster import ROSTER
 
 
 def check_desktop(app, pet_type):
+    """检查 Linux 打包后的 X11、D-Bus 和透明桌宠窗体能否正常工作。"""
     if app.platformName() != "xcb":
         raise RuntimeError(f"Expected the X11 desktop backend, got {app.platformName()}")
     if not QDBusConnection.sessionBus().interface().registeredServiceNames().isValid():

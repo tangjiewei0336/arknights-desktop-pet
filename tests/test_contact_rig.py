@@ -11,6 +11,7 @@ from deskpet.animation.rig import Rig
 
 class ContactRigTest(unittest.TestCase):
     def rig(self, name="阿米娅", **pose):
+        """加载指定测试骨骼并应用初始姿态，登记测试结束时的释放。"""
         rig = Rig(name, .55)
         self.addCleanup(rig.close)
         rig.walk(False)
@@ -18,6 +19,7 @@ class ContactRigTest(unittest.TestCase):
         return rig
 
     def test_hand_aim_preserves_the_other_arm_and_already_posed_legs(self):
+        """验证单手 IK 不会改变另一侧手臂及已设定的腿部姿态。"""
         rig = self.rig(flip=(10., 12., -15., 15., 32., .25))
         shoulder = rig.shoulder(0)
         other = rig.palm(1)
@@ -32,6 +34,7 @@ class ContactRigTest(unittest.TestCase):
         self.assertEqual((rig.support(), rig.support(math.pi/2)), feet)
 
     def test_weighted_palm_mesh_meets_the_target(self):
+        """验证带权重求解后，实际手掌网格到达给定目标。"""
         rig = self.rig("缪尔赛思")
         target = rig.shoulder(0) + QPointF(-24., -8.)
 
@@ -40,6 +43,7 @@ class ContactRigTest(unittest.TestCase):
         self.assertLess((rig.palm(0)-target).manhattanLength(), .02)
 
     def test_crouch_keeps_both_soles_planted(self):
+        """验证下蹲时两只脚的鞋底都保持在地面上。"""
         rig = self.rig()
         before = (*rig.support()[:2], *rig.support(math.pi/2)[:2])
         hip = rig.hip()
@@ -52,6 +56,7 @@ class ContactRigTest(unittest.TestCase):
             self.assertAlmostEqual(old, current, delta=.01)
 
     def test_arm_paint_matches_its_bounds_for_spine_and_illustrated_costumes(self):
+        """验证 Spine 和自制角色的独立手臂像素都落在所报告的边界内。"""
         for name in ("阿米娅", "大肥鱼"):
             with self.subTest(name=name):
                 rig = self.rig(name)

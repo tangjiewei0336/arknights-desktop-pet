@@ -36,6 +36,7 @@ HEAD = {
 
 
 def render_figure(api, model, reset, draw, key, sway, move):
+    """为一个角色逐帧构造并渲染指定的背身舞步图集。"""
     arm_bones = [pair[:2] for pair in MODELS[key][0]]
     # Saria's forearm motion follows her shoulder attachment. Talulah's only
     # arm occupies the second side in the battle skeleton.
@@ -47,10 +48,12 @@ def render_figure(api, model, reset, draw, key, sway, move):
     head = HEAD.get(key, "B_Head")
 
     def rotate(bone, degrees):
+        """旋转存在的骨骼，在角色配置引用无效骨骼时报告错误。"""
         if bone and not api.dance_turn_bone(model, bone.encode(), degrees):
             raise ValueError(f"Missing dance bone {key} {bone}")
 
     def idle(wave):
+        """根据摆动进度选择空闲动画的采样相位。"""
         # Keep Ho'olheyak on the rear-facing part of her authored idle.
         reset(.08 + .045*wave if key == "4027_heyak" else .065 + .04*wave)
 
@@ -98,6 +101,7 @@ def render_figure(api, model, reset, draw, key, sway, move):
 
 
 def main():
+    """解析素材路径，为支持背面骨骼的角色批量烘焙背身舞步。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--library", required=True, type=Path)

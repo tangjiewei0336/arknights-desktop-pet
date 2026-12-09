@@ -14,9 +14,11 @@ from pet import Amiya
 class FilePortalTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建用于传送门画面和坐标测试的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def pet(self, size, owner=""):
+        """建立指定体型和访客名称的角色，供测试手动推进动画。"""
         pet = Amiya("阿米娅", size, owner=owner)
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
@@ -25,6 +27,7 @@ class FilePortalTest(unittest.TestCase):
         return pet
 
     def test_two_sides_of_the_same_stride_and_verified_visit_lifetime(self):
+        """验证传送门两侧延续同一步态，访问状态覆盖整个进出过程。"""
         home = self.pet(60)
         guest = self.pet(60, "文件主人")
         completed = []
@@ -60,6 +63,7 @@ class FilePortalTest(unittest.TestCase):
         self.assertFalse(guest.isHidden())
 
     def test_near_wall_points_inward_recall_cancels_and_light_tapers(self):
+        """验证贴墙时优先朝屏内开门，召回可取消出发且光效平滑收束。"""
         pet = self.pet(100)
         pet.show()
         area = pet.display.availableGeometry()
@@ -89,12 +93,14 @@ class FilePortalTest(unittest.TestCase):
         self.assertFalse(pet.isHidden())
 
     def test_plane_clamps_to_negative_desktop_coordinates(self):
+        """验证传送门在含负坐标的屏幕上仍限制于可用范围。"""
         area = QRect(-1600,-100,1600,900)
         door = FilePortal(area,-1650,-1,210,True)
         self.assertTrue(area.left() < door.x < area.left()+25)
         self.assertEqual(door.bottom, area.bottom()-2)
 
     def test_home_returns_to_cursor_screen_after_display_change(self):
+        """验证显示器变化后，本机角色从鼠标所在屏幕返回。"""
         pet = self.pet(80)
         cursor_screen = pet.display
         old_screen = Mock()
@@ -108,6 +114,7 @@ class FilePortalTest(unittest.TestCase):
         self.assertIsNone(pet.return_portal_x)
 
     def test_home_lands_with_room_to_walk_and_reveals_full_frame(self):
+        """验证进门结束时角色完整可见，并有足够空间恢复走路。"""
         pet = self.pet(100)
         area = pet.display.availableGeometry()
         hits = []

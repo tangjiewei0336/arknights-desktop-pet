@@ -16,9 +16,11 @@ from deskpet.desktop.window_edges import WindowEdge
 class DragToWindowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建拖向窗沿测试使用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        """创建被拎起的测试角色、可坐的模拟窗口及高亮替身。"""
         directory = self.enterContext(tempfile.TemporaryDirectory())
         settings = QSettings(str(Path(directory) / "settings.ini"), QSettings.IniFormat)
         self.enterContext(patch("pet.QSettings", return_value=settings))
@@ -37,15 +39,18 @@ class DragToWindowTest(unittest.TestCase):
         self.query.return_value = [self.host]
 
     def hip_at(self, x, y):
+        """移动角色根节点，使髋部落到指定桌面位置。"""
         self.pet.root = QPointF(x, y) - self.pet.basis().map(self.pet.rig.hip())
 
     def release(self, position):
+        """在指定全局坐标模拟松开被拖动的角色。"""
         self.pet.last_cursor = position
         event = QMouseEvent(QMouseEvent.MouseButtonRelease, QPointF(), position,
                             Qt.LeftButton, Qt.NoButton, Qt.NoModifier)
         self.pet.mouseReleaseEvent(event)
 
     def test_strict_height_limit_and_brightness_on_both_sides(self):
+        """验证窗沿上下两侧严格使用屏幕高度的十分之一作为阈值，接近时亮度增加。"""
         limit = self.screen.geometry().height() * .10
         for sign in (1, -1):
             self.hip_at(self.x, self.y + sign*(limit-.5))
@@ -63,6 +68,7 @@ class DragToWindowTest(unittest.TestCase):
             self.overlay.clear.assert_called()
 
     def test_occluder_clips_glow_and_disappearing_host_cancels_drop(self):
+        """验证高亮避开遮挡部分，宿主消失时松手会改为下落。"""
         rect = self.host.rect
         front = WindowEdge(9, QRect(rect.left(), self.y-110, rect.width()//2, 140), False)
         self.query.return_value = [front, self.host]
@@ -77,11 +83,13 @@ class DragToWindowTest(unittest.TestCase):
         self.overlay.clear.assert_called()
 
     def test_cursor_on_edge_does_not_capture_distant_hips(self):
+        """验证光标在窗沿但角色髋部太远时不会触发入座。"""
         self.hip_at(self.x, self.y + self.screen.geometry().height()*.11)
         self.release(QPointF(self.x, self.y))
         self.assertEqual(self.pet.mode, "fall")
 
     def test_negative_origin_screen_uses_its_full_logical_height(self):
+        """验证负坐标屏幕使用完整逻辑高度计算窗沿吸附距离。"""
         other = Mock()
         other.geometry.return_value = QRect(-1600, -200, 1600, 1000)
         other.availableGeometry.return_value = QRect(-1600, -165, 1600, 925)
@@ -94,6 +102,7 @@ class DragToWindowTest(unittest.TestCase):
             self.assertIsNone(self.pet.drag_window_offer())
 
     def test_disabled_drag_falls_without_querying_for_windows(self):
+        """验证关闭窗沿设置后不查询窗口，松手直接下落。"""
         self.hip_at(self.x, self.y)
         self.pet.set_window_seating_enabled(False)
         self.pet.update_window_highlight()
@@ -103,6 +112,7 @@ class DragToWindowTest(unittest.TestCase):
         self.assertEqual(self.pet.mode, "fall")
 
     def test_release_uses_the_previewed_seat(self):
+        """验证拖拽松手时落座到高亮预览的同一个窗沿。"""
         self.hip_at(self.x, self.y-30)
         self.pet.update_window_highlight()
         preview = self.overlay.set_target.call_args.args[0]

@@ -36,6 +36,7 @@ QPushButton#accept:hover {background: #a1f1e9;}
 
 
 def font_px(base, size, bold=False):
+    """返回设定像素字号和字重的字体副本。"""
     font = QFont(base)
     font.setPixelSize(size)
     font.setBold(bold)
@@ -43,6 +44,7 @@ def font_px(base, size, bold=False):
 
 
 def draw_avatar(painter, box, image, fallback):
+    """在指定范围内绘制角色头像，缺少贴图时改画替代图标。"""
     path = QPainterPath()
     path.addRoundedRect(box, box.width()*.23, box.width()*.23)
     painter.save()
@@ -59,9 +61,11 @@ def draw_avatar(painter, box, image, fallback):
 
 class DeviceRow(QStyledItemDelegate):
     def sizeHint(self, option, index):
+        """返回设备卡片需要的显示尺寸。"""
         return QSize(240, 70)
 
     def paint(self, painter, option, index):
+        """绘制列表中的设备头像、名称、网络地址与选中状态。"""
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         rect = option.rect.adjusted(1, 2, -3, -2)
@@ -89,6 +93,7 @@ class DeviceRow(QStyledItemDelegate):
 
 
 def dialog_layout(dialog):
+    """创建文件传输对话框共用的布局并设置边距。"""
     dialog.setWindowTitle("桌宠文件投递")
     dialog.setWindowFlag(Qt.WindowStaysOnTopHint)
     dialog.setStyleSheet(DIALOG_STYLE)
@@ -100,6 +105,7 @@ def dialog_layout(dialog):
 
 
 def label(text, parent, size, bold=False):
+    """建立采用指定字号和字重的界面标签。"""
     widget = QLabel(text, parent)
     widget.setTextFormat(Qt.PlainText)
     widget.setFont(font_px(parent.font(), size, bold))
@@ -110,6 +116,7 @@ class DevicePicker(QDialog):
     chosen = Signal(str)
 
     def __init__(self, devices, parent=None):
+        """建立以角色头像和设备名称为主的接收方选择器。"""
         super().__init__(parent)
         layout = dialog_layout(self)
         layout.addWidget(label("选择接收设备", self, 21, True))
@@ -130,6 +137,7 @@ class DevicePicker(QDialog):
         self.set_devices(devices)
 
     def set_devices(self, devices):
+        """刷新可接收设备列表，尽量保留仍有效的选择。"""
         devices = tuple(sorted(devices, key=lambda d: (d[1].casefold(), d[3], d[0])))
         if self._devices == devices:
             return
@@ -155,6 +163,7 @@ class DevicePicker(QDialog):
         self.adjustSize()
 
     def choose(self, item):
+        """发出所选接收设备的唯一标识并关闭选择器。"""
         if self._chosen or not item:
             return
         self._chosen = True
@@ -162,12 +171,14 @@ class DevicePicker(QDialog):
         self.accept()
 
     def showEvent(self, event):
+        """每次显示设备选择器时重置已确认选择的标记。"""
         self._chosen = False
         super().showEvent(event)
 
 
 class PairInvitation(QDialog):
     def __init__(self, local_name, local_id, request, parent=None):
+        """创建互信邀请对话框，展示两端设备的名称和标识。"""
         super().__init__(parent)
         layout = dialog_layout(self)
         self.setWindowTitle("文件传输信任申请")
@@ -201,6 +212,7 @@ class TrustList(QDialog):
     changed = Signal()
 
     def __init__(self, trust, net, pairing, parent=None):
+        """创建信任管理窗口，显示在线候选、已有信任和申请状态。"""
         super().__init__(parent)
         self.trust, self.net, self.pairing = trust, net, pairing
         self.rows = self.online_rows = None
@@ -263,28 +275,33 @@ class TrustList(QDialog):
         self.refresh_timer = self.startTimer(1000)
 
     def timerEvent(self, event):
+        """定期刷新在线设备与信任到期状态。"""
         if event.timerId() == self.refresh_timer:
             self.refresh()
         else:
             super().timerEvent(event)
 
     def show_status(self, message):
+        """显示互信申请的反馈消息并同步可操作设备。"""
         self.result.setText(message)
         self.refresh()
 
     def update_button(self):
+        """按设备选择与待确认状态更新申请按钮的文本和可用性。"""
         item = self.online.currentItem()
         pending = self.pairing.outgoing
         self.add.setText("等待对方确认" if pending else "申请互信")
         self.add.setEnabled(bool(item and not pending and item.flags() & Qt.ItemIsEnabled))
 
     def send_request(self):
+        """向当前选中的候选设备发起互信申请。"""
         item = self.online.currentItem()
         if item:
             self.pairing.request(item.data(Qt.UserRole))
             self.update_button()
 
     def refresh(self):
+        """同步本机身份、候选设备和互信列表，更新时尝试保留选中项。"""
         local = self.net.identity
         self.identity.setText(f"本机　{self.net.name}\n设备 ID　{local}" if local else "请先开启局域网穿屏")
         rows = self.trust.entries()
@@ -329,6 +346,7 @@ class TrustList(QDialog):
         self.revoke.setEnabled(self.devices.currentRow() >= 0)
 
     def forget_selected(self):
+        """撤回选中设备的互信记录并更新界面。"""
         item = self.devices.currentItem()
         if item is not None:
             self.pairing.cancel(item.data(Qt.UserRole))
@@ -338,10 +356,12 @@ class TrustList(QDialog):
 
 
 def overlay_flags():
+    """返回文件浮层使用的无边框、置顶工具窗口标志。"""
     return Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
 
 
 def prepare_overlay(widget):
+    """为文件浮层启用透明背景和非激活显示。"""
     widget.setAttribute(Qt.WA_TranslucentBackground)
     widget.setAttribute(Qt.WA_ShowWithoutActivating)
     if sys.platform == "darwin":
@@ -351,6 +371,7 @@ def prepare_overlay(widget):
 class DiscardCorner(QWidget):
     """One drag-scoped drop target on each desktop's available top-right corner."""
     def __init__(self, screen, token):
+        """在指定屏幕创建当前拖拽令牌专用的三角丢弃区。"""
         super().__init__(None, overlay_flags())
         prepare_overlay(self)
         self.token = token
@@ -364,14 +385,17 @@ class DiscardCorner(QWidget):
         self.setMask(QRegion(self.triangle))
 
     def owns(self, event):
+        """判断拖动事件是否携带当前丢弃区接受的文件架令牌。"""
         data = event.mimeData()
         return (data.hasFormat(FILE_SHELF_MIME) and bytes(data.data(FILE_SHELF_MIME)) == self.token
                 and self.triangle.containsPoint(event.position().toPoint(), Qt.OddEvenFill))
 
     def dragEnterEvent(self, event):
+        """在匹配本次拖拽时接受进入丢弃区的事件。"""
         self.dragMoveEvent(event)
 
     def dragMoveEvent(self, event):
+        """根据命中区域和拖拽令牌更新三角区的高亮和接受状态。"""
         self.hovering = self.owns(event)
         if self.hovering:
             event.setDropAction(Qt.CopyAction)
@@ -381,11 +405,13 @@ class DiscardCorner(QWidget):
         self.update()
 
     def dragLeaveEvent(self, event):
+        """清除拖离三角丢弃区后的高亮。"""
         self.hovering = False
         self.update()
         event.accept()
 
     def dropEvent(self, event):
+        """接受属于当前拖拽的丢弃请求并记录丢弃结果。"""
         if self.owns(event):
             self.discarded = True
             event.setDropAction(Qt.CopyAction)
@@ -394,6 +420,7 @@ class DiscardCorner(QWidget):
             event.ignore()
 
     def paintEvent(self, event):
+        """绘制丢弃区的红色三角形及拖拽悬停反馈。"""
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
@@ -410,6 +437,7 @@ class DiscardCorner(QWidget):
 
 
 def file_glyph(p, rect):
+    """在指定区域绘制文件页图标与文字线条。"""
     p.save()
     p.translate(rect.topLeft())
     p.scale(rect.width()/24, rect.height()/24)
@@ -435,6 +463,7 @@ def file_glyph(p, rect):
 
 
 def mac_file_drag(paths, token):
+    """尝试使用 Cocoa 发起文件拖放，并返回拖放结果或 Qt 回退信号。"""
     import ctypes as ct
     from deskpet.animation.rig import library_path
 
@@ -471,6 +500,7 @@ class FileShelf(QWidget):
     resumeRequested = Signal()
 
     def __init__(self):
+        """创建文件浮条、取消按钮、悬停提示及保存和续传菜单项。"""
         super().__init__(None, overlay_flags() | Qt.NoDropShadowWindowHint)
         prepare_overlay(self)
         self.paths = ()
@@ -507,6 +537,7 @@ class FileShelf(QWidget):
 
     def set_content(self, paths, description="", progress=None, cancellable=False, offered_names=(), *,
                     action_hint="", saving=False, can_resume=False):
+        """更新文件名、额外文件数、传输进度和当前可用操作。"""
         self.paths = tuple(Path(p) for p in paths)
         self.progress = None if progress is None else min(1., max(0., progress))
         self.cancellable = cancellable
@@ -537,6 +568,7 @@ class FileShelf(QWidget):
         self.update()
 
     def update_hint(self):
+        """根据悬停、拖动和屏幕空间决定是否显示操作提示及其位置。"""
         hint = self.send_hint
         if not hint.text() or self.dragging or not self.isVisible() or not self.underMouse():
             hint.hide()
@@ -550,22 +582,27 @@ class FileShelf(QWidget):
         hint.show()
 
     def enterEvent(self, event):
+        """在指针进入浮条时刷新操作提示。"""
         super().enterEvent(event)
         self.update_hint()
 
     def leaveEvent(self, event):
+        """在指针离开时隐藏文件操作提示。"""
         self.send_hint.hide()
         super().leaveEvent(event)
 
     def moveEvent(self, event):
+        """浮条移动后重新定位操作提示。"""
         super().moveEvent(event)
         self.update_hint()
 
     def hideEvent(self, event):
+        """在文件浮条隐藏时同时隐藏其操作提示。"""
         self.send_hint.hide()
         super().hideEvent(event)
 
     def place(self, pet, stack_offset=0):
+        """把浮条安排在角色或其按钮上方，并限制在对应的显示屏内。"""
         area = pet.display.availableGeometry()
         if pet.mode in ("walk", "hover", "cross", "enter", "exit", "portal-enter", "portal-exit"):
             # The rig measures its full standing height over a walking cycle.
@@ -586,6 +623,7 @@ class FileShelf(QWidget):
             self.move(x, y)
 
     def resizeEvent(self, event):
+        """按圆角外形更新浮条的窗口命中区域。"""
         super().resizeEvent(event)
         # Leave the transparent corners to the desktop. The slightly wider
         # mask includes the antialiased outline inset one pixel in paintEvent.
@@ -594,6 +632,7 @@ class FileShelf(QWidget):
         self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
 
     def paintEvent(self, event):
+        """绘制文件浮条、名称、图标和可选的传输进度。"""
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         body = QRectF(self.rect()).adjusted(1, 1, -1, -1)
@@ -616,18 +655,21 @@ class FileShelf(QWidget):
         p.end()
 
     def mousePressEvent(self, event):
+        """记录鼠标左键按下的位置和当时对应的操作提示。"""
         if event.button() == Qt.LeftButton:
             self._press = event.globalPosition().toPoint()
             self._pressed_hint = self.send_hint.text()
             event.accept()
 
     def mouseMoveEvent(self, event):
+        """当左键移动超过系统拖拽阈值时开始拖出文件。"""
         if (self._press is not None and event.buttons() & Qt.LeftButton
                 and (event.globalPosition().toPoint()-self._press).manhattanLength() >= QApplication.startDragDistance()):
             self._press = None
             self.start_drag()
 
     def mouseReleaseEvent(self, event):
+        """在鼠标仍位于浮条且操作语义未变时发出点击信号。"""
         if self._press is not None and event.button() == Qt.LeftButton:
             self._press = None
             if self.rect().contains(event.position().toPoint()) and self._pressed_hint == self.send_hint.text():
@@ -635,12 +677,14 @@ class FileShelf(QWidget):
             event.accept()
 
     def retire(self):
+        """隐藏已移除的浮条，等正在进行的系统拖放结束后销毁。"""
         self._retired = True
         self.hide()
         if not self.dragging:
             self.deleteLater()
 
     def start_drag(self):
+        """发起携带本地文件 URL 的拖放，并按导出、丢弃或取消处理浮条。"""
         if self.dragging or self._retired or not self.save_action.isEnabled():
             return
         payload = self.paths

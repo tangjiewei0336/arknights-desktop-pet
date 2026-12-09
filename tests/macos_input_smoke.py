@@ -8,6 +8,7 @@ from pet import Amiya, pet_window_flags
 
 
 def check():
+    """在 Cocoa 原生桌面上验证角色轮廓可点击、透明区可穿透且细边保留。"""
     app = QApplication.instance() or QApplication([])
     assert app.platformName() == "cocoa"
     back = QWidget(None, pet_window_flags())

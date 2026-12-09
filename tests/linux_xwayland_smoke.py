@@ -8,6 +8,7 @@ import time
 
 
 def stop(process):
+    """终止测试用的桌面子进程，并等待其退出。"""
     if process.poll() is None:
         process.terminate()
         try:
@@ -18,6 +19,7 @@ def stop(process):
 
 
 def check(archive):
+    """在测试 Wayland 会话中验证安装包通过 XWayland 显示桌宠。"""
     with tempfile.TemporaryDirectory(prefix="桌宠 Wayland ") as tmp:
         root = Path(tmp)
         runtime = root / "runtime"

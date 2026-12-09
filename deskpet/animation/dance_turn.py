@@ -9,12 +9,14 @@ from deskpet.animation.backview import BackView
 
 class DanceTurn:
     def __init__(self, name):
+        """准备角色的背面图集与当前转身动画的缓存。"""
         self.name = name
         self.back = BackView(name)
         self.rear_move = self.rear_view = None
         self.height = None
 
     def composite(self, rig, phase, origin, feet, pixel_scale, rear_motion=None):
+        """围绕支撑脚投影正面姿态和背面帧，将合成结果写回帧缓冲并返回骨骼坐标变换。"""
         frame = rig.frame
         sole_y = origin.y() - feet[2]*pixel_scale
         if rear_motion:
@@ -36,6 +38,7 @@ class DanceTurn:
         # Project in desktop coordinates, then conjugate into the
         # high-resolution image. The same transform also locates grip targets.
         def projection(point):
+            """围绕给定支点建立当前转身角度对应的横向压缩与剪切变换。"""
             transform = QTransform()
             transform.translate(point.x(), point.y())
             transform.shear(-.085*sine, 0.)

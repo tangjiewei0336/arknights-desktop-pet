@@ -19,12 +19,14 @@ MAX_DESKTOP_PETS = 5
 
 
 def clean_name(value):
+    """清除名称中的不可打印字符与多余空白，限制返回的显示名称长度。"""
     if not isinstance(value, str):
         return ""
     return "".join(c for c in value if c.isprintable()).strip()[:32].strip()
 
 
 def decode(data):
+    """解码 UTF-8 发现或串门消息，无法解析为对象时返回空字典。"""
     try:
         value = json.loads(bytes(data).decode("utf-8"))
     except (ValueError, RecursionError):
@@ -33,10 +35,12 @@ def decode(data):
 
 
 def encode(value):
+    """将局域网消息序列化为紧凑的 UTF-8 JSON 字节。"""
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def node_id(value):
+    """检查设备标识是否由 32 位小写十六进制字符组成。"""
     return isinstance(value, str) and len(value) == 32 and all(c in "0123456789abcdef" for c in value)
 
 
@@ -53,6 +57,7 @@ class Peer:
     discovery_port: int = 0
 
     def read_profile(self, msg):
+        """从发现消息中校验并更新设备名称、角色和文件端口。"""
         self.name = clean_name(msg.get("name"))
         role, port = msg.get("avatar"), msg.get("files4")
         self.role = role if isinstance(role, str) and role in ROSTER else ""
@@ -65,6 +70,7 @@ class Link(QObject):
     ended = Signal(object)
 
     def __init__(self, sock, parent):
+        """接管 TCP 套接字，初始化一条串门连接的超时、访客和状态信号。"""
         super().__init__(parent)
         self.sock = sock
         sock.setParent(self)
@@ -81,10 +87,12 @@ class Link(QObject):
         sock.errorOccurred.connect(self.close)
 
     def send(self, kind, **values):
+        """在未关闭的串门连接上发送一行带类型的 JSON 消息。"""
         if not self.closed:
             self.sock.write(encode(dict(type=kind, **values)) + b"\n")
 
     def read(self):
+        """逐行验证收到的消息并发送给处理器，遇到无效或超长帧时关闭连接。"""
         while not self.closed and self.sock.canReadLine():
             line = self.sock.readLine(MAX_FRAME + 1)
             msg = decode(line) if line.endsWith(b"\n") else {}
@@ -96,6 +104,7 @@ class Link(QObject):
             self.close()
 
     def close(self, *_):
+        """终止串门连接的套接字，只发送一次结束信号并回收对象。"""
         if not self.closed:
             self.closed = True
             self.sock.abort()
@@ -117,6 +126,7 @@ class Roaming(QObject):
     visitorRenamed = Signal(object, str)
 
     def __init__(self, name, parent=None, *, identity_directory=None):
+        """初始化局域网发现、串门路由、容量管理和文件设备身份配置。"""
         super().__init__(parent)
         self.name = name
         self.identity_directory = identity_directory
@@ -145,6 +155,7 @@ class Roaming(QObject):
         self.timer.timeout.connect(self.pulse)
 
     def start(self, address=QHostAddress.AnyIPv4, discovery_port=DISCOVERY_PORT):
+        """准备本机身份，绑定发现和串门监听，并开始局域网广播。"""
         if self.identity:
             return
         identity = FileIdentity(self.identity_directory)
@@ -161,6 +172,7 @@ class Roaming(QObject):
         self.timer.start()
 
     def stop(self):
+        """停止发现和监听，结束现有的串门连接并清空发现状态。"""
         self.stopping.emit()
         self.identity = ""
         self.file_identity = None
@@ -175,6 +187,7 @@ class Roaming(QObject):
         self.peersChanged.emit()
 
     def local_networks(self):
+        """枚举活跃 IPv4 网络接口的本地子网和广播地址。"""
         entries = []
         for interface in QNetworkInterface.allInterfaces():
             flags = interface.flags()
@@ -191,10 +204,12 @@ class Roaming(QObject):
         return entries
 
     def local(self, address):
+        """判断指定地址是否属于当前可用的局域网。"""
         ipv4 = QHostAddress(address.toIPv4Address())
         return ipv4.isLoopback() or any(ipv4.isInSubnet(n.ip(), n.prefixLength()) for n in self.networks)
 
     def discover(self):
+        """消费局域网发现数据报，验证来源并更新设备或投递提示。"""
         while self.udp.hasPendingDatagrams():
             datagram = self.udp.receiveDatagram(MAX_FRAME)
             msg = decode(datagram.data())
@@ -223,10 +238,11 @@ class Roaming(QObject):
                     self.announce(address, datagram.senderPort(), reply=True)
 
     def profile(self):
+        """返回本机随发现消息发布的名称、角色和文件服务端口。"""
         return dict(name=self.name, avatar=self.role, files4=self.file_port)
 
     def has_visitor_room(self, peer=None):
-        """Check for a new visitor place, or reuse a peer's reserved place."""
+        """检查是否还能接纳访客，允许已有预留席位的设备复用其名额。"""
         # Keep the home pet's place while it is visiting another desktop.
         # Reserve places for ready/show handshakes and animated departures.
         incoming_peers = {link.peer for link in self.incoming if link.offer}
@@ -234,11 +250,13 @@ class Roaming(QObject):
         return occupied + (peer not in incoming_peers) <= MAX_DESKTOP_PETS
 
     def announce(self, address, port, reply=False, **extra):
+        """向指定地址发送一条发现广播或带设备信息的单播回复。"""
         beacon = encode(dict(app=PROTOCOL, id=self.identity, port=self.server.serverPort(),
                              invites=True, reply=reply, **self.profile(), **extra))
         self.udp.writeDatagram(beacon, address, port)
 
     def pulse(self):
+        """定期发送发现广播，并清理过期设备与超时的串门连接。"""
         now = time.monotonic()
         self.networks = self.local_networks()
         for network in self.networks:
@@ -271,12 +289,14 @@ class Roaming(QObject):
                 link.send("ping")
 
     def watch(self, sock):
+        """包装 TCP 套接字，并将收到的消息和结束事件接入串门控制器。"""
         link = Link(sock, self)
         link.packet.connect(self.receive)
         link.ended.connect(self.ended)
         return link
 
     def accept(self):
+        """接收新连接，只为允许的局域网来源建立入站串门链路。"""
         while self.server.hasPendingConnections():
             sock = self.server.nextPendingConnection()
             if not self.identity or len(self.incoming) >= 8 or not self.local(sock.peerAddress()):
@@ -288,12 +308,14 @@ class Roaming(QObject):
             link.read()
 
     def rename(self, name):
+        """更新本机的公开名称并向相关设备同步。"""
         self.name = name
         if self.active:
             self.active.send("name", name=name)
         self.refresh_profile()
 
     def refresh_profile(self):
+        """重发本机角色及文件传输资料，刷新对端的设备记录。"""
         if self.identity:
             for peer in self.peers.values():
                 self.announce(peer.address, peer.discovery_port, reply=True)
@@ -302,15 +324,18 @@ class Roaming(QObject):
                     link.send("profile", **self.profile())
 
     def file_links(self):
+        """返回存有有效设备资料的活动或备用串门连接。"""
         return [link for link in (*self.inviting.values(), *self.invited.values(), *self.incoming, self.active)
                 if link and link.peer and link.profile and (link.live or link.standby)]
 
     def file_devices(self):
+        """合并发现与串门连接提供的文件服务路由，返回资料完整的设备。"""
         routes = {link.peer: link.profile for link in self.file_links()}
         routes.update(self.peers)
         return {key: peer for key, peer in routes.items() if peer.file_port and peer.name and peer.role}
 
     def request_file_pull(self, peer_id, batch):
+        """请求指定对端为一个批次发起反向文件连接。"""
         for link in self.file_links():
             if link.peer == peer_id:
                 link.send("file-pull", batch=batch)
@@ -320,6 +345,7 @@ class Roaming(QObject):
             self.announce(peer.address, peer.discovery_port, reply=True, dst=peer_id, pull=batch)
 
     def request_file_status(self, peer_id):
+        """通知对端通过认证连接查询文件传输的状态。"""
         # Routing hint only. Batch IDs and cancellation decisions stay inside TLS.
         for link in self.file_links():
             if link.peer == peer_id:
@@ -330,16 +356,19 @@ class Roaming(QObject):
             self.announce(peer.address, peer.discovery_port, reply=True, dst=peer_id, fileStatus=True)
 
     def set_link_profile(self, link, msg):
+        """从消息更新串门连接上的设备资料，并通知设备列表刷新。"""
         if not link.profile:
             link.profile = Peer(link.sock.peerAddress(), 0, time.monotonic())
         link.profile.read_profile(msg)
         self.peersChanged.emit()
 
     def wall(self, direction, role, size, **pose):
+        """在局域网已启用且本机角色未出访时，处理碰墙触发的串门机会。"""
         if self.identity and self.active is None:
             self.travel(direction, role, size, **pose)
 
     def travel(self, direction, role, size, **pose):
+        """按四分之一概率选择可达的串门目标，在出访中也可选择返回本机。"""
         if self.pending or random.random() >= .25:
             return
         choices = list(self.destinations() - ({self.active.peer} if self.active else set()))
@@ -356,9 +385,11 @@ class Roaming(QObject):
         self.begin_visit(target, dict(role=role, size=size, direction=direction, **pose))
 
     def destinations(self):
+        """返回从发现或邀请连接可到达的设备标识集合。"""
         return self.peers.keys() | self.invited.keys()
 
     def begin_visit(self, target, offer):
+        """使用已有邀请连接或新建 TCP 连接，向指定设备提交串门信息。"""
         link = self.invited.pop(target, None)
         connected = link is not None
         if not connected:
@@ -369,6 +400,7 @@ class Roaming(QObject):
         link.deadline = time.monotonic() + 5.
 
         def request():
+            """在连接就绪后发送带本机身份、目标和角色姿态的串门请求。"""
             link.send("visit", app=PROTOCOL, src=self.identity, dst=target, name=self.name, **offer)
 
         if connected:
@@ -379,10 +411,12 @@ class Roaming(QObject):
             link.sock.connectToHost(peer.address, peer.port)
 
     def guest_wall(self, link, direction, **pose):
+        """将到访桌宠碰墙时的移动方向与姿态报告给其主人。"""
         if link in self.incoming and link.live:
             link.send("wall", direction=direction, **pose)
 
     def receive(self, link, msg):
+        """验证串门协议消息，推进邀请、交接、离开或文件投递事件。"""
         kind = msg["type"]
         if kind in ("file-pull", "file-status", "file-cancel", "profile") and link.profile and (link.live or link.standby):
             if kind == "profile":
@@ -492,6 +526,7 @@ class Roaming(QObject):
 
     @staticmethod
     def pose(msg):
+        """从串门消息读取范围有效的步态相位和离墙距离。"""
         result = {}
         for key, maximum in (("phase", 1), ("distance", 240)):
             value = msg.get(key)
@@ -501,9 +536,11 @@ class Roaming(QObject):
 
     @staticmethod
     def direction(msg):
+        """检查消息是否提供了有效的向左或向右方向。"""
         return type(msg.get("direction")) is int and msg["direction"] in (-1, 1)
 
     def recall(self, direction=0):
+        """按指定返回方向结束尚未出发或已经建立的本机出访。"""
         self.return_direction = direction
         if self.pending:
             self.pending.close()
@@ -512,6 +549,7 @@ class Roaming(QObject):
         self.return_direction = 0
 
     def ended(self, link):
+        """清除已关闭连接的路由和访问状态，并通知出访或访客界面。"""
         for routes in (self.inviting, self.invited):
             if routes.get(link.peer) is link:
                 del routes[link.peer]

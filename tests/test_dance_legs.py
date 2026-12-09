@@ -7,6 +7,7 @@ from deskpet.animation.roster import ROSTER
 
 class DanceLegTest(unittest.TestCase):
     def test_support_and_clearance_across_eight_beats(self):
+        """检查八拍舞步中承重脚的接地位置和摆动脚的抬起幅度。"""
         for name in ROSTER:
             rig = Rig(name)
             try:
@@ -40,6 +41,7 @@ class DanceLegTest(unittest.TestCase):
                 rig.close()
 
     def test_travel_scales_and_returns_to_start(self):
+        """验证舞步位移随体型变化，并在完整循环后回到起点。"""
         for name in ROSTER:
             rig = Rig(name)
             try:
@@ -52,6 +54,7 @@ class DanceLegTest(unittest.TestCase):
                 rig.close()
 
     def test_arms_crossfade_into_and_out_of_a_nod(self):
+        """验证手臂动作可平滑过渡到点头姿势并恢复。"""
         for name in ROSTER:
             rig = Rig(name)
             try:

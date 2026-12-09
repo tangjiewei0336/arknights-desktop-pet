@@ -23,10 +23,12 @@ from deskpet.network.roaming_ui import RoamingDesktop
 class RoamingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建局域网串门测试使用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
+        """在环回地址建立三个拥有独立身份的测试桌面。"""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.desks = []
@@ -46,6 +48,7 @@ class RoamingTest(unittest.TestCase):
         self.owner, self.host, self.third = self.desks
 
     def discover_mesh(self):
+        """在测试桌面之间显式发送发现消息，等待各端互相可见。"""
         for desk in self.desks:
             for other in self.desks:
                 if desk != other:
@@ -53,6 +56,7 @@ class RoamingTest(unittest.TestCase):
         self.until(lambda: all(len(d.net.peers) == 2 for d in self.desks))
 
     def until(self, condition):
+        """处理 Qt 事件直到串门条件成立，或报告等待超时。"""
         deadline = time.monotonic() + 4
         while not condition():
             self.app.processEvents()
@@ -61,6 +65,7 @@ class RoamingTest(unittest.TestCase):
             time.sleep(.002)
 
     def walk_to_wall(self, pet):
+        """将角色移到最外层屏幕的右边缘并触发走到墙边的一帧。"""
         if pet.mode == "enter":
             self.finish_walk(pet)
         while neighbor := display_neighbor(pet.display, 1):
@@ -72,6 +77,7 @@ class RoamingTest(unittest.TestCase):
             pet.tick()
 
     def finish_walk(self, pet):
+        """推进边缘入场或离场动画，直到角色恢复走路或隐藏。"""
         for _ in range(600):
             if pet.mode == "walk" or pet.isHidden():
                 return
@@ -79,15 +85,18 @@ class RoamingTest(unittest.TestCase):
         self.fail("Edge animation did not finish")
 
     def choose(self, desk):
+        """返回固定随机串门目标为指定桌面的替换器。"""
         return patch("deskpet.network.lan.random.choice", return_value=desk.net.identity)
 
     def visit(self):
+        """触发本机角色以符合概率的方式到访宿主，并返回创建的访客。"""
         with self.choose(self.host), patch("deskpet.network.lan.random.random", return_value=.249):
             self.walk_to_wall(self.owner.home)
             self.until(lambda: len(self.host.guests) == 1)
         return next(iter(self.host.guests.values()))
 
     def test_guest_removed_from_roster_stays_on_older_host(self):
+        """验证使用已移除干员发起访问时，角色继续显示在本机桌面。"""
         self.discover_mesh()
         self.owner.net.begin_visit(self.host.net.identity, dict(role="克丽斯腾", size=100, direction=1))
         self.until(lambda: self.owner.net.pending is None)
@@ -96,6 +105,7 @@ class RoamingTest(unittest.TestCase):
         self.assertTrue(self.owner.home.isVisible())
 
     def test_tray_window_seating_switch_applies_to_arriving_guests(self):
+        """验证托盘修改的窗沿开关也作用于随后到访的角色。"""
         self.host.tray_actions()
         groups = {a.text(): a for a in self.host.tray_menu.actions()}
         self.assertEqual(set(groups), {"召回我的桌宠", "设置", "退出桌宠"})
@@ -114,6 +124,7 @@ class RoamingTest(unittest.TestCase):
         self.assertTrue(visitor.window_seating_enabled)
 
     def test_recall_a_dancing_visitor_over_the_visit_connection(self):
+        """验证可以通过串门连接召回正在跳舞的访客。"""
         self.discover_mesh()
         guest = self.visit()
         guest.timer.stop()
@@ -159,6 +170,7 @@ class RoamingTest(unittest.TestCase):
         self.assertFalse(music.stop_event.is_set())
 
     def test_tray_recovers_a_hidden_local_pet_without_a_visit(self):
+        """验证没有当前串门时，托盘召回仍能恢复隐藏的本机角色。"""
         home = self.owner.home
         home.hide()
         self.owner.tray_actions()
@@ -170,6 +182,7 @@ class RoamingTest(unittest.TestCase):
         self.assertTrue(home.display.availableGeometry().intersects(home.frameGeometry()))
 
     def test_wall_rename_hop_and_tray_recall(self):
+        """验证碰墙串门后可以同步改名、继续串访及从托盘召回。"""
         self.discover_mesh()
         with patch("deskpet.network.lan.random.random", return_value=.25):
             self.walk_to_wall(self.owner.home)
@@ -198,6 +211,7 @@ class RoamingTest(unittest.TestCase):
         self.until(lambda: self.owner.home.isVisible() and not self.third.guests)
 
     def test_walk_out_and_in_share_pose_and_edge_offset(self):
+        """验证发送端出场和接收端进场延续同一相位和离墙距离。"""
         self.discover_mesh()
         home = self.owner.home
         self.owner.net.rename("来访者")
@@ -222,6 +236,7 @@ class RoamingTest(unittest.TestCase):
         self.assertEqual(visitor.mode, "walk")
 
     def test_shared_bench_arrival_expiry_and_recall(self):
+        """验证访客可以共坐板凳，并在停留结束或召回时正确离场。"""
         self.discover_mesh()
         home = self.host.home
         home.next_rest = 0
@@ -262,6 +277,7 @@ class RoamingTest(unittest.TestCase):
         self.assertEqual(list(bench.occupants.values()), [home])
 
     def test_four_visitor_reservations_then_reuse(self):
+        """验证本机最多预留四个访客位置，离场后可以复用名额。"""
         host = self.host.net
         visitors = [Roaming(str(i)) for i in range(5)]
         offer = dict(role="阿米娅", size=60, direction=1)
@@ -281,6 +297,7 @@ class RoamingTest(unittest.TestCase):
         self.until(lambda: len(self.host.guests) == 4 and refused.active)
 
     def test_one_way_discovery_unicast_and_reciprocal_visits(self):
+        """验证单向广播发现可由单播补齐，并允许双方开始串门。"""
         mac, windows = self.owner, self.host
         self.third.net.stop()
         # Only Windows' broadcast reaches the Mac. Its unicast answer lets
@@ -312,6 +329,7 @@ class RoamingTest(unittest.TestCase):
         self.until(lambda: not windows.guests and mac.home.isVisible())
 
     def test_idle_invites_do_not_create_visitors(self):
+        """验证未开始访问的备用邀请不会创建访客窗体。"""
         self.discover_mesh()
         self.owner.net.pulse()
         self.until(lambda: any(d.net.invited for d in (self.host, self.third)))
@@ -322,6 +340,7 @@ class RoamingTest(unittest.TestCase):
         self.until(lambda: all(not d.net.invited for d in (self.host, self.third)))
 
     def test_disconnect_disable_and_canceled_handoff(self):
+        """验证断线、关闭穿屏和取消交接后正确清理出访状态。"""
         self.discover_mesh()
         self.visit()
         link = next(iter(self.host.guests))

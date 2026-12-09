@@ -16,6 +16,7 @@ MACHINES = {"x86_64": "2.35", "aarch64": "2.39"}
 
 
 def build(machine):
+    """为指定 Linux 架构编译原生库并构建可分发的桌宠压缩包。"""
     sys.path.insert(0, str(ROOT))
     from deskpet.animation.rig import library_path
 
@@ -35,6 +36,7 @@ def build(machine):
 
 
 def wait_for_tray(tray):
+    """等待 X11 注册托盘管理器，超时则报告启动故障。"""
     x11 = ctypes.CDLL("libX11.so.6")
     x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
     x11.XOpenDisplay.restype = ctypes.c_void_p
@@ -61,6 +63,7 @@ def wait_for_tray(tray):
 
 
 def verify(archive, machine):
+    """将压缩包解包到临时目录，验证 Linux 桌宠的安装内容和启动流程。"""
     with tempfile.TemporaryDirectory(prefix="明日方舟 测试 ") as scratch:
         where = Path(scratch)
         # GNU tar restores both executable permissions and PyInstaller's symlinks.

@@ -14,11 +14,13 @@ ASSETS = ROOT / "assets" / "hang"
 
 @lru_cache(maxsize=1)
 def _layout():
+    """读取并缓存所有角色的悬挂图集布局与锚点。"""
     return json.loads((ASSETS / "frames.json").read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=2)
 def _sheet(asset):
+    """读取并缓存指定角色的悬挂动作图集。"""
     image = QImage(str(ASSETS / (asset + ".png")))
     if image.isNull():
         raise RuntimeError(f"无法读取扒窗动作 {asset}")
@@ -27,6 +29,7 @@ def _sheet(asset):
 
 class WindowHang:
     def __init__(self, name):
+        """载入角色对应的悬挂图集布局，并初始化缩放缓存。"""
         self.asset = ROSTER[name].asset
         self.layout = _layout()[self.asset]
         self.standing = self.layout["standing"]
@@ -35,10 +38,11 @@ class WindowHang:
 
     @cached_property
     def sheet(self):
+        """返回当前角色的原始悬挂图集。"""
         return _sheet(self.asset)
 
     def cell(self, progress):
-        """Sheet rectangle and hand/sole positions measured from its top left."""
+        """返回对应进度的图集帧区域，以及相对于帧左上角的手部和脚底坐标。"""
         anchors = self.layout["anchors"]
         index = round(max(0., min(1., progress)) * (len(anchors) - 1))
         width, height = self.layout["cell"]
@@ -48,7 +52,7 @@ class WindowHang:
                 QPointF(gx, gy), QPointF(fx, fy))
 
     def texture(self, progress, cell, device_scale):
-        """Keep native texels until the final projection. Prefilter large reductions."""
+        """为绘制选择原始悬挂帧或预缩小的纹理，保留足够的投影采样质量。"""
         if device_scale >= .5:
             return self.sheet, cell
         divisor = 2
@@ -58,7 +62,7 @@ class WindowHang:
         return image, image.rect()
 
     def frame(self, progress, standing_height_px):
-        """Return a standalone image and its grip and sole anchors in image pixels."""
+        """导出指定像素高度的独立悬挂画面及其手部和脚底锚点。"""
         cell, grip, feet = self.cell(progress)
         scaled_height = max(1, round(cell.height() * standing_height_px / self.standing))
         key = (cell, scaled_height)

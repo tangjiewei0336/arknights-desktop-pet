@@ -13,6 +13,7 @@ ACTORS = ("self", "partner", "home")
 
 
 def _number(node, key, default, low, high):
+    """读取指定参数或默认值，校验它是落在允许范围内的有限数字。"""
     value = node.get(key, default)
     if type(value) not in (int, float) or not low <= value <= high or not math.isfinite(value):
         raise ValueError(f"「{key}」必须是 {low:g} 至 {high:g} 的数字")
@@ -20,12 +21,14 @@ def _number(node, key, default, low, high):
 
 
 def _fields(node, *allowed):
+    """拒绝策略节点中不属于当前操作的字段。"""
     unknown = node.keys()-{"op", *allowed}
     if unknown:
         raise ValueError(f"「{node['op']}」未定义字段「{sorted(unknown)[0]}」")
 
 
 def _actor(node, key, default):
+    """校验并返回节点指定的参与角色标识。"""
     value = node.get(key, default)
     if value not in ACTORS:
         raise ValueError(f"「{key}」必须是 self、partner 或 home")
@@ -33,6 +36,7 @@ def _actor(node, key, default):
 
 
 def _validate_action(node, op):
+    """校验原子动作的参数并补齐默认值。"""
     if op in PAIR_ACTIONS:
         _fields(node, "actor", "target")
         actor, target = _actor(node, "actor", "self"), _actor(node, "target", "partner")
@@ -54,6 +58,7 @@ def _validate_action(node, op):
 
 
 def _expanded_nodes(node):
+    """估算序列、分支和循环展开后的执行规模。"""
     op = node["op"]
     if op == "sequence":
         return 1+sum(_expanded_nodes(step) for step in node["steps"])
@@ -75,10 +80,11 @@ def _expanded_nodes(node):
 
 
 def validate_policy(program):
-    """Resolve defaults and return an independent tree used by the runner."""
+    """校验策略操作、参数和复杂度，返回补齐默认值的独立执行树。"""
     count = 0
 
     def read_op(node, depth):
+        """校验节点深度和结构，返回其操作名。"""
         nonlocal count
         count += 1
         if depth > 8 or count > 64:
@@ -89,6 +95,7 @@ def validate_policy(program):
         return node["op"]
 
     def visit_condition(node, depth):
+        """校验条件表达式并递归整理其子条件。"""
         op = read_op(node, depth)
         if op in ("all", "any"):
             _fields(node, "conditions")
@@ -109,6 +116,7 @@ def validate_policy(program):
         raise ValueError(f"未知条件「{op}」")
 
     def visit(node, depth):
+        """递归校验动作和控制节点，构造供执行器使用的节点。"""
         op = read_op(node, depth)
         if op == "sequence":
             _fields(node, "steps")
@@ -155,11 +163,13 @@ class ActionReceipt:
     actor: object = None
 
     def current_status(self):
+        """返回动作回执的当前状态。"""
         return self.status
 
 
 class PolicyRunner:
     def __init__(self, program, roles, start, check):
+        """绑定参与者和启动回调，建立按条件惰性展开的策略步骤。"""
         self.roles = roles
         self.participants = {roles[name] for name in ("self", *self._actor_names(program)) if roles[name] is not None}
         self.start = start
@@ -171,6 +181,7 @@ class PolicyRunner:
 
     @staticmethod
     def _actor_names(node):
+        """递归列出策略树引用的角色与目标标识。"""
         for key in ("actor", "target"):
             if key in node:
                 yield node[key]
@@ -182,6 +193,7 @@ class PolicyRunner:
                 yield from PolicyRunner._actor_names(node[key])
 
     def _condition_matches(self, node):
+        """递归求值组合条件，并把原子条件交给桌面回调判断。"""
         op = node["op"]
         if op == "all":
             return all(self._condition_matches(child) for child in node["conditions"])
@@ -192,6 +204,7 @@ class PolicyRunner:
         return self.check(node, self.roles)
 
     def _steps(self, node):
+        """按执行顺序展开序列和有限循环，并按运行时条件选择分支。"""
         op = node["op"]
         if op == "sequence":
             for step in node["steps"]:
@@ -207,6 +220,7 @@ class PolicyRunner:
             yield node
 
     def advance(self, dt):
+        """推进等待计时和动作回执，再启动下一条可以执行的策略步骤。"""
         if self.status != "running":
             return
         if self.receipt:

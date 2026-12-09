@@ -13,9 +13,11 @@ from deskpet.animation.roster import ROSTER
 class RearDanceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建加载背身舞步帧所需的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def test_every_role_has_two_distinct_moving_rear_figures(self):
+        """验证所有角色都有两套画面不同且随相位变化的背身舞步。"""
         for role in ROSTER:
             pictures = []
             for name in REAR_MOVES:
@@ -31,6 +33,7 @@ class RearDanceTest(unittest.TestCase):
             self.assertNotEqual(*pictures)
 
     def test_holds_back_view_across_beats_and_syncs_with_visitor(self):
+        """验证完整乐拍内保留背面朝向，并与访客同步。"""
         pets = [Amiya(role, size=100, owner=owner)
                 for role, owner in (("塔露拉（友方）", ""), ("复奏", "访客"))]
         for pet in pets:
@@ -53,6 +56,7 @@ class RearDanceTest(unittest.TestCase):
         self.assertIsNone(pets[1].music)
 
     def test_talulahs_rear_knee_stays_on_the_same_side(self):
+        """验证塔露拉背身舞步中抬起的膝盖不会突然切换到另一侧。"""
         for move in REAR_MOVES:
             with self.subTest(move=move):
                 view = BackView("塔露拉（友方）", move)
@@ -70,7 +74,9 @@ class RearDanceTest(unittest.TestCase):
                                 .025 * image.height())
 
     def test_auto_selects_the_two_figures_in_different_sections(self):
+        """验证自动编舞可在不同音乐段落选择两种背身舞步。"""
         def moves(**kwargs):
+            """采样指定音乐段落下产生的一组自动舞步。"""
             state = Rhythm(locked=True, energy=.8, **kwargs)
             return {choose_move(state, phrase, seed=42) for phrase in range(100)}
         self.assertIn("背身踏拍", moves(mood="激昂", section="高潮"))

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def cocoa_window_probe():
+    """返回用于检查原生命中和模拟隐藏的 Cocoa 函数。"""
     from ctypes.util import find_library
 
     class NSPoint(ct.Structure):
@@ -28,6 +29,7 @@ def cocoa_window_probe():
     window_class = objc.objc_getClass(b"NSWindow")
 
     def method(name, result, *args):
+        """按给定签名绑定调用 Objective-C 窗口方法所需的函数。"""
         function = ct.CFUNCTYPE(result, ct.c_void_p, ct.c_void_p, *args)(("objc_msgSend", objc))
         selector = objc.sel_registerName(name)
         return lambda target, *values: function(target, selector, *values)
@@ -41,6 +43,7 @@ def cocoa_window_probe():
     order_out = method(b"orderOut:", None, ct.c_void_p)
 
     def hit(pet, point):
+        """用 AppKit 确认指定桌宠局部点在桌面上命中了该窗体。"""
         from PySide6.QtGui import QGuiApplication
         window = get_window(int(pet.winId()))
         if not window or not is_visible(window) or not on_space(window) or alpha(window) <= .01:
@@ -51,6 +54,7 @@ def cocoa_window_probe():
         return window_at(window_class, NSPoint(pos.x() + .5, height - pos.y() - .5), 0) == number(window)
 
     def hide(pet):
+        """通过 AppKit 模拟桌宠被系统隐藏，并断言隐藏已生效。"""
         window = get_window(int(pet.winId()))
         order_out(window, None)
         assert not is_visible(window), "AppKit did not order out the test window"
@@ -59,6 +63,7 @@ def cocoa_window_probe():
 
 
 def windows_window_probe():
+    """返回用于检查原生命中和模拟隐藏的 Win32 函数。"""
     from ctypes import wintypes as wt
 
     user = ct.windll.user32
@@ -73,6 +78,7 @@ def windows_window_probe():
     get_attribute.argtypes = [wt.HWND, wt.DWORD, ct.c_void_p, wt.DWORD]
 
     def hit(pet, point):
+        """把桌宠局部点转换为系统坐标，确认 Win32 命中可见的桌宠窗口。"""
         window = int(pet.winId())
         cloaked = wt.DWORD()
         if (not user.IsWindowVisible(window) or user.IsIconic(window) or
@@ -83,6 +89,7 @@ def windows_window_probe():
         return user.ClientToScreen(window, ct.byref(pos)) and user.GetAncestor(user.WindowFromPoint(pos), 2) == window
 
     def hide(pet):
+        """使用 Win32 隐藏测试桌宠，并断言窗体已被隐藏。"""
         window = int(pet.winId())
         user.ShowWindow(window, 0)  # SW_HIDE
         assert not user.IsWindowVisible(window), "Win32 did not hide the test window"
@@ -91,12 +98,14 @@ def windows_window_probe():
 
 
 def visible_body_pixel(pet, screen, native_hit):
+    """判断目标屏幕上是否至少有一个可命中的角色像素。"""
     if not pet.isVisible() or not pet.windowHandle().isExposed() or pet.display != screen:
         return False
     return any(native_hit(pet, pos) for pos in opaque_body_samples(pet, screen))
 
 
 def opaque_body_samples(pet, screen):
+    """从实际可见范围均匀采样不透明的角色像素。"""
     from PySide6.QtCore import QPoint
     region = pet.body_region
     box = region.boundingRect().intersected(screen.availableGeometry().translated(-pet.pos()))
@@ -111,6 +120,7 @@ def opaque_body_samples(pet, screen):
 
 
 def window_diagnostics(pet, screen):
+    """收集桌宠的 Qt 和原生窗口状态，便于报告命中失败。"""
     points = list(opaque_body_samples(pet, screen))
     handle = pet.windowHandle()
     state = dict(mode=pet.mode, qtVisible=pet.isVisible(), exposed=handle.isExposed(),
@@ -129,6 +139,7 @@ def window_diagnostics(pet, screen):
     user.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
 
     def describe(hwnd):
+        """记录一个 Win32 窗口的句柄、进程、几何和显示状态。"""
         bounds = wt.RECT()
         pid = wt.DWORD()
         name = ct.create_unicode_buffer(160)
@@ -155,6 +166,7 @@ def window_diagnostics(pet, screen):
 
 
 def run_peer(folder, sender, mode):
+    """在独立桌面进程中运行发送或接收角色，并验证投递及自行返回。"""
     from PySide6.QtCore import QPointF, QSettings, Qt, QTimer
     from PySide6.QtGui import QCursor, QMouseEvent
     from PySide6.QtNetwork import QHostAddress
@@ -210,6 +222,7 @@ def run_peer(folder, sender, mode):
                 home.walkedOut.connect(lambda: home.setWindowState(home.windowState() | Qt.WindowMinimized))
 
             def returning(*args):
+                """记录首次返回的屏幕和透明起始帧，指定场景下模拟原生窗口被隐藏。"""
                 nonlocal saw_return, return_screen
                 if saw_return:
                     return
@@ -225,6 +238,7 @@ def run_peer(folder, sender, mode):
 
         previous_tick = None
         def poll():
+            """推进两端的发现、发送和取件场景，检查送件角色成功恢复可见。"""
             nonlocal sent, visited, held, previous_tick, visibility_deadline
             now = time.monotonic()
             if previous_tick is not None and now - previous_tick > 5:
@@ -296,6 +310,7 @@ def run_peer(folder, sender, mode):
                 (folder / "received").touch()
 
         def fail(error_type, error, tb):
+            """将 Qt 回调抛出的异常写入日志，并以失败状态退出该测试进程。"""
             traceback.print_exception(error_type, error, tb)
             app.exit(1)
 
@@ -311,6 +326,7 @@ def run_peer(folder, sender, mode):
 
 
 def run_pair(mode):
+    """启动发送与接收子进程，等待两个进程完成指定送件场景。"""
     with tempfile.TemporaryDirectory() as folder:
         processes = []
         try:

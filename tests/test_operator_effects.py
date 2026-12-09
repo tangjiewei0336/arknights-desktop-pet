@@ -13,9 +13,11 @@ from pet import Amiya
 class OperatorInteractionTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建验证角色特效绘图与点击的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def pet(self, role):
+        """创建并暂停指定角色，供测试直接操作其特效状态。"""
         pet = Amiya(role, size=100)
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
@@ -23,6 +25,7 @@ class OperatorInteractionTest(unittest.TestCase):
         return pet
 
     def test_click_authored_halo_then_unlight(self):
+        """验证点击原始光环可切换亮起与关闭，并使画面相应恢复。"""
         pet = self.pet(ANGEL)
         renders = [bytes(pet.rig.frame.constBits())]
         for mode in (1, -1, 1):
@@ -35,6 +38,7 @@ class OperatorInteractionTest(unittest.TestCase):
         self.assertEqual(renders[1], renders[3])
 
     def test_talulah_skill_tracks_head_across_poses_and_facing(self):
+        """验证塔露拉的技能图标在不同动作和朝向下持续跟随头顶。"""
         pet = self.pet(TALULAH)
         pet.effects.ready_at = 0.
         for mode in ("walk", "hover", "held", "fall", "dance"):
@@ -49,6 +53,7 @@ class OperatorInteractionTest(unittest.TestCase):
                 self.assertAlmostEqual(pet.effects.target.bottom(), head.top()-3)
 
     def test_talulah_ready_and_recharge(self):
+        """验证技能就绪后可施放火雨，点击后重新计入冷却。"""
         pet = self.pet(TALULAH)
         self.assertTrue(pet.effects.target.isEmpty())
         pet.effects.ready_at = time.monotonic()-1

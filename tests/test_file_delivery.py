@@ -26,10 +26,12 @@ from deskpet.animation.roster import ROSTER
 class CourierDeliveryTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建端到端文件投递测试使用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
+        """为传输和信任测试准备独立的配置、目录与鼠标状态。"""
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -39,6 +41,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.addCleanup(output.stop)
 
     def desk(self, name, paired=True):
+        """创建启用本地测试网络的桌宠，可预先为两端配置互信。"""
         n = len(self.desks)
         settings = QSettings(str(self.root / f"{n}.ini"), QSettings.IniFormat)
         with patch("pet.QSettings", return_value=settings):
@@ -63,6 +66,7 @@ class CourierDeliveryTest(unittest.TestCase):
         return desk
 
     def until(self, condition):
+        """处理 Qt 事件直到文件投递条件成立或测试超时。"""
         expires = time.monotonic()+8
         while not condition():
             self.app.processEvents()
@@ -70,6 +74,7 @@ class CourierDeliveryTest(unittest.TestCase):
             time.sleep(.002)
 
     def drop(self, pet, paths):
+        """将指定路径封装为拖放事件，投递给目标角色。"""
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
         point = pet.body_region.boundingRect().center()
@@ -82,6 +87,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertFalse(pet.file_drag_over)
 
     def finish_portal(self, pet):
+        """手动推进角色的传送门帧直至出入场结束。"""
         pet.timer.stop()
         for _ in range(400):
             if not pet.portal:
@@ -90,6 +96,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.fail("portal walk did not finish")
 
     def test_all_inverted_roles_drop_the_packet_then_walk_back_for_it(self):
+        """验证所有角色被倒提时都会放掉文件，落地后能走回去拾取。"""
         desk = self.desk("本机")
         source = self.root / "note.txt"
         source.write_bytes(b"keep the real file")
@@ -100,9 +107,11 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(source.read_bytes(), b"keep the real file")
 
     def test_inverted_muelsyse_drops_her_own_clipboard_without_any_files(self):
+        """验证缪尔赛思在未持文件时倒提也会掉落剪贴板。"""
         self.check_pickup(self.desk("本机"), "缪尔赛思")
 
     def check_pickup(self, desk, role, source=None):
+        """模拟角色的倒提、掉落及拾取，检查物件着地和掌心约束。"""
         pet = desk.home
         pet.switch_role(role)
         pet.set_window_seating_enabled(False)
@@ -183,6 +192,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertNotIn(pet, desk.files.fallen_packets)
 
     def test_file_finishes_sending_on_the_floor_then_leaves_after_pickup(self):
+        """验证已掉落的文件可以传完，且角色拾回物件后才出发送件。"""
         sender, receiver = self.desk("甲"), self.desk("乙")
         pet = sender.home
         pet.switch_role("塔露拉（友方）")
@@ -216,6 +226,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(pet.mode, "portal-exit")
 
     def test_filename_click_cancels_active_transfer_from_either_end(self):
+        """验证发送方和接收方都能通过点击文件名取消正在执行的批次。"""
         sender, receiver = self.desk("发送方"), self.desk("接收方")
         source = self.root / "sample.bin"
         source.write_bytes(os.urandom(512*1024))
@@ -226,6 +237,7 @@ class CourierDeliveryTest(unittest.TestCase):
             transfer = sender.files.transport
             report = transfer._publish_progress
             def pause_upload(job, done, total):
+                """记录第一次实际发送进度，并暂停工作线程以检查两端的取消操作。"""
                 report(job, done, total)
                 if done and not paused.is_set():
                     paused.set()
@@ -255,6 +267,7 @@ class CourierDeliveryTest(unittest.TestCase):
             self.assertTrue(source.is_file())
 
     def test_revocation_in_settings_stops_an_active_batch(self):
+        """验证从设置撤回互信会取消进行中的传输并阻止接收文件发布。"""
         sender, receiver = self.desk("甲"), self.desk("乙")
         path = self.root / "active.bin"
         path.write_bytes(os.urandom(512 * 1024))
@@ -264,6 +277,7 @@ class CourierDeliveryTest(unittest.TestCase):
         original = receiver.files.transport._receive_parts
 
         def pause(job, sock, stage):
+            """让接收线程在开始写入前等待撤回互信的操作。"""
             paused.set()
             release.wait(8)
             original(job, sock, stage)
@@ -283,6 +297,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertFalse((self.root / "inbox" / path.name).exists())
 
     def test_paused_filename_cancels_and_sender_context_action_resumes_only_when_online(self):
+        """验证暂停批次可点击取消，续传菜单只在目标在线时可用。"""
         sender, receiver = self.desk("发送方"), self.desk("接收方")
         path = self.root / "resume.bin"
         path.write_bytes(b"resume me")
@@ -320,6 +335,7 @@ class CourierDeliveryTest(unittest.TestCase):
                 self.assertNotIn(key, receiver.files.transport.jobs)
 
     def test_drag_takes_draft_and_cancel_restores_hand_and_shelf(self):
+        """验证成功拖出会取走文件，取消拖出会恢复浮条和持物状态。"""
         desk = self.desk("本机")
         path = self.root / "资料"
         path.write_bytes(b"notes")
@@ -328,6 +344,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertFalse(item.shelf.send_hint.text())
         for result in (Qt.IgnoreAction, Qt.CopyAction):
             def native_drag(*args):
+                """检查系统拖放期间角色已隐藏手持文件，并返回本轮模拟结果。"""
                 self.assertTrue(item.shelf.dragging)
                 self.assertFalse(desk.home.rig.carrying)
                 return result
@@ -338,6 +355,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(path.read_bytes(), b"notes")
 
     def test_native_drag_can_take_the_packet_during_pickup(self):
+        """验证拾取动作进行时可以拖走地上的文件，原来的跟手动作会终止。"""
         desk = self.desk("本机")
         pet = desk.home
         path = self.root / "资料"
@@ -361,6 +379,7 @@ class CourierDeliveryTest(unittest.TestCase):
         grip = packet.grip_position()
 
         def native_drag(*args):
+            """在文件拖出期间断言拾取约束已解除，再返回复制成功。"""
             self.assertTrue(item.shelf.dragging)
             self.assertTrue(desk.files.recover_packet(pet, .035, area))
             self.assertEqual(packet.reach_time, 0.)
@@ -376,6 +395,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(path.read_bytes(), b"notes")
 
     def test_save_batch_retries_remaining_files_without_overwriting_downloads(self):
+        """验证重新保存失败的批次会续做剩余文件，且同名下载内容保留。"""
         desk = self.desk("本机")
         dest = self.root / "Downloads"
         dest.mkdir()
@@ -410,6 +430,7 @@ class CourierDeliveryTest(unittest.TestCase):
             hand = desk.home.basis().mapRect(packet_rect(desk.home)).center() + desk.home.origin
             class PickSave(QMenu):
                 def exec(menu, pos):
+                    """确认手持文件的右键菜单提供保存入口并模拟选择它。"""
                     self.assertEqual(menu.actions(), [local.shelf.save_action])
                     menu.actions()[0].trigger()
             event = QContextMenuEvent(QContextMenuEvent.Mouse, hand.toPoint(), desk.home.mapToGlobal(hand.toPoint()))
@@ -426,6 +447,7 @@ class CourierDeliveryTest(unittest.TestCase):
             self.assertEqual(len(list(dest.iterdir())), 3)
 
     def test_verified_batch_goes_through_portal_then_returns_after_handoff(self):
+        """验证文件校验完成后开启传送门，交付后角色自动返回。"""
         sender, receiver = self.desk("Sender"), self.desk("博士")
         one, two = self.root / "试验.bin", self.root / "空白.txt"
         one.write_bytes(os.urandom(512*1024))
@@ -483,6 +505,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertTrue(one.is_file() and (self.root/"inbox"/one.name).is_file())
 
     def send_until_portal_opens(self):
+        """发起一批文件传输，并等待发送方开始通行传送门。"""
         sender, receiver = self.desk("发件"), self.desk("收件")
         path = self.root / "信.txt"
         path.write_bytes(b"delivery")
@@ -492,6 +515,7 @@ class CourierDeliveryTest(unittest.TestCase):
         return sender, receiver, next(iter(receiver.guests.values()))
 
     def test_unclaimed_files_remain_available_when_courier_returns(self):
+        """验证送件角色返回以后尚未领走的文件仍可从接收浮条取出。"""
         sender, receiver, guest = self.send_until_portal_opens()
         sender.courier_wait.setInterval(20)
         self.finish_portal(sender.home)
@@ -511,6 +535,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertFalse(receiver.files.parcels)
 
     def test_sending_preempts_a_wall_visit_still_in_its_handshake(self):
+        """验证发送文件会取消还在握手的普通碰墙出访。"""
         sender, receiver = self.desk("发件"), self.desk("收件")
         path = self.root / "文件.txt"
         path.write_bytes(b"wall handshake")
@@ -522,6 +547,7 @@ class CourierDeliveryTest(unittest.TestCase):
         item.shelf.clicked.emit()
         self.assertIsNone(sender.net.pending)
         def hit_wall_while_dragging(*_):
+            """在文件拖放的回调里模拟碰墙，制造尚未生效的普通串门。"""
             self.assertFalse(sender.home.rig.carrying)
             sender.home.wallHit.emit(1)
             self.assertIsNone(sender.net.pending)
@@ -540,6 +566,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(receiver.files.parcels[0].paths[0].read_bytes(), path.read_bytes())
 
     def test_a_wall_notification_cannot_hop_a_courier_to_another_host(self):
+        """验证送件角色碰墙时不能中途转访第三台设备。"""
         sender, receiver, guest = self.send_until_portal_opens()
         third = self.desk("邻居", paired=False)
         self.finish_portal(sender.home)
@@ -558,6 +585,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertTrue(sender.home.isVisible())
 
     def test_disconnect_during_departure_does_not_hide_pet_after_return(self):
+        """验证出发阶段断线后，返回的桌宠仍会继续显示。"""
         sender, receiver, guest = self.send_until_portal_opens()
         self.assertEqual(sender.home.mode, "portal-exit")
         guest.visit_link.close()
@@ -569,6 +597,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertTrue(receiver.files.parcels[0].paths[0].is_file())
 
     def test_offline_shelf_and_live_device_choice(self):
+        """验证离线时文件保留在浮条中，在线待选设备会实时刷新。"""
         first = self.desk("本机")
         file = self.root / "sample.txt"
         file.write_text("hello", encoding="utf-8")
@@ -593,6 +622,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(file.read_text(encoding="utf-8"), "hello")
 
     def test_missing_remote_grant_keeps_the_original_on_the_sender(self):
+        """验证远端没有授权时，发送方仍保留原文件与可继续操作的浮条。"""
         sender, receiver = self.desk("发件"), self.desk("收件")
         receiver.files.trust.revoke(sender.net.identity)
         path = self.root / "备忘.txt"
@@ -608,6 +638,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertIsNone(sender.net.active)
 
     def test_opt_in_autoaccepts_only_authenticated_sender_until_revoked(self):
+        """验证有效互信自动接受已认证设备的文件，撤销后拒绝后续传输。"""
         clock = self.enterContext(patch("deskpet.network.file_trust.time", return_value=1_800_000_000.))
         sender, receiver, other = (self.desk(name, paired=False) for name in ("博士", "收件", "博士"))
         source = self.root / "note.txt"
@@ -616,6 +647,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertFalse(receiver.files.trust.entries())
 
         def request(desk, peer):
+            """为指定桌面发起互信申请，并等待对端显示邀请。"""
             desk.files.show_trust_list()
             dialog = desk.files.trust_dialog
             dialog.refresh()
@@ -668,6 +700,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertFalse(sender.files.trusted_devices())
 
     def test_reject_or_disconnect_during_request_never_grants_file_access(self):
+        """验证拒绝或断开未完成的申请都不会留下设备授权。"""
         sender, receiver = (self.desk(name, paired=False) for name in ("电脑 A", "电脑 B"))
         sender.files.pairing.request(receiver.net.identity)
         self.until(lambda: receiver.files.invitation)
@@ -683,6 +716,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertFalse(sender.files.trust.entries() or receiver.files.trust.entries())
 
     def test_wrong_server_certificate_cannot_generate_a_trust_prompt(self):
+        """验证服务端证书不匹配时互信握手失败，不会弹出邀请。"""
         sender, receiver = (self.desk(name, paired=False) for name in ("同名", "同名"))
         receiver.net.file_identity.public = FileIdentity().public
         sender.files.pairing.request(receiver.net.identity)
@@ -691,6 +725,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertFalse(sender.files.trust.entries() or receiver.files.trust.entries())
 
     def test_deferred_picker_never_sends_when_one_peer_remains(self):
+        """验证等待显示的设备选择器在候选剩一台时不会自动发送。"""
         sender, receiver, _ = (self.desk(name) for name in ("本机", "甲", "乙"))
         path = self.root / "笔记.txt"
         path.write_text("笔记", encoding="utf-8")

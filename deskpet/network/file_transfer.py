@@ -48,6 +48,7 @@ class Stopped(Exception):
 
 
 def safe_name(name):
+    """校验并清理网络清单中的文件名，使其可以作为本地的单个文件名使用。"""
     name = unicodedata.normalize("NFC", name)
     name = "".join("_" if c in '<>:"/\\|?*' or not c.isprintable() else c for c in name).lstrip(" ")
     if name.partition(".")[0].rstrip(" ").upper() in RESERVED:
@@ -59,10 +60,12 @@ def safe_name(name):
 
 
 def _encoded(value):
+    """将控制消息编码成紧凑的 UTF-8 JSON 字节。"""
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def _send(sock, value):
+    """向连接写入带长度前缀的 JSON 控制消息。"""
     body = _encoded(value)
     if len(body) > MAX_HEADER:
         raise InvalidOffer("文件清单过长")
@@ -70,6 +73,7 @@ def _send(sock, value):
 
 
 def _exact(sock, count):
+    """从套接字读取指定字节数，提前断开时抛出连接异常。"""
     result = bytearray()
     while len(result) < count:
         part = sock.recv(count - len(result))
@@ -80,6 +84,7 @@ def _exact(sock, count):
 
 
 def _recv(sock, maximum=MAX_HEADER):
+    """按长度前缀读取并校验 JSON 对象，拒绝超过最大大小的控制帧。"""
     length, = struct.unpack("!I", _exact(sock, 4))
     if not 0 < length <= maximum:
         raise InvalidOffer("文件传输消息长度无效")
@@ -97,11 +102,13 @@ def _recv(sock, maximum=MAX_HEADER):
 
 
 def _check_cancel(job):
+    """在批次已取消时抛出 Stopped，使后台文件操作尽快退出。"""
     if job.cancelled.is_set():
         raise Stopped()
 
 
 def _digest(path, job):
+    """分块计算指定文件的 SHA-256 摘要，并在读取过程中检查取消状态。"""
     digest = hashlib.sha256()
     with path.open("rb") as src:
         while True:
@@ -113,6 +120,7 @@ def _digest(path, job):
 
 
 def _validate_manifest(files):
+    """校验批次的文件名、文件大小及摘要，并返回规范化清单。"""
     if not isinstance(files, list) or not 0 < len(files) <= MAX_FILES:
         raise InvalidOffer("文件清单无效")
     for entry in files:
@@ -127,6 +135,7 @@ def _validate_manifest(files):
 
 
 def _close(sock):
+    """关闭可空的套接字，容忍已断开或已关闭的连接。"""
     if sock is not None:
         try:
             sock.shutdown(socket.SHUT_RDWR)
@@ -136,10 +145,12 @@ def _close(sock):
 
 
 def _thread(call, *args):
+    """启动调用指定函数的守护工作线程。"""
     threading.Thread(target=call, args=args, daemon=True).start()
 
 
 def _secure_client(sock, identity, peer, *, pairing=False):
+    """发送本机公开身份并与选定设备建立已认证的 TLS 客户端连接。"""
     _send(sock, dict(version=VERSION, src=identity.id, dst=peer, cert=identity.public, purpose="pair" if pairing else "files"))
     reply = _recv(sock, 4096)
     if reply.get("type") == "untrusted":
@@ -152,6 +163,7 @@ def _secure_client(sock, identity, peer, *, pairing=False):
 
 
 def _reply_and_close(sock, message):
+    """尝试发送终止回复，然后关闭它所使用的套接字。"""
     try:
         _send(sock, message)
     except OSError:
@@ -161,7 +173,7 @@ def _reply_and_close(sock, message):
 
 
 def publish_file(source, target):
-    """Publish a staged local file without replacing an existing destination."""
+    """将暂存文件发布到目标路径，遇到同名文件时抛出 FileExistsError。"""
     try:
         os.link(source, target)
     except OSError as exc:
@@ -208,6 +220,7 @@ class FileTransfer(QObject):
     _dispatch = Signal(object)
 
     def __init__(self, net, authorized, parent=None):
+        """初始化文件传输任务、监听与握手配额，并绑定 Qt 线程回调。"""
         super().__init__(parent)
         self.net = net
         self.authorized = authorized
@@ -228,15 +241,18 @@ class FileTransfer(QObject):
 
     @Slot(object)
     def _main(self, fn):
+        """在 Qt 线程执行后台工作投递的函数。"""
         fn()
 
     def _post(self, fn):
+        """将后台工作的结果排入对象所属 Qt 线程。"""
         try:
             self._dispatch.emit(fn)
         except RuntimeError:
             pass  # QApplication already disposed the service.
 
     def start(self, address=QHostAddress.AnyIPv4):
+        """绑定并启动 TCP 监听，准备当前的本机文件传输身份。"""
         if self.listener is None:
             address = QHostAddress(address).toString()
             listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -252,6 +268,7 @@ class FileTransfer(QObject):
         return self.listener.getsockname()[1]
 
     def stop(self):
+        """关闭监听与待处理的握手，取消进行中的任务并清理连接状态。"""
         listener, self.listener = self.listener, None
         _close(listener)
         with self._lock:
@@ -269,6 +286,7 @@ class FileTransfer(QObject):
         self._checking.clear()
 
     def _listen(self, listener, identity):
+        """在工作线程接收 TCP 连接，并在握手配额允许时安排解析。"""
         while self.listener is listener:
             try:
                 sock, addr = listener.accept()
@@ -284,6 +302,7 @@ class FileTransfer(QObject):
             _thread(self._hello, listener, sock, addr[0], identity)
 
     def _hello(self, listener, sock, address, identity):
+        """读取连接的公开身份问候，验证版本和目标后交给 Qt 线程认证。"""
         try:
             sock.settimeout(5.)
             greeting = _recv(sock, 4096)
@@ -298,6 +317,7 @@ class FileTransfer(QObject):
             self._release_handshake(sock)
 
     def _authenticate(self, listener, sock, address, identity, src, cert, pairing):
+        """检查来源设备、局域网地址和互信授权，符合条件时启动 TLS 握手。"""
         # Check current discovery on its owning Qt thread, before TLS work or
         # creating a batch. Keep the pending handshake slot until admission.
         peer = self.net.file_devices().get(src) if self.listener is listener else None
@@ -308,6 +328,7 @@ class FileTransfer(QObject):
             return
         if not pairing and not self.authorized(src):
             def deny():
+                """告知来源设备尚未获得互信，并归还握手名额。"""
                 try:
                     _reply_and_close(sock, {"type": "untrusted"})
                 finally:
@@ -317,6 +338,7 @@ class FileTransfer(QObject):
         _thread(self._secure_incoming, listener, sock, address, identity, src, cert, pairing)
 
     def _secure_incoming(self, listener, sock, address, identity, src, cert, pairing):
+        """建立并验证入站 TLS 会话，在加密连接内读取实际的请求。"""
         channel = None
         try:
             _send(sock, {"cert": identity.public})
@@ -325,6 +347,7 @@ class FileTransfer(QObject):
             if msg.get("src") != src:
                 raise InvalidOffer("设备身份不匹配")
             def admit():
+                """归还握手名额，将已经验证的连接移交给互信或文件传输处理器。"""
                 # Do not shutdown TCP when handing the duplicate to the job.
                 sock.close()
                 self._release_handshake(sock)
@@ -342,11 +365,13 @@ class FileTransfer(QObject):
             self._release_handshake(sock)
 
     def _release_handshake(self, sock):
+        """移除握手套接字记录并归还一个并发名额。"""
         with self._lock:
             self._handshakes.discard(sock)
         self._guard.release()
 
     def _incoming(self, listener, sock, address, msg):
+        """复核加密请求的身份和权限，分派取消、推送或反向拉取请求。"""
         key, src = msg.get("job"), msg.get("src")
         devices = self.net.file_devices() if self.listener is listener else {}
         peer = devices.get(src) if isinstance(src, str) else None
@@ -389,12 +414,15 @@ class FileTransfer(QObject):
         _thread(self._run, job, sock, None, self.net.file_identity)
 
     def _is_current(self, job):
+        """判断任务仍由当前监听维护且尚未取消。"""
         return self.listener is not None and self.jobs.get(job.key) is job and not job.cancelled.is_set()
 
     def _receive_slots_full(self):
+        """判断未完成的接收批次是否已达到并发上限。"""
         return sum(not job.outgoing and not job.committed for job in self.jobs.values()) >= 16
 
     def send(self, peer_id, paths):
+        """校验接收设备和本地文件，创建发送批次并返回其任务标识。"""
         if not self.listener or peer_id not in self.net.file_devices():
             raise ValueError("这台设备已离线")
         if not self.authorized(peer_id):
@@ -416,6 +444,7 @@ class FileTransfer(QObject):
         return key
 
     def _prepare(self, job):
+        """计算发送文件清单与摘要，并向 Qt 线程报告验证结果。"""
         try:
             entries = [[safe_name(p.name), p.stat().st_size, _digest(p, job)] for p in job.paths]
             _validate_manifest(entries)
@@ -425,12 +454,14 @@ class FileTransfer(QObject):
             self._post(lambda msg=str(exc): self._fail(job, msg, False))
             return
         def prepared():
+            """将已校验的清单写入仍有效的任务，并开始连接。"""
             if self._is_current(job):
                 job.manifest = entries
                 self._connect(job)
         self._post(prepared)
 
     def _connect(self, job):
+        """查找目标设备的当前路由，并为有效发送任务发起连接。"""
         if not self._is_current(job):
             return
         peer = self.net.file_devices().get(job.peer)
@@ -443,6 +474,7 @@ class FileTransfer(QObject):
         self._dial(job, peer, "push")
 
     def _dial(self, job, peer, kind):
+        """在 Qt 线程获取路由和身份快照，再交给工作线程建立连接。"""
         # Capture discovery state on the Qt thread. The worker owns all socket I/O.
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         job.socket, job.state = sock, "connecting"
@@ -452,6 +484,7 @@ class FileTransfer(QObject):
 
     @Slot(str, str)
     def connect_back(self, peer_id, key):
+        """在授权和并发限制允许时，主动连回发送方以拉取指定批次。"""
         peer = self.net.file_devices().get(peer_id)
         if (not self.listener or not peer or not self.authorized(peer_id) or not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key)
                 or (peer_id, key) in self._cancelled_batches or key in self._reverse or len(self._reverse) >= 8):
@@ -467,6 +500,7 @@ class FileTransfer(QObject):
         self._dial(job, peer, "pull")
 
     def _run(self, job, sock, dial, identity):
+        """在工作线程建立或接管加密连接，运行文件收发并在退出时报告原因。"""
         connect_failed = False
         fatal = False
         reason = ""
@@ -510,6 +544,7 @@ class FileTransfer(QObject):
             self._post(lambda: self._ended(job, sock, reason, fatal, connect_failed))
 
     def _ended(self, job, sock, reason, fatal, connect_failed):
+        """更新已结束连接对应的任务，根据结果提交、暂停、重连或发起反向连接。"""
         if self.jobs.get(job.key) is not job or job.socket is not sock:
             return
         job.socket = None
@@ -540,14 +575,17 @@ class FileTransfer(QObject):
             self.jobs.pop(job.key, None)
 
     def _forget(self, job):
+        """清除已完成且没有连接占用的接收回执。"""
         if self.jobs.get(job.key) is job and not job.socket and job.state == "done":
             self.jobs.pop(job.key)
 
     def _reverse_timeout(self, job):
+        """在反向连接超时后按中断流程处理仍有效的任务。"""
         if self._is_current(job) and job.state == "reverse":
             self._disconnected(job, "无法连接到对方设备")
 
     def _disconnected(self, job, reason):
+        """使用带随机抖动的指数退避安排重试，超过预算后暂停传输。"""
         job.tries += 1
         if job.tries > 3:
             self._fail(job, reason or "连接中断", True)
@@ -557,6 +595,7 @@ class FileTransfer(QObject):
             QTimer.singleShot(delay, self, lambda: self._connect(job) if job.state == "retrying" else None)
 
     def _fail(self, job, reason, retryable):
+        """将仍有效的任务标为暂停或终止，并发出包含错误原因的信号。"""
         if self._is_current(job):
             job.state = "paused" if retryable else "cancelled"
             if not retryable:
@@ -565,18 +604,21 @@ class FileTransfer(QObject):
             self.failed.emit(job.key, reason or "传输中断", retryable)
 
     def retry(self, key):
+        """重新连接已暂停的发送批次，并重置自动重试次数。"""
         job = self.jobs.get(key)
         if job and job.outgoing and job.state == "paused":
             job.tries = 0
             self._connect(job)
 
     def cancel(self, key):
+        """取消尚未提交的本地任务，并通过认证连接通知对端。"""
         job = self.jobs.get(key)
         if job and self._cancel(job, "已取消传输"):
             self._control(job, "cancel")
 
     @Slot(str)
     def _check_pending(self, peer):
+        """根据状态提示查询当前互信设备是否取消了相关批次。"""
         # An unverified hint can only request a rate-limited status check.
         if not self.authorized(peer):
             return
@@ -586,6 +628,7 @@ class FileTransfer(QObject):
                 self._control(job, "check-cancel")
 
     def _control(self, job, kind):
+        """建立短时加密连接，发出批次的取消或取消状态查询。"""
         listener = self.listener
         remote = self.net.file_devices().get(job.peer)
         if not listener or not remote:
@@ -595,6 +638,7 @@ class FileTransfer(QObject):
         identity = self.net.file_identity
 
         def complete(cancelled):
+            """处理取消查询的结果，必要时撤销本地任务或安排反向状态提示。"""
             if self.listener is not listener:
                 return
             if kind == "check-cancel":
@@ -604,6 +648,7 @@ class FileTransfer(QObject):
             elif not cancelled:
                 # The other machine may be able to connect in the opposite direction.
                 def hint():
+                    """通知对端来查询仍在取消记录中的批次。"""
                     if self.listener is listener and (job.peer, job.key) in self._cancelled_batches:
                         self.net.request_file_status(job.peer)
                 hint()
@@ -611,6 +656,7 @@ class FileTransfer(QObject):
                 QTimer.singleShot(6000, self, hint)
 
         def exchange():
+            """在后台完成加密控制消息交换，并把查询结果投递回 Qt 线程。"""
             cancelled = False
             try:
                 with socket.create_connection(address, timeout=3.) as sock:
@@ -623,6 +669,7 @@ class FileTransfer(QObject):
         _thread(exchange)
 
     def _cancel(self, job, reason):
+        """在提交锁保护下取消未提交的任务，释放连接并安排清理暂存内容。"""
         with job.commit_guard:
             if job.committed or job.committing:
                 return False
@@ -642,6 +689,7 @@ class FileTransfer(QObject):
 
     @staticmethod
     def _discard_stage(stage):
+        """获得暂存目录的独占锁后删除该批次的未提交内容。"""
         lock = QLockFile(str(stage) + ".lock")
         lock.setStaleLockTime(0)
         if lock.tryLock(0):
@@ -651,6 +699,7 @@ class FileTransfer(QObject):
                 lock.unlock()
 
     def accept(self, key, directory):
+        """为仍获授权的入站任务指定接收目录，然后唤醒等待确认的工作线程。"""
         job = self.jobs.get(key)
         if job and not job.outgoing and not job.decision.is_set() and self.authorized(job.peer):
             job.directory = Path(directory).absolute()
@@ -658,6 +707,7 @@ class FileTransfer(QObject):
             self.started.emit(key, job.peer, False)
 
     def reject(self, key):
+        """拒绝尚未决定的接收批次，并让当前连接结束或取消待连接任务。"""
         job = self.jobs.get(key)
         if job and not job.outgoing and not job.decision.is_set():
             if job.socket is None:
@@ -666,6 +716,7 @@ class FileTransfer(QObject):
                 job.decision.set()
 
     def _publish_progress(self, job, done, total):
+        """按时间间隔限制进度更新频率，避免短时事件积压在界面线程。"""
         # One batch may start hundreds of tiny files between two GUI frames.
         now = time.monotonic()
         if now >= job.next_progress_at:
@@ -673,9 +724,11 @@ class FileTransfer(QObject):
             self._post_progress(job, done, total)
 
     def _post_progress(self, job, done, total):
+        """将累计字节数投递到 Qt 线程，仅为仍有效的任务发出进度。"""
         self._post(lambda: self.progress.emit(job.key, done, total) if self._is_current(job) else None)
 
     def _upload(self, job, sock):
+        """按接收方确认的偏移续传文件，用共享速率预算发送分块，并等待校验回执。"""
         _send(sock, {"type": "offer", "files": job.manifest})
         total = sum(f[1] for f in job.manifest)
         done = 0
@@ -717,6 +770,7 @@ class FileTransfer(QObject):
         self._post_progress(job, total, total)
 
     def _download(self, job, sock):
+        """校验对方清单并等待接收决定，保存通过校验的文件后返回完成回执。"""
         offer = _recv(sock)
         if offer.get("type") != "offer":
             raise InvalidOffer("缺少文件清单")
@@ -749,6 +803,10 @@ class FileTransfer(QObject):
         _send(sock, {"type": "received"})
 
     def _receive_files(self, job, sock):
+        """锁定批次暂存目录，校验分块后以不覆盖已有文件的方式发布。
+
+        发布过程中记录已经完成的路径，使重连时可以继续完成剩余文件。
+        """
         directory = job.directory
         directory.mkdir(parents=True, exist_ok=True)
         base = directory / STAGING
@@ -801,6 +859,7 @@ class FileTransfer(QObject):
             lock.unlock()
 
     def _receive_parts(self, job, sock, stage):
+        """从暂存偏移继续接收文件，逐个校验 SHA-256，重连时复核已发布内容。"""
         done = 0
         total = sum(n for _,n,_ in job.manifest)
         for index, (_, size, expected) in enumerate(job.manifest):

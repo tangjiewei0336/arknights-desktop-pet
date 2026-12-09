@@ -13,9 +13,11 @@ from deskpet.desktop.window_highlight import WindowHighlight
 class WindowHighlightTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建测试窗沿渐变覆盖层的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def test_soft_strip_uses_only_the_exposed_edge_and_preserves_the_silhouette(self):
+        """验证柔光只覆盖裸露的窗沿且不改变角色本体轮廓。"""
         screen = self.app.primaryScreen()
         center = screen.geometry().center()
         x, y = center.x(), center.y()
@@ -34,6 +36,7 @@ class WindowHighlightTest(unittest.TestCase):
         light.fade.setCurrentTime(light.fade.duration())
 
         def alpha_at(dx, dy):
+            """读取高亮画面在指定位置的透明度。"""
             image = light.grab().toImage()
             dpr = image.devicePixelRatio()
             return image.pixelColor(int((80+dx+.5)*dpr), int((8+dy+.5)*dpr)).alpha()

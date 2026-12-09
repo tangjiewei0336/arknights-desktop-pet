@@ -16,6 +16,7 @@ TALULAH = "塔露拉（友方）"
 
 @lru_cache(maxsize=2)
 def sprite(name):
+    """按资源名读取特效贴图，缓存预乘透明度格式的图像。"""
     return QImage(str(ASSETS/name)).convertToFormat(QImage.Format_ARGB32_Premultiplied)
 
 
@@ -26,6 +27,7 @@ class FireRain(QWidget):
     travel_time = 2.6
 
     def __init__(self, pet):
+        """在角色所在屏幕建立允许鼠标穿透的火雨覆盖层。"""
         super().__init__(pet, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
                          Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -40,12 +42,14 @@ class FireRain(QWidget):
         self.setGeometry(pet.display.availableGeometry())
 
     def advance(self):
+        """在最后一波火雨飞出屏幕后关闭特效，否则请求更新一帧。"""
         if time.monotonic()-self.started >= (self.waves-1)*self.interval+self.travel_time:
             self.close()
         else:
             self.update()
 
     def paintEvent(self, event):
+        """按波次与轨道计算火焰位置，绘制当前时刻的火雨。"""
         p = QPainter(self)
         p.setCompositionMode(QPainter.CompositionMode_Source)
         p.fillRect(event.rect(), Qt.transparent)
@@ -70,6 +74,7 @@ class FireRain(QWidget):
 
 class OperatorEffects:
     def __init__(self):
+        """初始化光环亮度、技能冷却及火雨窗体引用。"""
         self.halo = 0
         self.edr_active = False
         self.ready_at = time.monotonic()+45
@@ -77,6 +82,7 @@ class OperatorEffects:
         self.rain = None
 
     def clear(self, pet):
+        """关闭当前角色的高亮光环和火雨，并清空特效命中区域。"""
         if self.edr_active:
             pet.rig.api.pet_halo_edr(int(pet.winId()), 0., 0., 0., 0.)
             self.edr_active = False
@@ -86,6 +92,7 @@ class OperatorEffects:
         self.target = QRectF()
 
     def skill_rect(self, pet, origin, rear=False):
+        """技能就绪时计算贴着塔露拉头顶的图标区域，并支持背面帧。"""
         if pet.rig.name != TALULAH or time.monotonic() < self.ready_at:
             return QRectF()
         if rear:
@@ -101,11 +108,13 @@ class OperatorEffects:
 
     @staticmethod
     def paint_skill(painter, rect):
+        """在指定区域绘制带轻微脉动的技能就绪图标。"""
         pulse = rect.width()*.04*(1+math.sin(4*time.monotonic()))
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.drawImage(rect.adjusted(pulse,pulse,-pulse,-pulse), sprite("skill_ready.png"))
 
     def layout(self, pet):
+        """按角色和当前骨骼姿态更新光环或技能图标的绘制及命中区域。"""
         self.target = QRectF()
         role = pet.rig.name
         visible = (not pet.portal and not pet.descent and pet.mode in ("walk","hover","rest","perch","dance")
@@ -128,6 +137,7 @@ class OperatorEffects:
             self.edr_active = bool(pet.rig.api.pet_halo_edr(int(pet.winId()), r.x(),r.y(),r.width(),r.height()))
 
     def click(self, pet, pos):
+        """处理光环或技能图标的点击，返回事件是否被特效消费。"""
         if self.target.isEmpty() or not self.target.contains(pos):
             return False
         if pet.rig.name == ANGEL:
@@ -142,4 +152,5 @@ class OperatorEffects:
         return True
 
     def rain_closed(self):
+        """清空已关闭的火雨覆盖层引用。"""
         self.rain = None

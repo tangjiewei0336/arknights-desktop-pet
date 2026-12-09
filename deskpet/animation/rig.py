@@ -20,6 +20,7 @@ DANCE_AUTO_FACE = 7
 
 
 def library_path():
+    """返回原生骨骼库的位置，源码运行时在库缺失或过期后重新编译。"""
     windows = sys.platform == "win32"
     name = "amiya.dll" if windows else "libamiya.dylib" if sys.platform == "darwin" else "libamiya.so"
     if getattr(sys, "frozen", False):
@@ -50,6 +51,7 @@ def library_path():
 
 
 def load_library():
+    """载入原生骨骼库，并为 Python 调用绑定参数和返回类型。"""
     api = ct.CDLL(str(library_path()))
     ptr, f, i = ct.c_void_p, ct.c_float, ct.c_int
     for name, result, args in [
@@ -108,6 +110,7 @@ def load_library():
 
 class Rig:
     def __init__(self, name="阿米娅", factor=1.):
+        """加载选定角色的骨骼、图集和配置，准备骨骼句柄与绘制缓冲。"""
         self.name = name
         profile = ROSTER[name]
         asset = ROOT / "assets" / (profile.motion_asset or profile.asset)
@@ -166,6 +169,7 @@ class Rig:
         self.set_render_density(1.)
 
     def set_render_density(self, device_ratio):
+        """依据设备像素比调整高分辨率帧缓冲，返回是否需要重绘。"""
         # Keep the source denser than the physical display. At a 1:1 ratio
         # Qt snaps the image to a whole pixel instead of filtering subpixel motion.
         density = max(DENSITY, device_ratio)
@@ -185,6 +189,7 @@ class Rig:
         return True
 
     def set_scale(self, factor):
+        """设定角色的相对体型，并更新站立高度、坐姿范围和走路速度。"""
         self.scale = self.full_scale * factor
         self.standing_height = self.standing_reach * self.scale / DENSITY
         if self.turn_view:
@@ -194,6 +199,10 @@ class Rig:
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
     def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, redraw=True):
+        """推进骨骼一帧，叠加抓取、举手、持物或舞蹈姿态。
+
+        dt 以秒计，redraw 为假时保留骨骼结果供其他约束调整后统一绘制。返回舞步造成的逻辑像素抬升量。
+        """
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face,
                             pose, hands, grip, self.costume is not None, self.clipboard_dropped)
@@ -218,6 +227,7 @@ class Rig:
         return lift
 
     def head_bounds(self):
+        """在骨骼局部的逻辑坐标中返回当前头部边界，包含转身投影。"""
         if self.costume:
             bounds = self.costume.head_bounds
         else:
@@ -230,6 +240,7 @@ class Rig:
         return self.turn_projection.mapRect(rect) if self.turn_projection else rect
 
     def halo_bounds(self, mode):
+        """设置光环模式并返回当前附件的逻辑坐标边界。"""
         points = (ct.c_float * 4)()
         if not self.api.model_halo(self.handle, mode, points):
             return QRectF()
@@ -238,16 +249,19 @@ class Rig:
         return QRectF(x*factor, -top*factor, (right-x)*factor, (top-y)*factor)
 
     def dance_travel(self, beat):
-        """Unmirrored side-step displacement in logical desktop pixels."""
+        """返回舞步在未镜像的逻辑桌面坐标中的横向位移。"""
         return self.api.model_dance_travel(self.handle, beat) * self.scale / DENSITY
 
     def walk_phase(self):
+        """返回骨骼当前走路循环的归一化相位。"""
         return self.api.model_walk_phase(self.handle)
 
     def set_walk_phase(self, phase):
+        """将走路动画定位到指定的归一化相位。"""
         self.api.model_set_walk_phase(self.handle, phase)
 
     def paint(self, painter):
+        """将裁剪后的帧绘制到骨骼局部坐标，返回覆盖的目标矩形。"""
         # Keep the skeleton origin fixed while skipping the transparent atlas margins.
         unit = self.size / (DENSITY * self.frame.width())
         rect = self.paint_region
@@ -257,6 +271,7 @@ class Rig:
         return target
 
     def front_region(self, multiplier):
+        """根据当前骨骼外接范围计算需要栅格化的像素矩形。"""
         self.api.model_pose_bounds(self.handle, self.pose_bounds)
         left, top, right, bottom = self.pose_bounds
         scale = self.scale*multiplier
@@ -265,6 +280,7 @@ class Rig:
         return rect.toAlignedRect().adjusted(-2, -2, 2, 2).intersected(self.frame.rect())
 
     def draw(self):
+        """按当前动作选择正面渲染或正背面合成。"""
         self.turn_projection = None
         if self.turn_phase is None and self.rear_pose is None:
             self.draw_front()
@@ -279,6 +295,7 @@ class Rig:
         self.paint_region = self.frame.rect()
 
     def draw_front(self):
+        """将当前正面骨骼或大肥鱼换装绘制到高分辨率帧缓冲。"""
         pixels = self.frame.width()
         multiplier = pixels / self.size
         if self.costume:
@@ -303,31 +320,35 @@ class Rig:
 
 
     def flip_center(self):
+        """返回后空翻旋转中心的骨骼局部逻辑坐标。"""
         xy = (ct.c_float * 2)()
         self.api.model_flip_center(self.handle, xy)
         return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
 
     def support(self, angle=0.):
+        """返回指定倾角下两侧脚底的横坐标、支撑高度和左脚承重权重。"""
         feet = (ct.c_float * 4)()
         self.api.model_support(self.handle, angle, feet)
         scale = self.scale / DENSITY
         return feet[0] * scale, feet[1] * scale, feet[2] * scale, feet[3]
 
     def palm(self, side):
+        """返回指定一侧手掌的骨骼局部逻辑坐标。"""
         return self.grip_point(HAND, side)
 
     def shoulder(self, side):
-        """Return the current shoulder pivot in the rig's logical coordinates."""
+        """返回指定一侧肩关节在当前姿态中的逻辑坐标。"""
         xy = (ct.c_float * 2)()
         self.api.model_shoulder(self.handle, side, xy)
         point = QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
         return self.turn_projection.map(point) if self.turn_projection else point
 
     def arm_span(self, side):
+        """返回指定一侧手臂的可达长度，单位为逻辑像素。"""
         return self.api.model_arm_span(self.handle, side) * self.scale / DENSITY
 
     def aim_hand(self, side, target, weight=1., *, redraw=True):
-        """Aim the palm toward a rig-local point, within the arm's reach."""
+        """按权重将手掌朝向骨骼局部目标，并限制在手臂可达范围内。"""
         if weight <= 0.:
             return
         if self.turn_projection:
@@ -341,14 +362,14 @@ class Rig:
             self.draw()
 
     def crouch(self, depth=0., *, redraw=True):
-        """Lower the hips by up to depth logical pixels and keep both feet planted."""
+        """将髋部按指定逻辑像素深度压低，并保持双脚接地。"""
         if depth > 0.:
             self.api.model_crouch(self.handle, depth * DENSITY / self.scale)
             if redraw:
                 self.draw()
 
     def rotate_joint(self, joint, degrees, weight=1., *, redraw=True):
-        """Turn a semantic joint clockwise in the rig's logical coordinates."""
+        """按给定的角度和权重顺时针旋转指定语义关节。"""
         index = ("head", "chest", "waist", "tail").index(joint)
         if degrees and weight > 0.:
             self.api.model_rotate_joint(self.handle, index, -degrees*min(1., weight))
@@ -356,13 +377,14 @@ class Rig:
                 self.draw()
 
     def rotate_leg(self, side, thigh, shin, shoe, weight=1., *, redraw=True):
-        """Turn the three segments of one leg in logical coordinates."""
+        """按权重旋转指定一侧的大腿、小腿和鞋子。"""
         if weight > 0.:
             self.api.model_rotate_leg(self.handle, side, -thigh, -shin, -shoe, min(1., weight))
             if redraw:
                 self.draw()
 
     def _arm_tile(self, side):
+        """将指定一侧手臂单独渲染到用于遮挡合成的像素图块。"""
         points = (ct.c_float * 4)()
         if not self.api.model_arm_bounds(self.handle, side, points):
             return QRect(), QRectF()
@@ -379,7 +401,7 @@ class Rig:
         return tile, target
 
     def arm_bounds(self, side):
-        """Return the selected arm's paint bounds in logical rig coordinates."""
+        """返回指定一侧手臂在骨骼局部逻辑坐标中的绘制边界。"""
         if self.costume:
             rect = self.costume.arm_bounds(side)
             factor = self.scale / DENSITY
@@ -389,7 +411,7 @@ class Rig:
         return self.turn_projection.mapRect(rect) if self.turn_projection else rect
 
     def paint_arm(self, painter, side):
-        """Paint the selected arm over another sprite using the rig's paint transform."""
+        """沿用骨骼的绘制变换，将指定一侧手臂叠画到其他精灵上。"""
         painter.save()
         if self.turn_projection:
             painter.setTransform(self.turn_projection, True)
@@ -416,30 +438,36 @@ class Rig:
         return target
 
     def grip_point(self, grip, side):
+        """返回当前姿态中指定抓取类型与侧别的骨骼局部坐标。"""
         xy = (ct.c_float * 2)()
         self.api.model_grip(self.handle, grip, side, xy)
         point = QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
         return self.turn_projection.map(point) if self.turn_projection else point
 
     def hip(self):
+        """返回髋部锚点在骨骼局部逻辑坐标中的位置。"""
         xy = (ct.c_float * 2)()
         self.api.model_hip(self.handle, xy)
         return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
 
     def leg_pivot(self, side):
+        """返回指定一侧腿部的局部旋转支点。"""
         xy = (ct.c_float * 2)()
         self.api.model_leg_pivot(self.handle, side, xy)
         return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
 
     def sit(self, arrival_duration=0.):
+        """切入坐姿，可指定坐下过渡持续的秒数。"""
         if arrival_duration:
             self.api.model_perch(self.handle, arrival_duration)
         else:
             self.api.model_motion(self.handle, 2)
 
     def walk(self, enabled):
+        """根据开关切换骨骼的原始走路与待机动画。"""
         self.api.model_motion(self.handle, enabled)
 
     def close(self):
+        """释放该骨骼所持有的原生模型句柄。"""
         self.api.model_close(self.handle)
         self.handle = None

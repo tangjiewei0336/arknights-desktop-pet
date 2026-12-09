@@ -13,6 +13,7 @@ VERSION = (ROOT / "packaging/VERSION").read_text(encoding="ascii").strip()
 
 
 def main():
+    """在 Windows x64 上编译骨骼库、运行测试并构建便携 ZIP，验证解包后可以启动。"""
     if sys.platform != "win32" or struct.calcsize("P") != 8:
         raise SystemExit("Build with x64 Python on Windows.")
 

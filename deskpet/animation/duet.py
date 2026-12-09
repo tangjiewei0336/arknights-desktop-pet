@@ -7,6 +7,7 @@ from deskpet.animation.music import schedule_move
 
 class Duet:
     def __init__(self, home, guest, area):
+        """记录双人舞的参与者，计算双方会合的站位及朝向。"""
         self.home, self.guest = home, guest
         self.screen = home.display
         self.area = area.getRect()
@@ -32,6 +33,7 @@ class Duet:
         self.seed = random.getrandbits(32)
 
     def advance(self, pet, dt, now, floor, state):
+        """推进指定角色的会合或舞步，并用共享编舞同步两名参与者。"""
         if self.start_time is None or now < self.start_time:
             if pet.approach_dance(self.targets[pet], dt, floor):
                 self.ready.add(pet)
@@ -64,6 +66,7 @@ class Duet:
         pet.dance_tick(dt, now, floor, state=state, beat=self.beat, choice=self.move)
 
     def select_move(self, state, phrase):
+        """按乐句与当前音乐状态为两名角色选择共用的舞步。"""
         beat = 4*phrase
         move, self.last_turn = schedule_move(state, phrase, self.home.dance_choice, self.move,
                                              self.move_start, self.last_turn, seed=self.seed)

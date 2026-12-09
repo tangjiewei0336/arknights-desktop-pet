@@ -15,9 +15,11 @@ from pet import Amiya
 class DuetPoseTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建用于双人舞姿态测试的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def pet(self, name="阿米娅", owner=""):
+        """创建指定角色的桌宠并停用自动计时，供测试手动采样姿态。"""
         pet = Amiya(name, size=100, owner=owner)
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
@@ -25,6 +27,7 @@ class DuetPoseTest(unittest.TestCase):
         return pet
 
     def test_approach_fades_solo_then_uses_authored_stride_and_waits(self):
+        """验证会合时先淡出单人舞，再以原始步态走到站位并等待舞伴。"""
         pet = self.pet()
         floor = pet.display.availableGeometry().bottom()-6
         start = pet.last_time
@@ -55,6 +58,7 @@ class DuetPoseTest(unittest.TestCase):
             crossing.assert_not_called()
 
     def test_shared_clock_drives_both_partners_without_guest_audio(self):
+        """验证双方使用同一个节拍时钟，访客不需要启动独立的音频采集。"""
         host = self.pet()
         guest = self.pet("新约能天使", owner="来访者")
         floor = host.display.availableGeometry().bottom()-6

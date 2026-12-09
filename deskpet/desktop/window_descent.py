@@ -7,6 +7,7 @@ from deskpet.animation.roster import ROSTER
 
 
 def ease(value):
+    """将阶段进度限制到零到一并平滑插值。"""
     t = max(0., min(1., value))
     return t*t*(3.-2.*t)
 
@@ -19,6 +20,7 @@ class WindowDescent:
     release_turn_time = .29
 
     def __init__(self, pet):
+        """为角色创建从窗沿下来的动作，并准备背身扒窗素材。"""
         from deskpet.desktop.window_hang import WindowHang
         self.back = WindowHang(pet.rig.name)
         hips = pet.root + pet.basis().map(pet.rig.hip())
@@ -31,6 +33,7 @@ class WindowDescent:
         self.update_frame(pet)
 
     def update_frame(self, pet):
+        """按窗沿到地面的可用空间选择悬挂帧与当前分辨率的贴图。"""
         scale = pet.rig.standing_height / self.back.standing
         room = pet.display.availableGeometry().bottom()-6-pet.window_seat.point.y()
         key = (room, scale)
@@ -38,6 +41,7 @@ class WindowDescent:
             self.clearance = key
             self.max_extension = 1.
             def reaches_floor(progress):
+                """判断给定悬挂帧中的手脚距离是否会使脚触地。"""
                 _, hands, soles = self.back.cell(progress)
                 return (soles.y()-hands.y())*scale > room
             if reaches_floor(1.):
@@ -56,6 +60,7 @@ class WindowDescent:
         self.image, self.source = self.back.texture(progress, cell, scale*pet.devicePixelRatioF())
 
     def advance(self, pet, dt):
+        """推进窗沿转身、扒住和垂下身体的过程，并更新角色根节点。"""
         self.time += dt
         self.turn = ease(self.time/self.turn_time)
         self.extension = ease((self.time-self.lower_start)/(self.lower_end-self.lower_start))
@@ -75,16 +80,19 @@ class WindowDescent:
         pet.root = sitting*(1.-blend) + suspended*blend
 
     def release(self, pet):
+        """保存松手瞬间的抓点偏移和转向进度。"""
         self.release_grip = self.grip-pet.root
         self.release_turn = self.turn
 
     def airborne(self, pet, dt):
+        """推进松手后的转身过渡，返回背身画面是否还需继续显示。"""
         self.air_time += dt
         self.grip = pet.root + self.release_grip
         self.turn = self.release_turn*(1.-ease(self.air_time/self.release_turn_time))
         return self.air_time < self.release_turn_time
 
     def paint(self, painter, pet, corner):
+        """以窗沿抓点为支点，将坐姿正面和悬挂背面投影到桌宠窗体。"""
         pin = self.grip-QPointF(corner)
         sine, cosine = math.sin(math.pi*self.turn), math.cos(math.pi*self.turn)
         rear = ease(.5-cosine/.70)

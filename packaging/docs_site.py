@@ -17,16 +17,19 @@ RELATIVE_LINK = re.compile(r"(?<=\]\()[^\s)]+(?=\))")
 
 
 def on_files(files, config):
+    """将仓库根目录的指定文档注册为文档站点的生成页面。"""
     for source, target in EXTRA_PAGES.items():
         files.append(File.generated(config, target, content=(ROOT / source).read_bytes()))
 
 
 def on_page_markdown(markdown, page, config, **kwargs):
+    """为站点页面改写指向文档目录外部的仓库相对链接。"""
     uri = page.file.src_uri
     docs_dir = Path(config.docs_dir).resolve()
     original = ROOT / uri if uri in EXTRA_PAGES else docs_dir / uri
 
     def rewrite(link):
+        """解析一个相对链接，在需要时改成带锚点的 GitHub 文件或目录地址。"""
         target, fragment, anchor = link[0].partition("#")
         if not target or ":" in target or target.startswith("/"):
             return link[0]

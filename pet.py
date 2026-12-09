@@ -28,6 +28,7 @@ from deskpet.desktop.window_seat import find_seat
 
 @lru_cache(maxsize=1)
 def bench_image():
+    """载入并缓存带透明通道的板凳贴图。"""
     image = QImage(str(ROOT / "assets/rest_bench.png"))
     if image.isNull() or not image.hasAlphaChannel():
         raise RuntimeError("无法读取透明板凳素材")
@@ -35,10 +36,12 @@ def bench_image():
 
 
 def clamp(value, low, high):
+    """将给定值限制在上下界之间。"""
     return min(high, max(low, value))
 
 
 def configure_linux_display(env, check_assets=False):
+    """根据会话环境选择 Qt 的显示后端，资源检查可在无屏幕时运行。"""
     if env.get("QT_QPA_PLATFORM"):
         return
     if env.get("DISPLAY"):
@@ -57,6 +60,7 @@ COVERAGE_COLORS = [0xff000000] + [0xffffffff] * 255
 
 
 def visible_region(image, logical_size=None):
+    """从画面的透明度计算可见区域，必要时转换为逻辑像素命中区域。"""
     alpha = image.convertToFormat(QImage.Format_Alpha8)
     alpha.setDevicePixelRatio(1.)
     alpha.reinterpretAsFormat(QImage.Format_Indexed8)
@@ -72,12 +76,14 @@ def visible_region(image, logical_size=None):
 
 
 def set_visible_shape(widget, pixels):
+    """将窗体命中范围限制到可见像素，空画面时将命中区域移出窗体。"""
     # An empty mask resets a QWidget to its full rectangle. Park the mask
     # outside the surface when a pet is completely behind a portal or edge.
     widget.setMask(pixels if not pixels.isEmpty() else QRegion(-1, -1, 1, 1))
 
 
 def pet_window_flags():
+    """返回桌宠窗口所用的无边框、置顶及平台兼容标志。"""
     kind = Qt.Tool
     if (sys.platform.startswith("linux") and QApplication.platformName() == "xcb"
             and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET")
@@ -110,6 +116,7 @@ FLIP_SPEED_AREA = sum((end-start)*(u+v)*.5 for (start, u, _), (end, v, _)
 
 
 def sample_flip(elapsed):
+    """按从起跳到落地的时间采样后空翻姿态和累计旋转角。"""
     angle_area = 0.
     for (start, u, a), (end, v, b) in zip(FLIP_POSES, FLIP_POSES[1:]):
         duration = end - start
@@ -126,6 +133,7 @@ def sample_flip(elapsed):
 
 
 def smooth(t):
+    """将零到一的进度映射为起止平滑的插值权重。"""
     t = clamp(t, 0., 1.)
     return t*t*(3.-2.*t)
 
@@ -148,6 +156,7 @@ LEG_RECOVERY = (
 
 
 def recovery_pose(keys, elapsed, contact):
+    """从触地时的关节姿态开始，按恢复进度插值到站姿。"""
     for (start, a), (end, b) in zip(keys, keys[1:]):
         if start == 0.:
             a = contact
@@ -164,6 +173,7 @@ class Bench:
     gap = 12.
 
     def __init__(self, pet, area):
+        """根据屏幕和角色尺寸创建可容纳两名角色的板凳。"""
         factor = pet.size_percent/100
         height = max(18.*factor, pet.rig.seated_height-6.*factor)/.90
         width = max(height*bench_image().width()/bench_image().height(), 150.*factor)
@@ -175,7 +185,7 @@ class Bench:
         self.rect = QRectF(cx-half, area.bottom()-6-height, width, height)
 
     def fit(self, pet, area):
-        """Find the nearest gap on this floor, keeping existing benches still."""
+        """在同一地面寻找最靠近角色的可用位置，保留已有板凳的站位。"""
         others = pet.desktop.benches_on(pet.display) if pet.desktop else ()
         occupied = sorted((b.rect for b in others if b is not pet.bench), key=QRectF.left)
         width = self.rect.width()
@@ -199,9 +209,11 @@ class Bench:
         return True
 
     def seat_x(self, facing):
+        """按坐姿朝向返回板凳相应座位的水平坐标。"""
         return self.rect.center().x() + facing*.21*self.rect.width()
 
     def vacancy(self):
+        """返回尚可入座的一侧朝向，没有空位时返回 None。"""
         if len(self.occupants) == 1:
             side, sitter = next(iter(self.occupants.items()))
             if sitter.mode == "rest":
@@ -212,6 +224,7 @@ class Bench:
 class EdgeView(QWidget):
     """Second viewport onto the same animated rig during a local crossing."""
     def __init__(self, pet):
+        """创建在跨屏期间显示角色另一侧画面的辅助窗体。"""
         super().__init__(None, pet_window_flags() | Qt.WindowTransparentForInput)
         self.pet = pet
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -221,6 +234,7 @@ class EdgeView(QWidget):
         self.frame = QImage()
 
     def paintEvent(self, event):
+        """将跨屏辅助窗体缓冲中的图像画到桌面。"""
         self.pet.blit_frame(self)
 
 
@@ -234,6 +248,7 @@ class Amiya(QWidget):
     interactionStarted = Signal()
 
     def __init__(self, role=None, size=None, owner=""):
+        """载入桌宠设置与角色骨骼，创建透明窗体并启动动画帧循环。"""
         super().__init__(None, pet_window_flags())
         self.settings = QSettings("ArknightsDesktopPet", "ArknightsDesktopPet")
         self._window_seating_enabled = self.settings.value("windowSeatingEnabled", True, type=bool)
@@ -327,6 +342,10 @@ class Amiya(QWidget):
         self.timer.start(16)
 
     def enter_screen(self, direction, phase=0., distance=None, *, screen=None):
+        """重置角色的交互状态并进入指定屏幕，可从边缘接续步态。
+
+        direction 为零时从屏幕中间开始，正负方向从对应边缘进入。phase 为步态相位，distance 为逻辑像素距离。
+        """
         self.cancel_pointer_interaction()
         self.clear_window_highlight()
         self.clear_crossing()
@@ -365,6 +384,7 @@ class Amiya(QWidget):
         self.timer.start(16)
 
     def reveal_on_desktop(self):
+        """在当前桌面重新显示角色，必要时恢复平台的原生窗口状态。"""
         if self.owner:
             self.show()
             return
@@ -381,6 +401,7 @@ class Amiya(QWidget):
             reveal_windows_overlay(int(self.winId()))
 
     def set_character_size(self, percent):
+        """应用大、中、小的体型比例，并按当前动作重新固定抓点、座位或脚底。"""
         if percent not in SIZE_OPTIONS.values() or percent == self.size_percent:
             return
         ratio = percent / self.size_percent
@@ -411,6 +432,7 @@ class Amiya(QWidget):
         self.settings.setValue("sizePercent", percent)
 
     def basis(self):
+        """返回当前姿态的镜像及旋转变换，用于绘制和命中坐标转换。"""
         transform = QTransform()
         if self.mode == "flip":
             transform.scale(self.facing, 1)
@@ -423,9 +445,11 @@ class Amiya(QWidget):
         return transform
 
     def held_offset(self):
+        """返回经过角色姿态变换的抓取点相对于根节点的偏移量。"""
         return self.basis().map(self.rig.grip_point(self.grip, self.side))
 
     def grip_targets(self):
+        """逐个返回可抓取部位、侧别、局部中心和受体型影响的半径。"""
         basis = self.basis()
         factor = self.size_percent/100
         for kind, side, radius in ((CHEST, 0, 19), (LEG, 0, 18), (LEG, 1, 18),
@@ -436,6 +460,7 @@ class Amiya(QWidget):
             yield kind, side, center, round(radius*factor)
 
     def pick_grip(self, local):
+        """从鼠标位置判断抓住的部位，将有效的头部点击视为抓胸口。"""
         candidates = []
         for kind, side, center, radius in self.grip_targets():
             delta = local-center
@@ -454,6 +479,7 @@ class Amiya(QWidget):
         return nearest[1:] if nearest else None
 
     def ground_offset(self):
+        """按当前脚底或倾倒后的轮廓计算贴地所需的根节点偏移。"""
         sole = self.rig.support(self.angle*self.facing)[2]
         if self.grip != LEG or abs(self.angle) < .12:
             return sole
@@ -464,12 +490,14 @@ class Amiya(QWidget):
         return sole + (min(sole, -bottom)-sole)*smooth((abs(self.angle)-.12)/.40)
 
     def silhouette(self):
+        """从骨骼帧的透明度提取以骨骼根节点为原点的逻辑像素轮廓。"""
         size = self.rig.size // DENSITY
         mask = self.rig.frame.scaled(size, size).createAlphaMask(Qt.ThresholdDither)
         body = QRegion(QBitmap.fromImage(mask))
         return body.translated(round(-self.rig.base.x()/DENSITY), round(-self.rig.base.y()/DENSITY))
 
     def place_held(self, anchor, floor):
+        """按鼠标抓点固定角色位置，提腿时限制角色轮廓穿过地面。"""
         if self.grip == LEG and abs(self.angle) > .12:
             # Roll on the silhouette until the mouse is high enough for the
             # head to clear the floor. Keep the ankle pinned during contact.
@@ -477,6 +505,7 @@ class Amiya(QWidget):
             ankle = self.rig.grip_point(LEG, self.side)
 
             def bottom_at(angle):
+                """计算在固定脚踝和假设倾角下角色轮廓的最低桌面坐标。"""
                 transform = QTransform().rotate(math.degrees(angle)).scale(self.facing, 1.)
                 return anchor.y() - transform.map(ankle).y() + transform.map(body).boundingRect().bottom()
 
@@ -495,6 +524,7 @@ class Amiya(QWidget):
 
     @staticmethod
     def begin_frame(widget):
+        """为给定窗体创建或复用当前像素密度的帧缓冲，并清除先前的绘制范围。"""
         ratio = widget.devicePixelRatioF()
         physical_size = widget.size() * ratio
         if widget.frame.size() != physical_size or widget.frame.devicePixelRatio() != ratio:
@@ -513,6 +543,7 @@ class Amiya(QWidget):
         return painter
 
     def logical_hit_image(self):
+        """返回按逻辑像素寻址的当前帧，用于命中检测。"""
         if self.frame.size() == self.size():
             return self.frame
         if self._logical_hit_image is None:
@@ -520,6 +551,7 @@ class Amiya(QWidget):
         return self._logical_hit_image
 
     def capture_body_region(self):
+        """提取并缓存角色本体的可点击轮廓。"""
         if self._body_region is not None:
             return self._body_region
         self._body_region = QRegion()
@@ -535,17 +567,20 @@ class Amiya(QWidget):
     body_region = property(capture_body_region)
 
     def overlay_painter(self):
+        """保存角色本体命中轮廓后，开启同一帧的覆盖层绘制。"""
         # Preserve the character silhouette before painting into the same frame.
         self.capture_body_region()
         return QPainter(self.frame)
 
     @property
     def input_region(self):
+        """返回角色本体、特效、名称和媒体按钮组成的交互区域。"""
         if self._input_extras is None:
             return QRegion()
         return self.body_region | self._input_extras
 
     def input_contains(self, point):
+        """快速判断窗体局部坐标是否命中角色或交互覆盖层。"""
         if self._input_extras is None:
             return False
         if self._input_extras.contains(point):
@@ -558,6 +593,10 @@ class Amiya(QWidget):
         return self.logical_hit_image().pixel(point) >> 24 >= 128
 
     def redraw(self, refresh_hover_area=False):
+        """根据姿态和当前屏幕摆放窗体，绘制角色与覆盖内容并同步命中区域。
+
+        切换角色或体型时可传入 refresh_hover_area，使媒体控件使用更新后的悬停轮廓。
+        """
         if self.mode in ("cross", "enter", "exit"):
             self.effects.clear(self)
             self.draw_crossing()
@@ -645,6 +684,7 @@ class Amiya(QWidget):
             self.update(previous_bounds.united(self._painted_bounds))
 
     def paint_front(self, painter):
+        """在当前根节点和姿态变换下绘制角色及手持文件，返回绘图边界。"""
         painter.save()
         painter.translate(self.origin)
         painter.setTransform(self.basis(), True)
@@ -657,6 +697,7 @@ class Amiya(QWidget):
         return bounds.intersected(self.rect())
 
     def carry_files(self, carrying):
+        """切换角色的持文件姿态，并中止与持物冲突的舞蹈或社交动作。"""
         if self.rig.carrying == carrying:
             return
         if carrying and self.mode in ("pair", "gesture"):
@@ -677,18 +718,21 @@ class Amiya(QWidget):
 
     @staticmethod
     def dropped_paths(mime):
+        """取出拖放数据中的本地路径，拒绝文件浮条内部拖拽和非本地项目。"""
         if mime.hasFormat("application/x-ark-desktop-pet-file-shelf") or not mime.hasUrls():
             return []
         urls = mime.urls()
         return [url.toLocalFile() for url in urls] if all(url.isLocalFile() for url in urls) else []
 
     def dragEnterEvent(self, event):
+        """在文件服务可用且拖入内容为本地文件时接受拖放会话。"""
         if self.desktop and not self.portal and self.dropped_paths(event.mimeData()):
             self.file_drag_over = self.input_contains(event.position().toPoint())
             event.setDropAction(Qt.CopyAction)
             event.accept()
 
     def dragMoveEvent(self, event):
+        """根据文件路径和角色命中区域更新拖入是否可接受。"""
         self.file_drag_over = not self.portal and self.input_contains(event.position().toPoint())
         if self.file_drag_over and self.desktop and self.dropped_paths(event.mimeData()):
             event.setDropAction(Qt.CopyAction)
@@ -697,10 +741,12 @@ class Amiya(QWidget):
             event.ignore()
 
     def dragLeaveEvent(self, event):
+        """在文件拖离角色窗体后清除拖入标记。"""
         self.file_drag_over = False
         event.accept()
 
     def dropEvent(self, event):
+        """校验落点与文件路径，将已接受的文件交给文件暂存管理器。"""
         self.file_drag_over = False
         paths = self.dropped_paths(event.mimeData())
         if (self.desktop and not self.portal and self.input_contains(event.position().toPoint())
@@ -709,11 +755,16 @@ class Amiya(QWidget):
             event.accept()
 
     def activate_media(self, index):
+        """向系统发送所点击的媒体指令，并显示可用的失败提示。"""
         message = send_media(index, self)
         if message:
             QToolTip.showText(QCursor.pos(), message, self.buttons[index])
 
     def layout_media(self, area):
+        """在角色及其特效上方布局媒体按钮，返回这些按钮的命中区域。
+
+        为访客标签留出额外空间。可用区域不足时隐藏按钮，按钮与角色之间的透明区域仅用于延续悬停。
+        """
         region = QRegion()
         self.media_hover_bridge = QRect()
         if self.mode != "hover" or self.menu_open or self.rig.carrying:
@@ -755,10 +806,12 @@ class Amiya(QWidget):
         return region
 
     def paintEvent(self, event):
+        """将已经合成的角色帧画到桌面窗体。"""
         self.blit_frame(self)
 
     @staticmethod
     def blit_frame(widget):
+        """将帧缓冲复制到目标窗体，清除已经变为透明的像素。"""
         painter = QPainter(widget)
         # Replace the previous frame, including pixels that became transparent.
         painter.setCompositionMode(QPainter.CompositionMode_Source)
@@ -766,6 +819,7 @@ class Amiya(QWidget):
         painter.end()
 
     def paint_overlays(self, painter):
+        """绘制访客名称与传送门等位于角色帧上的元素。"""
         if self.portal:
             painter.save()
             painter.setClipRect(self.portal.clip(self))
@@ -780,6 +834,7 @@ class Amiya(QWidget):
             self.paint_badge(painter, self.name_rect)
 
     def paint_badge(self, painter, rect):
+        """在指定矩形中绘制访客名称标签。"""
         if self.owner:
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(Qt.NoPen)
@@ -790,6 +845,7 @@ class Amiya(QWidget):
             painter.drawText(rect, Qt.AlignCenter | Qt.TextSingleLine, name)
 
     def mouseMoveEvent(self, event):
+        """更新拖住的角色、文件拖出操作或可坐窗沿的反馈。"""
         if self.portal or self.mode in ("cross", "exit", "enter"):
             return
         if self.file_press is not None:
@@ -808,10 +864,12 @@ class Amiya(QWidget):
             self.setCursor(Qt.OpenHandCursor if close else Qt.ArrowCursor)
 
     def over_packet(self, position):
+        """判断指定局部坐标是否命中角色当前手持的文件包。"""
         hit = self.basis().mapRect(packet_rect(self).adjusted(-6, -6, 6, 6)).translated(self.origin)
         return hit.contains(position)
 
     def mousePressEvent(self, event):
+        """按点击目标处理持物、特效、坐姿起身或抓取角色。"""
         if event.button() != Qt.LeftButton or self.portal or self.mode in ("cross", "exit", "enter"):
             return
         if self.rig.carrying and self.desktop:
@@ -857,6 +915,7 @@ class Amiya(QWidget):
         self.grabMouse()
 
     def cancel_pointer_interaction(self):
+        """清除指针交互状态，并释放本窗体的鼠标抓取。"""
         self.grab_start = self.rest_press = self.file_press = None
         self.file_drag_over = False
         if self.mouseGrabber() is self:
@@ -864,9 +923,11 @@ class Amiya(QWidget):
         self.unsetCursor()
 
     def is_rest_drag(self, position):
+        """判断坐姿中的鼠标移动是否已超过系统拖拽阈值。"""
         return (position-self.rest_press).manhattanLength() >= QApplication.startDragDistance()
 
     def drop_lifted_files(self, cursor):
+        """在角色被提腿达到足够高度或倾角时让手中物件掉落。"""
         if self.grip != LEG or not self.desktop:
             return
         has_board = not self.rig.clipboard_dropped and not self.rig.clipboard_image.isNull()
@@ -875,6 +936,7 @@ class Amiya(QWidget):
             self.desktop.files.drop_from_hand(self)
 
     def mouseReleaseEvent(self, event):
+        """处理松手后的取物、起身、窗沿入座或空中下落。"""
         if self.file_press is not None:
             self.file_press = None
             event.accept()
@@ -907,6 +969,7 @@ class Amiya(QWidget):
             self.fall_time = 0.
 
     def switch_role(self, name):
+        """换用指定角色骨骼，并按当前座位、持物或抓取状态重新定位。"""
         if name != self.rig.name:
             try:
                 replacement = Rig(name, self.size_percent/100)
@@ -949,25 +1012,30 @@ class Amiya(QWidget):
         self.leave_time = 0.
 
     def select_home_role(self, name):
+        """切换本机角色并保存切换成功后的角色名称。"""
         self.switch_role(name)
         if self.rig.name == name:
             self.settings.setValue("role", name)
 
     @property
     def menu_open(self):
+        """判断右键菜单或角色选择窗口是否正在占用交互。"""
         return self._menu_open or self.role_picker is not None
 
     @property
     def can_switch_role(self):
+        """判断当前动作是否允许用户切换角色。"""
         return self.descent is None and self.mode not in ("flip", "rise")
 
     def show_role_picker(self):
+        """打开头像选择界面，复用已经显示的选择器。"""
         if self.role_picker is not None or not self.can_switch_role:
             return
         picker = RolePicker(self.rig.name, self.display.availableGeometry(), self)
         self.role_picker = picker
 
         def finish(result):
+            """在选择窗口结束后按结果切换角色，并释放该窗口。"""
             self.role_picker = None
             if result == QDialog.Accepted and self.can_switch_role:
                 self.select_home_role(picker.role)
@@ -977,6 +1045,7 @@ class Amiya(QWidget):
         picker.show()
 
     def update_hover(self, cursor, dt):
+        """根据全局鼠标位置推进停步、举手及离开后的恢复计时。"""
         if self.mode not in ("walk", "hover"):
             return
         local = self.mapFromGlobal(cursor.toPoint())
@@ -1007,6 +1076,7 @@ class Amiya(QWidget):
                 self.rig.walk(True)
 
     def contextMenuEvent(self, event):
+        """按角色状态构建右键动作及设置菜单，并执行选中的操作。"""
         if self.portal or self.mode in ("cross", "exit", "enter"):
             return
         if self.desktop and self.rig.carrying and self.over_packet(QPointF(event.pos())):
@@ -1072,6 +1142,7 @@ class Amiya(QWidget):
         menu.deleteLater()
 
     def add_dance_actions(self, menu):
+        """向菜单添加随音乐起舞开关，开启时显示节拍、情绪和段落。"""
         if sys.platform in ("darwin", "win32") or sys.platform.startswith("linux"):
             dance = menu.addAction("随音乐起舞")
             dance.setCheckable(True)
@@ -1086,6 +1157,7 @@ class Amiya(QWidget):
                 menu.addAction(label).setEnabled(False)
 
     def add_pet_settings(self, menu):
+        """构造本机角色、尺寸、局域网及桌面行为的设置菜单。"""
         roles = menu.addAction("切换干员…")
         roles.setEnabled(self.can_switch_role)
         roles.triggered.connect(self.show_role_picker)
@@ -1120,16 +1192,19 @@ class Amiya(QWidget):
 
     @property
     def window_seating_enabled(self):
+        """返回该桌宠当前是否允许坐上应用窗口的边缘。"""
         home = self.desktop.home if self.desktop else self
         return home._window_seating_enabled
 
     def add_window_seating_action(self, menu):
+        """将窗沿入座开关添加到菜单。"""
         action = menu.addAction("允许坐上窗沿")
         action.setCheckable(True)
         action.setChecked(self.window_seating_enabled)
         action.triggered.connect(self.set_window_seating_enabled)
 
     def set_window_seating_enabled(self, enabled):
+        """保存窗沿入座设置，并处理关闭时的现有窗沿状态。"""
         self._window_seating_enabled = enabled
         self.settings.setValue("windowSeatingEnabled", enabled)
         if not enabled:
@@ -1142,6 +1217,7 @@ class Amiya(QWidget):
                     pet.start_window_descent()
 
     def add_autostart_action(self, menu):
+        """在系统支持时添加开机启动开关。"""
         action = menu.addAction("开机启动")
         action.setCheckable(True)
         try:
@@ -1154,16 +1230,19 @@ class Amiya(QWidget):
         action.triggered.connect(self.set_autostart)
 
     def set_autostart(self, enabled):
+        """更新系统登录启动项，操作失败时报告原因。"""
         try:
             autostart.set_enabled(enabled)
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "无法更改开机启动", str(error))
 
     def stop_music(self):
+        """请求系统音频采集线程停止。"""
         if self.music:
             self.music.stop_event.set()
 
     def toggle_music(self, enabled):
+        """根据设置启动或停止随音乐起舞所需的音频采集。"""
         if not enabled:
             self.stop_music()
             return
@@ -1173,6 +1252,7 @@ class Amiya(QWidget):
         self.music.thread.start()
 
     def dance_travel_bounds(self, reach):
+        """计算舞动时为角色轮廓预留安全余量的水平位移范围。"""
         area = self.display.availableGeometry()
         margin = min(self.edge_span(), area.width()*.5)
         # Reserve room for the silhouette without moving a dancer that
@@ -1183,6 +1263,7 @@ class Amiya(QWidget):
         return left, right
 
     def advance_dance_travel(self, previous, beat, weight, blend):
+        """根据相邻节拍的舞步增量移动角色，并限制在舞动范围内。"""
         if weight < .0001:
             return 0.
         start = self.rig.dance_travel(previous % 8.)
@@ -1199,6 +1280,7 @@ class Amiya(QWidget):
         return weight
 
     def approach_dance(self, target_x, dt, floor):
+        """让角色贴地走向双人舞的目标位置，并判断是否到位。"""
         if self.mode not in ("walk", "dance") or self.menu_open:
             return False
         if self.mode == "dance":
@@ -1221,6 +1303,10 @@ class Amiya(QWidget):
         return arrived
 
     def dance_tick(self, dt, now, floor, *, state=None, beat=None, choice=None):
+        """根据节拍与乐句推进舞姿、转身和位移，返回是否处理了当前帧。
+
+        共舞可传入共享的音乐状态、拍数和编舞选择。
+        """
         if self.rig.carrying or self.file_drag_over:
             return False
         external = state is not None
@@ -1324,6 +1410,7 @@ class Amiya(QWidget):
         return True
 
     def leave_bench(self):
+        """移除角色的板凳占用，将显示板凳的职责转交给仍在座的角色。"""
         if self.bench:
             bench = self.bench
             del bench.occupants[self.facing]
@@ -1334,6 +1421,7 @@ class Amiya(QWidget):
         self.rest_until = None
 
     def seat_margins(self):
+        """计算当前角色坐在窗沿时所需的左右和垂直空间。"""
         left, right, above, below = self.rig.seat_bounds
         if self.facing < 0:
             left, right = right, left
@@ -1346,6 +1434,7 @@ class Amiya(QWidget):
         return left+pad, right+pad, above+pelvis+pad, max(0., below-pelvis)+pad
 
     def drag_window_offer(self, wait=False):
+        """在角色拖动点附近查找当下可以坐的窗沿。"""
         if self.mode != "held" or not self.window_seating_enabled:
             return None
         hip = self.root + self.basis().map(self.rig.hip())
@@ -1362,6 +1451,7 @@ class Amiya(QWidget):
         return None
 
     def update_window_highlight(self):
+        """在符合距离和空间限制的拖动候选窗沿绘制柔光。"""
         offer = self.drag_window_offer()
         if offer is None:
             self.clear_window_highlight()
@@ -1371,15 +1461,18 @@ class Amiya(QWidget):
         self.window_highlight.set_target(*offer)
 
     def clear_window_highlight(self):
+        """清除当前窗沿高亮并隐藏其覆盖层。"""
         if self.window_highlight is not None:
             self.window_highlight.clear()
 
     def hideEvent(self, event):
+        """隐藏桌宠时清理角色特效和拖动中的窗沿高亮。"""
         self.effects.clear(self)
         self.clear_window_highlight()
         super().hideEvent(event)
 
     def start_perch(self, seat):
+        """进入窗沿坐姿，记录目标窗口并启动落座过渡。"""
         self.interactionStarted.emit()
         self.window_seat = seat
         self.perch_fraction = (seat.point.x()-seat.rect.left())/seat.rect.width()
@@ -1403,6 +1496,7 @@ class Amiya(QWidget):
         self.redraw()
 
     def refresh_perch(self):
+        """跟踪宿主窗口的移动、改变大小与消失，更新窗沿坐标或离座状态。"""
         # Other windows matter when choosing a new seat. Once attached, only
         # the host geometry decides where the pet sits; the OS handles cover.
         window_id = self.window_seat.window_id
@@ -1472,6 +1566,7 @@ class Amiya(QWidget):
                 self.hide()
 
     def detach_window(self):
+        """解除角色与宿主窗口的关联并恢复桌宠层级。"""
         self.window_seat = None
         self.host_layer.sync(self, 0)
         if self.perch_suspended:
@@ -1479,6 +1574,7 @@ class Amiya(QWidget):
             self.show()
 
     def place_on_window(self):
+        """根据窗沿位置和入座进度计算角色根节点。"""
         p = self.perch_progress
         t = smooth(p/.80)
         hip = self.window_seat.point - QPointF(0., 6.*self.size_percent/100)
@@ -1493,10 +1589,12 @@ class Amiya(QWidget):
         self.root = pos - self.basis().map(self.rig.hip())
 
     def perch_contact(self):
+        """根据入座进度返回碰到窗沿时的短暂压缩权重。"""
         p = self.perch_progress
         return smooth((p-.65)/.16)*(1.-smooth((p-.81)/.19))
 
     def advance_perch(self, dt, now):
+        """推进窗沿坐姿的过渡、宿主跟踪与听音乐时的摆脚。"""
         if now >= self.perch_poll:
             self.perch_poll = now+.10
             self.refresh_perch()
@@ -1527,6 +1625,7 @@ class Amiya(QWidget):
             self.start_window_descent()
 
     def leave_window(self, jump=False):
+        """结束窗沿坐姿并进入下落状态，主动跳下时加入起跳速度。"""
         if self.descent:
             self.descent.release(self)
         self.detach_window()
@@ -1542,6 +1641,7 @@ class Amiya(QWidget):
         self.next_rest = time.monotonic()+random.uniform(120, 240)
 
     def start_window_descent(self):
+        """初始化转身、扒窗与垂下身体的离座动画。"""
         if self.perch_progress < 1.:
             self.perch_release_pending = True
             return
@@ -1551,6 +1651,7 @@ class Amiya(QWidget):
         self.unsetCursor()
 
     def advance_window_descent(self, dt, now):
+        """推进扒住窗沿的动画，完成后进入松手下落。"""
         if now >= self.perch_poll:
             self.perch_poll = now+.10
             self.refresh_perch()
@@ -1561,6 +1662,7 @@ class Amiya(QWidget):
             self.leave_window(jump=True)
 
     def start_rise(self):
+        """进入从板凳起身的过渡状态。"""
         if self.rest_progress == 1.:
             self.sit_start_x = self.rest_x
         self.mode = "rise"
@@ -1570,6 +1672,7 @@ class Amiya(QWidget):
         self.unsetCursor()
 
     def walk_to_rest(self, now, area, stride):
+        """推进角色走向可坐板凳的过程，到位后尝试坐下。"""
         if self.desktop and now >= self.join_after:
             vacancy = self.desktop.nearest_seat(self, area)
             if vacancy:
@@ -1586,6 +1689,7 @@ class Amiya(QWidget):
         return False
 
     def choose_rest_bench(self, area, automatic):
+        """为当前角色选择附近可共享或新建的板凳。"""
         bench = Bench(self, area)
         preferred = bench.rect.left()
         if not bench.fit(self, area):
@@ -1606,6 +1710,7 @@ class Amiya(QWidget):
         return bench
 
     def start_rest(self, bench=None, automatic=False):
+        """在指定或自动选择的板凳入座，并初始化坐姿及休息计时。"""
         if self.mode not in ("walk", "hover"):
             return
         area = self.display.availableGeometry()
@@ -1640,10 +1745,12 @@ class Amiya(QWidget):
         self.redraw()
 
     def rest_area(self):
+        """返回板凳所在的当前可用屏幕区域。"""
         # A seated rig origin may sit below the display; the bench stays on its floor.
         return self.display.availableGeometry()
 
     def refit_solo_bench(self):
+        """在体型改变时重新安置由当前角色独坐的板凳。"""
         if len(self.bench.occupants) == 1:
             area = self.rest_area()
             replacement = Bench(self, area)
@@ -1652,6 +1759,7 @@ class Amiya(QWidget):
                 self.bench.area = replacement.area
 
     def place_on_bench(self, area):
+        """依据板凳顶面与坐姿锚点对齐角色，并检查剩余空间。"""
         if self.bench.area != area and not self.bench.fit(self, area):
             # A smaller work area may no longer have room for this seat.
             self.start_rise()
@@ -1673,6 +1781,7 @@ class Amiya(QWidget):
         self.root = QPointF(x, grounded+(seated-grounded)*blend)
 
     def advance_rest(self, dt, area):
+        """推进坐下和起身的过渡，在恢复站立时释放座位。"""
         delta = dt/.26
         self.rest_progress = clamp(self.rest_progress + (delta if self.mode == "rest" else -delta), 0., 1.)
         self.hands = max(0., self.hands-delta)
@@ -1689,6 +1798,7 @@ class Amiya(QWidget):
                 self.start_exit(self.exit_after_rise)
 
     def start_flip(self):
+        """初始化后空翻的起跳基准、支撑脚和旋转中心。"""
         if self.mode not in ("walk", "hover"):
             return
         self.flip_pivot = self.rig.flip_center()
@@ -1703,6 +1813,7 @@ class Amiya(QWidget):
         self.mode = "flip"
 
     def advance_flip(self, dt, area):
+        """计算后空翻每帧的身体折叠、空中轨迹、旋转与接地缓冲。"""
         self.flip_time += dt
         t = clamp((self.flip_time - FLIP_TAKEOFF) / (FLIP_TOUCHDOWN - FLIP_TAKEOFF), 0., 1.)
         pose, self.flip_degrees = sample_flip(self.flip_time)
@@ -1745,6 +1856,7 @@ class Amiya(QWidget):
             self.rig.walk(True)
 
     def reaction(self, dt):
+        """依据抓取、坠落和着地状态计算表情与冲击权重。"""
         held = self.mode == "held"
         self.startle = max(0., self.startle - dt)
         if held and abs(self.spin) > 2.8:
@@ -1783,6 +1895,7 @@ class Amiya(QWidget):
         return impact, face
 
     def advance_swing(self, dt, held):
+        """推进被拽住时的身体旋转和滞后的腿部晃动。"""
         previous_angle = self.angle
         if self.grip == LEG and held:
             lever = self.rig.flip_center() - self.rig.grip_point(LEG, self.side)
@@ -1806,6 +1919,7 @@ class Amiya(QWidget):
                 self.angle = clamp(self.angle, -1., 1.)
 
     def release_pose(self, dt):
+        """按下落与着地恢复阶段返回要叠加的骨骼姿势。"""
         if self.grip == HAND or self.mode not in ("fall", "land"):
             return None
         if self.mode == "fall":
@@ -1826,10 +1940,12 @@ class Amiya(QWidget):
         return pose
 
     def edge_span(self):
+        """返回角色与访客标签在屏幕边缘完全进出需要的余量。"""
         # Includes long hair, carried weapons and the widest visitor badge.
         return max(100., 165.*self.size_percent/100)
 
     def clear_crossing(self):
+        """清除跨屏用的辅助窗体和临时显示目标。"""
         self.portal = None
         if self.edge_view:
             self.edge_view.hide()
@@ -1838,20 +1954,23 @@ class Amiya(QWidget):
         self.cross_target = None
 
     def portal_direction(self):
-        """Prefer facing forward, with space for a door inside this screen."""
+        """优先选择角色面向的方向，并在当前屏幕预留传送门空间。"""
         area = self.display.availableGeometry()
         room = area.right()-self.root.x() if self.facing > 0 else self.root.x()-area.left()
         return self.facing if room > self.portal_span()+20. else -self.facing
 
     def portal_span(self):
+        """返回角色走进或走出传送门时需要的完整步行距离。"""
         return 150.*self.size_percent/100
 
     def start_portal_exit(self, direction=None):
+        """为离开当前桌面的角色开始传送门动画。"""
         direction = direction or self.portal_direction()
         self.start_portal(direction, self.root.x()+direction*self.portal_span(), False)
         self.return_portal_x = self.portal.x
 
     def start_portal_entry(self, direction=1, phase=0., screen=None, door=None):
+        """在目标屏幕选择门的位置并开始从传送门入场。"""
         screen = screen or QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         area = screen.availableGeometry()
         if door is None and screen == self.display:
@@ -1875,6 +1994,7 @@ class Amiya(QWidget):
         self.start_portal(direction, door, True, phase)
 
     def start_portal(self, direction, door, entering, phase=None):
+        """初始化传送门状态与位置，并让角色以指定步态进入或离开。"""
         self.cancel_pointer_interaction()
         self.clear_crossing()
         self.clear_window_highlight()
@@ -1906,6 +2026,7 @@ class Amiya(QWidget):
             self.show()
 
     def advance_portal(self, dt):
+        """同步推进脚步、根节点和传送门开合，完成时切换离开或走路状态。"""
         portal = self.portal
         # Use the same stride multiplier for the feet and root translation.
         stride_time = dt*1.45
@@ -1939,6 +2060,7 @@ class Amiya(QWidget):
             self.walkedOut.emit()
 
     def start_exit(self, direction):
+        """开始朝指定屏幕边缘走出，准备跨屏或结束来访。"""
         self.cancel_pointer_interaction()
         self.clear_window_highlight()
         self.clear_crossing()
@@ -1958,6 +2080,7 @@ class Amiya(QWidget):
         self.redraw()
 
     def draw_edge_frame(self, widget, origin):
+        """将跨屏中的角色投影并裁剪到给定窗体。"""
         painter = self.begin_frame(widget)
         painter.save()
         painter.translate(origin)
@@ -1978,6 +2101,7 @@ class Amiya(QWidget):
 
     @staticmethod
     def place_view(widget, area, root):
+        """在指定屏幕中为跨屏窗体定位，并返回根节点的局部坐标。"""
         width = min(480, area.width())
         height = min(370, area.height())
         # A guest can start leaving well inside the screen. Follow it with
@@ -1987,6 +2111,7 @@ class Amiya(QWidget):
         return root-QPointF(widget.pos())
 
     def draw_crossing(self):
+        """在原屏和目标屏上分别绘制角色当前的可见部分。"""
         area = self.display.availableGeometry()
         self.origin = self.place_view(self, area, self.root)
         if self.owner:
@@ -2015,11 +2140,13 @@ class Amiya(QWidget):
             self.edge_view.show()
 
     def project_root(self, area, target):
+        """将当前屏幕上的跨屏步行根节点映射到目标显示区域。"""
         exit_x = area.right()+1 if self.facing > 0 else area.left()
         entry_x = target.left() if self.facing > 0 else target.right()+1
         return self.root + QPointF(entry_x-exit_x, target.bottom()-area.bottom())
 
     def advance_crossing(self, dt):
+        """推进屏幕边缘的进出动画，并在交接结束时更新角色所在屏幕。"""
         area = self.display.availableGeometry()
         self.rig.step(dt, self.side, 0., 0., face=self.face_override or 0)
         self.root += QPointF(self.facing*self.rig.walk_speed*dt, 0)
@@ -2046,6 +2173,7 @@ class Amiya(QWidget):
         self.clear_crossing()
 
     def display_removed(self, removed):
+        """在显示屏断开后迁移或重置受影响的角色、座位和跨屏动画。"""
         self.clear_window_highlight()
         if self.display == removed and self.desktop and self.mode in ("pair", "gesture"):
             self.desktop.interrupt_actions(self)
@@ -2080,6 +2208,7 @@ class Amiya(QWidget):
                 self.root.setY(area.bottom()-6)
 
     def walk_across_displays(self, area, stride):
+        """按步幅推进游走，并协调屏幕边缘的跨屏、串门与转向。"""
         direction = self.facing
         x = self.root.x() + direction*stride
         edge = area.right()+1 if direction > 0 else area.left()
@@ -2102,6 +2231,7 @@ class Amiya(QWidget):
         self.root.setX(x)
 
     def tick(self):
+        """推进角色的一帧状态，处理指针、动画、重力及桌面交互后刷新画面。"""
         now = time.monotonic()
         dt = clamp(now - self.last_time, .001, .04)
         self.last_time = now
@@ -2228,6 +2358,7 @@ class Amiya(QWidget):
 
 
 def run_desktop(app, role=None):
+    """创建本机桌宠和桌面管理器，并运行 Qt 应用事件循环。"""
     from deskpet.desktop.single_instance import acquire_instance
 
     directory = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)

@@ -14,6 +14,7 @@ from deskpet.desktop import autostart
 
 class LoginItemTest(unittest.TestCase):
     def setUp(self):
+        """为登录启动项测试准备独立目录及平台配置。"""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -25,10 +26,12 @@ class LoginItemTest(unittest.TestCase):
         self.patch(patch.object(sys, "executable", str(self.exe)))
 
     def patch(self, patcher):
+        """应用测试替换，并登记测试结束时的恢复操作。"""
         self.addCleanup(patcher.stop)
         return patcher.start()
 
     def test_bundle_launches_through_finder_next_login(self):
+        """验证 macOS 打包应用的登录项能通过系统方式打开应用。"""
         self.patch(patch.object(sys, "platform", "darwin"))
         path = self.root / "Library/LaunchAgents" / (autostart.AGENT_LABEL + ".plist")
         self.assertFalse(autostart.is_enabled())
@@ -45,6 +48,7 @@ class LoginItemTest(unittest.TestCase):
         self.assertFalse(path.exists())
 
     def test_translocated_mac_app_can_remove_but_cannot_register(self):
+        """验证 macOS 隔离路径上的应用可以移除旧项，但无法注册为新登录项。"""
         self.patch(patch.object(sys, "platform", "darwin"))
         self.assertTrue(autostart.set_enabled(True))
         self.patch(patch.object(sys, "executable", str(self.root / "AppTranslocation" / self.exe.name)))
@@ -53,6 +57,7 @@ class LoginItemTest(unittest.TestCase):
         self.assertFalse(autostart.set_enabled(False))
 
     def test_source_preserves_venv_interpreter(self):
+        """验证源码版登录启动命令保留当前虚拟环境的 Python 路径。"""
         self.patch(patch.object(sys, "platform", "linux"))
         self.patch(patch.object(sys, "frozen", False))
         exe = self.root / "venv/bin/python"
@@ -64,6 +69,7 @@ class LoginItemTest(unittest.TestCase):
         self.assertEqual(autostart._command(), [str(exe), str(Path(__file__).resolve().parents[1] / "pet.py")])
 
     def test_xdg_entry_can_be_disabled_or_retargeted(self):
+        """验证 Linux 登录项可以删除或更新到新的启动路径。"""
         self.patch(patch.object(sys, "platform", "linux"))
         path = self.root / "配置/autostart" / (autostart.APP_ID + ".desktop")
         self.assertFalse(autostart.is_enabled())
@@ -84,6 +90,7 @@ class LoginItemTest(unittest.TestCase):
         self.assertFalse(autostart.is_enabled())
 
     def test_failed_write_preserves_previous_entry(self):
+        """验证登录项写入失败时原有配置仍然可用。"""
         self.patch(patch.object(sys, "platform", "linux"))
         self.assertTrue(autostart.set_enabled(True))
         path = autostart._entry_path()
@@ -95,15 +102,18 @@ class LoginItemTest(unittest.TestCase):
         self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_windows_run_entry_only_changes_named_value(self):
+        """验证 Windows 修改启动项时只影响桌宠对应的注册表值。"""
         self.patch(patch.object(sys, "platform", "win32"))
         registry = MagicMock()
         self.patch(patch.dict(sys.modules, {"winreg": registry}))
         values = {"OtherApplication": "keep"}
         def query(key, name):
+            """在模拟注册表中读取指定名称的值。"""
             if name not in values:
                 raise FileNotFoundError
             return values[name], registry.REG_SZ
         def delete(key, name):
+            """在模拟注册表中删除指定名称的值。"""
             if name not in values:
                 raise FileNotFoundError
             del values[name]
@@ -122,6 +132,7 @@ class LoginItemTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "needs the Windows registry")
     def test_real_windows_registration_in_isolated_key(self):
+        """在隔离的 Windows 注册表键中验证真实的登录项读写。"""
         import uuid
         import winreg
 
@@ -140,6 +151,7 @@ class LoginItemTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("gio"), "needs Linux GIO")
     def test_gio_launches_literal_path_and_arguments(self):
+        """验证 GIO 按原样传递带特殊字符的程序路径与参数。"""
         # Exercise the desktop parser's string, Exec-quoting and field-code layers.
         for special in ('空 格 %f= "`$\\', 'plain "quotes" $HOME', "line\nbreak"):
             with self.subTest(special=special):

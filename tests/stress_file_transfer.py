@@ -14,18 +14,21 @@ from deskpet.network import file_transfer as ft
 
 
 def digest(path):
+    """读取文件内容并返回用于一致性比较的二进制 SHA-256 摘要。"""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").digest()
 
 
 class TransferStress(unittest.TestCase):
     def setUp(self):
+        """建立隔离的发送与接收测试端点，并登记资源清理。"""
         self.link = fixture.FileTransferTest()
         self.link.setUpClass()
         self.addCleanup(self.link.doCleanups)
         self.link.setUp()
 
     def test_shared_upload_budget(self):
+        """验证并发批次共享发送带宽限额，且接收文件校验一致。"""
         link = self.link
         link.rx.offered.connect(lambda key, who, files: link.rx.accept(key, link.shelf))
         batches = []
@@ -48,6 +51,7 @@ class TransferStress(unittest.TestCase):
                 self.assertEqual(digest(path), digest(link.shelf/path.name))
 
     def test_max_file_after_connection_loss(self):
+        """验证达到大小上限的文件遇到断线后能从正确的偏移续传。"""
         link = self.link
         path = link.folder/"limit.bin"
         with path.open("wb") as stream:
@@ -56,6 +60,7 @@ class TransferStress(unittest.TestCase):
         receive = ft._recv
 
         def interrupt_once(sock, maximum=ft.MAX_HEADER):
+            """在第一条续传应答后模拟连接中断，并记录每次协商的字节偏移。"""
             msg = receive(sock, maximum)
             if msg.get("type") == "next":
                 offsets.append(msg["offset"])

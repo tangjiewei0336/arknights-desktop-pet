@@ -4,6 +4,7 @@ import os
 
 
 def acquire_instance(directory):
+    """尝试获取进程独占锁，成功时返回文件句柄，已有实例时返回 None。"""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Keep the inode even on normal shutdown. Unlinking it can allow a new
     # process to lock a different file while the old inode is still locked.

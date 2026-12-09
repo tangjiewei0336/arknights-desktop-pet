@@ -19,6 +19,7 @@ from PySide6.QtGui import QImage
 
 
 def sides(template):
+    """将骨骼名称模板分别展开为左侧和右侧的名称元组。"""
     return [tuple(template.format(s=s).split()) for s in ("L", "R")]
 
 
@@ -128,6 +129,7 @@ FOOT_SLOTS = {"1015_aglna2": ("B_L_Leg_C", "B_R_Leg_B"),
 
 
 def library(path):
+    """加载用于离线烘焙的原生库，并绑定骨骼编辑与渲染接口。"""
     api = ct.CDLL(str(path.resolve()))
     p, f, i, s = ct.c_void_p, ct.c_float, ct.c_int, ct.c_char_p
     for name, result, args in (
@@ -143,7 +145,7 @@ def library(path):
 
 
 def prepare_bake_atlas(texture, lines):
-    """Reconstruct each packed sprite separately before warping it through the mesh."""
+    """在网格变形前分别还原图集中打包的原始贴图。"""
     width, height = texture.width(), texture.height()
     source = Image.frombytes("RGBa", (width, height), bytes(texture.constBits()))
     factor = 3
@@ -187,6 +189,7 @@ def prepare_bake_atlas(texture, lines):
 
 
 def load_model(api, source, key, dim=DIM, scale=SCALE):
+    """加载角色背身骨骼及贴图，返回句柄和对应的重置、绘制回调。"""
     arms, _, hide, _ = MODELS[key]
     base = source / ("char_" + key)
     atlas = Path("assets") / ("build_char_" + key) if key in HD_REAR_ATLASES else base
@@ -215,6 +218,7 @@ def load_model(api, source, key, dim=DIM, scale=SCALE):
     feet_slots = tuple(name.encode() for name in FOOT_SLOTS[key]) if key in FOOT_SLOTS else (None, None)
 
     def draw(feet=False, grasp=False):
+        """将当前背面骨骼绘制为 Pillow 图像，可按需突出抓握手势。"""
         img = QImage(dim, dim, QImage.Format_RGBA8888_Premultiplied)
         api.hang_draw(model, ct.addressof(ct.c_ubyte.from_buffer(img.bits())), dim, buf,
                       tw, th, scale, int(feet), arms[0][-1].encode() if grasp else None,
@@ -225,6 +229,7 @@ def load_model(api, source, key, dim=DIM, scale=SCALE):
         return Image.frombytes("RGBA", (dim, dim), bytes(straight.constBits()))
 
     def reset(phase=.08):
+        """将骨骼恢复到对应相位，并重新隐藏离线素材不使用的槽位。"""
         api.hang_reset(model, phase)
         for slot in hide:
             api.hang_hide(model, slot.encode())
@@ -233,6 +238,7 @@ def load_model(api, source, key, dim=DIM, scale=SCALE):
 
 
 def bake_turn(reset, draw, key, target):
+    """采样并排列角色的背面转身帧，将图集写入目标目录。"""
     frames = []
     for i in range(8):
         phase = i / 8
@@ -259,6 +265,7 @@ def bake_turn(reset, draw, key, target):
 
 
 def bake(api, source, key, target, turn_target):
+    """烘焙角色的扒窗和转身素材，返回图集位置、尺寸及锚点数据。"""
     arms, legs, _, first_side = MODELS[key]
     spread = GRASP_SPREAD.get(key, .63)
     model, reset, draw = load_model(api, source, key)

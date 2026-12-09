@@ -11,6 +11,7 @@ from deskpet import ROOT
 
 @lru_cache(maxsize=1)
 def parts():
+    """读取并缓存大肥鱼前景部件、肢体贴图与绘制数据。"""
     root = ROOT / "assets/dafeiyu"
     images = {}
     for name in ("head", "back", "hair", "tail", "dress", "dress_back",
@@ -50,6 +51,7 @@ def parts():
 
 
 def segment_geometry(start, end, width):
+    """根据骨节两端和指定宽度构造贴图的局部变换与目标矩形。"""
     direction = end-start
     length = math.hypot(direction.x(), direction.y())
     if length < .01:
@@ -61,6 +63,7 @@ def segment_geometry(start, end, width):
 
 
 def paint_segment(p, image, transform, rect):
+    """使用指定变换将一个肢体贴图绘制到目标矩形。"""
     p.save()
     p.setTransform(transform, True)
     p.drawImage(rect, image)
@@ -68,6 +71,7 @@ def paint_segment(p, image, transform, rect):
 
 
 def segment(p, image, start, end, width):
+    """按两个骨骼端点的位置和宽度绘制一段肢体贴图。"""
     geometry = segment_geometry(start, end, width)
     if geometry:
         paint_segment(p, image, *geometry)
@@ -75,6 +79,7 @@ def segment(p, image, start, end, width):
 
 class WhaleCostume:
     def __init__(self, rig):
+        """通过参考骨骼创建大肥鱼的分件外观，并记录局部对齐参数。"""
         self.pose = (ct.c_float * 36)()
         self.head_bounds = QRectF()
         self.images = parts()
@@ -82,6 +87,7 @@ class WhaleCostume:
         self.head_rest = self.pose[34]
 
     def arm_segments(self, side):
+        """根据所选手臂的骨架坐标生成上臂、前臂与手掌的绘制参数。"""
         values = self.pose[6+6*side:12+6*side]
         shoulder, elbow, hand = (QPointF(x, y) for x, y in zip(values[::2], values[1::2]))
         # The right-facing drawing places the near shoulder on image left.
@@ -97,16 +103,19 @@ class WhaleCostume:
                 yield self.images[name], *geometry
 
     def arm_bounds(self, side):
+        """返回指定一侧大肥鱼手臂的局部绘制范围。"""
         bounds = QRectF()
         for _, transform, rect in self.arm_segments(side):
             bounds = bounds.united(transform.mapRect(rect))
         return bounds
 
     def paint_arm(self, painter, side):
+        """绘制独立的一侧大肥鱼手臂，供覆盖层处理遮挡。"""
         for image, transform, rect in self.arm_segments(side):
             paint_segment(painter, image, transform, rect)
 
     def draw(self, rig, multiplier):
+        """根据当前参考骨骼姿态分层合成大肥鱼的衣服、脸和四肢。"""
         rig.api.model_costume_pose(rig.handle, self.pose)
         joints = [QPointF(x, y) for x, y in zip(self.pose[:34:2], self.pose[1:34:2])]
         head, chest, hip = joints[:3]

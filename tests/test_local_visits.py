@@ -24,9 +24,11 @@ from pet import Amiya, visible_region
 class LocalVisitsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建用于本地访客与社交动作测试的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        """建立隔离配置下的本机角色和桌面管理器。"""
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.settings = QSettings(str(self.folder / "prefs.ini"), QSettings.IniFormat)
         with patch("pet.QSettings", return_value=self.settings):
@@ -37,6 +39,7 @@ class LocalVisitsTest(unittest.TestCase):
         self.home.timer.stop()
 
     def spawn(self):
+        """触发一次单机来访并返回新来的测试角色。"""
         previous = set(self.desk.local_guests)
         self.desk.next_local_visit = 0.
         self.desk.local_visit_tick()
@@ -50,6 +53,7 @@ class LocalVisitsTest(unittest.TestCase):
         return guest
 
     def test_accessible_from_settings_and_arrivals_respect_five_pet_limit(self):
+        """验证设置入口可以启用单机访客，且桌面同时最多容纳五名角色。"""
         menu = QMenu()
         self.home.add_pet_settings(menu)
         toggle = next(action for action in menu.actions() if action.text() == "单机随机串门")
@@ -80,6 +84,7 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertTrue(self.desk.net.has_visitor_room())
 
     def test_held_file_stays_local_and_passes_back_on_dismissal(self):
+        """验证单机访客的文件只在本机暂存，送走访客时文件交还主角。"""
         self.desk.set_local_visits(True)
         guest = self.spawn()
         path = self.folder / "样本.txt"
@@ -117,6 +122,7 @@ class LocalVisitsTest(unittest.TestCase):
             self.assertEqual(parcel.paths[0].read_text(encoding="utf-8"), "单机暂存")
 
     def test_visit_expiry_lets_the_guest_finish_resting(self):
+        """验证访客停留期到了仍能完成当前的休息。"""
         self.desk.set_local_visits(True)
         guest = self.spawn()
         self.home.start_rest()
@@ -141,6 +147,7 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertEqual(list(bench.occupants.values()), [self.home])
 
     def test_adjacent_benches_keep_a_gap_during_resize_and_rise(self):
+        """验证相邻板凳在体型变化和起身时保持间隔。"""
         self.desk.set_local_visits(True)
         with patch("pet.QSettings", return_value=self.settings):
             guest = self.spawn()
@@ -164,6 +171,7 @@ class LocalVisitsTest(unittest.TestCase):
             self.assertLessEqual(right.right(), area.right()+1)
 
     def test_full_bench_does_not_stop_a_passing_automatic_rester(self):
+        """验证已坐满的板凳不会使经过的自动休息角色停在原地。"""
         self.desk.set_local_visits(True)
         sitter, walker = self.spawn(), self.spawn()
         area = self.home.rest_area()
@@ -181,6 +189,7 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertFalse(walker.bench.rect.intersects(self.home.bench.rect))
 
     def test_smaller_display_shares_or_defers_instead_of_stacking_benches(self):
+        """验证空间缩小时优先共享座位，无法安排时延后休息。"""
         self.desk.set_local_visits(True)
         guest, walker = self.spawn(), self.spawn()
         area = QRect(-800, 0, 800, 600)
@@ -206,6 +215,7 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertEqual(self.desk.benches_on(display), [self.home.bench])
 
     def test_shared_bench_stays_in_one_layer_and_passes_to_remaining_sitter(self):
+        """验证共坐角色层级相邻，首位角色离开后由另一位绘制板凳。"""
         self.desk.set_local_visits(True)
         walker, guest = self.spawn(), self.spawn()
         area = self.home.rest_area()
@@ -214,6 +224,7 @@ class LocalVisitsTest(unittest.TestCase):
         order = [self.home, walker, guest]
 
         def raise_window(pet):
+            """在测试层级列表中把指定角色移到最前面。"""
             order.remove(pet)
             order.append(pet)
 
@@ -236,6 +247,7 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertNotEqual(guest.frame, before)
 
     def test_dismissed_sitter_stands_and_walks_to_edge_without_being_clipped(self):
+        """验证坐着的访客被送走时先起身，再完整走向屏幕边缘。"""
         self.desk.set_local_visits(True)
         guest = self.spawn()
         # The default offscreen Qt display is narrow enough for the original
@@ -269,6 +281,7 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertTrue(guest.isHidden())
 
     def test_available_guests_share_the_same_dance_clock(self):
+        """验证可跳舞的访客随本机角色共享节拍时钟。"""
         self.desk.set_local_visits(True)
         partner, other = self.spawn(), self.spawn()
         area = self.home.display.availableGeometry()
@@ -292,6 +305,7 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertFalse(self.desk.duet_tick(other, .04, now, area))
 
     def pair_on_desktop(self, role="缄默德克萨斯"):
+        """让指定来访角色与本机角色在同屏进入可互动距离。"""
         self.desk.set_local_visits(True)
         with patch("deskpet.network.roaming_ui.random.choice", side_effect=lambda values: role
                    if isinstance(values[0], str) else 1):
@@ -304,6 +318,7 @@ class LocalVisitsTest(unittest.TestCase):
         return guest
 
     def test_pair_actions_maintain_contact_and_return_to_walk(self):
+        """验证双人接触动作保持锚点约束，完成后双方能继续走路。"""
         guest = self.pair_on_desktop()
         for mode in ("drag", "carry"):
             with self.subTest(mode=mode):
@@ -330,6 +345,7 @@ class LocalVisitsTest(unittest.TestCase):
                 self.assertEqual((self.home.mode, guest.mode), ("walk", "walk"))
 
     def test_mon3tr_drags_face_up_by_one_ankle_on_both_sides(self):
+        """验证 Mon3tr 在两种朝向下都能被拖住一只脚踝，且脸朝上。"""
         actor, guest = self.home, self.pair_on_desktop("Mon3tr")
         center = actor.display.availableGeometry().center().x()
         for direction in (1, -1):
@@ -366,11 +382,13 @@ class LocalVisitsTest(unittest.TestCase):
                 self.assertIsNone(self.desk.pair_contact)
 
     def test_menu_starts_pair_and_mouse_grab_releases_other_pet(self):
+        """验证右键能启动双人动作，抓起一人会及时释放另一人。"""
         guest = self.pair_on_desktop()
         actor = self.home
 
         class CarryMenu(QMenu):
             def exec(self, pos):
+                """在模拟菜单中选中扛起缄默德克萨斯的动作。"""
                 return next(action for action in self.actions() if action.text() == "把缄默德克萨斯扛上肩")
 
         with patch("pet.QMenu", CarryMenu):
@@ -393,10 +411,12 @@ class LocalVisitsTest(unittest.TestCase):
         actor.cancel_pointer_interaction()
 
     def test_carrying_mon3tr_resumes_both_pets_after_overlay_deletion(self):
+        """验证扛起 Mon3tr 结束并销毁覆盖层后，两名角色都能走路。"""
         actor, guest = self.home, self.pair_on_desktop("Mon3tr")
 
         class CarryMenu(QMenu):
             def exec(self, pos):
+                """在模拟菜单中选中扛起 Mon3tr 的动作。"""
                 return next(action for action in self.actions() if action.text() == "把Mon3tr扛上肩")
 
         with patch("pet.QMenu", CarryMenu):
@@ -422,6 +442,7 @@ class LocalVisitsTest(unittest.TestCase):
                 self.assertNotEqual(pet.root.x(), start_x)
 
     def test_policy_file_menu_runs_example_with_and_without_a_partner(self):
+        """验证策略文件可从菜单执行，并根据是否有伙伴选择动作。"""
         actor = self.home
         path = Path(__file__).resolve().parents[1] / "docs/examples/interaction.policy"
         for partner in (None, self.pair_on_desktop()):
@@ -458,6 +479,7 @@ class LocalVisitsTest(unittest.TestCase):
                     self.assertIs(actions[1].passenger, partner)
 
     def test_can_start_checks_carry_space_without_starting_the_action(self):
+        """验证判断扛起需要的空间时不会提前开始该动作。"""
         actor, partner = self.home, self.pair_on_desktop()
         roles = {"self": actor, "partner": partner}
         program = validate_policy({
@@ -480,6 +502,7 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertEqual(self.desk.gesture_action.action, "nod")
 
     def test_attempt_checks_space_once_and_does_not_fall_back_after_a_grab(self):
+        """验证尝试动作只在启动时检查空间，被鼠标中断后不会再执行备用动作。"""
         actor, partner = self.home, self.pair_on_desktop()
         program = "attempt(carry(), otherwise=nod())"
         prepare = self.desk._prepare_pair_contact
@@ -503,6 +526,7 @@ class LocalVisitsTest(unittest.TestCase):
             self.assertEqual(self.desk.gesture_action.action, "nod")
 
     def test_pickup_policy_waits_for_the_actual_grasp(self):
+        """验证拾取策略在角色实际握住文件后才推进后续动作。"""
         actor = self.home
         path = self.folder / "道具.txt"
         path.write_text("held", encoding="utf-8")

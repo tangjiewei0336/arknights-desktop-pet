@@ -12,6 +12,7 @@ MEDIA_BUTTON_SIZE = 44
 
 class MediaButton(QAbstractButton):
     def __init__(self, index, parent):
+        """创建指定的媒体按钮，设置无障碍名称、提示和初始隐藏状态。"""
         super().__init__(parent)
         self.index = index
         self.pop_progress = 0.
@@ -22,6 +23,7 @@ class MediaButton(QAbstractButton):
         self.hide()
 
     def paintEvent(self, event):
+        """绘制可点击的透明边缘、弹出动画和对应的媒体图标。"""
         painter = QPainter(self)
         # Per-pixel desktop windows need alpha even in the clickable padding.
         painter.fillRect(self.rect(), QColor(0, 0, 0, 2))
@@ -57,6 +59,7 @@ class MediaButton(QAbstractButton):
 
 
 def mpris_command(index, preferred=""):
+    """调用可用的 MPRIS 播放器，返回选中的服务名和可选错误提示。"""
     try:
         from PySide6.QtDBus import QDBus, QDBusConnection, QDBusMessage, QDBusVariant
     except ImportError:
@@ -72,6 +75,7 @@ def mpris_command(index, preferred=""):
     path = "/org/mpris/MediaPlayer2"
 
     def property_value(service, name):
+        """从指定 MPRIS 服务读取播放状态或能力属性。"""
         request = QDBusMessage.createMethodCall(service, path, "org.freedesktop.DBus.Properties", "Get")
         request.setArguments([player, name])
         reply = bus.call(request, QDBus.Block, 500)
@@ -105,6 +109,7 @@ class LinuxMediaControls(QObject):
     failed = Signal(str)
 
     def __init__(self, parent):
+        """创建按点击顺序派发媒体命令的单线程工作池。"""
         super().__init__(parent)
         self.preferred = ""
         self.pool = QThreadPool(self)
@@ -113,11 +118,14 @@ class LinuxMediaControls(QObject):
 
     @Slot(str)
     def show_error(self, message):
+        """在鼠标位置展示媒体控制后端返回的错误。"""
         QToolTip.showText(QCursor.pos(), message)
 
     def send(self, index):
+        """将指定媒体指令排入后台队列，避免等待播放器时阻塞动画。"""
         # Preserve click order without blocking animation on a slow player.
         def dispatch():
+            """执行一次 MPRIS 命令，更新优先播放器并上报错误。"""
             self.preferred, message = mpris_command(index, self.preferred)
             if message:
                 self.failed.emit(message)
@@ -126,10 +134,12 @@ class LinuxMediaControls(QObject):
 
 @lru_cache(maxsize=1)
 def linux_media_controls():
+    """返回进程内复用的 Linux 媒体控制器。"""
     return LinuxMediaControls(QApplication.instance())
 
 
 def send_media(index, pet):
+    """将按钮序号转换为当前平台的播放控制指令，返回可选提示。"""
     if sys.platform == "darwin":
         result = pet.rig.api.send_media_key(index)
         if result < 0:

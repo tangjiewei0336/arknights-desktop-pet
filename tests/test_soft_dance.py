@@ -7,6 +7,7 @@ from deskpet.animation.roster import ROSTER
 
 class SoftDanceTest(unittest.TestCase):
     def rig(self, role):
+        """加载指定角色的测试骨骼并准备释放其资源。"""
         rig = Rig(role)
         self.addCleanup(rig.close)
         rig.walk(False)
@@ -14,11 +15,13 @@ class SoftDanceTest(unittest.TestCase):
         return rig
 
     def pose(self, rig, beat, courtesy=0., flower=0., quiet=0.):
+        """按拍数混合轻柔舞步和安静状态，更新当前骨骼。"""
         return rig.step(.02, 0, 0., 0., face=DANCE_AUTO_FACE,
                         dance=(beat, 1., 1., .5, 0., 0.),
                         soft=(courtesy, flower), quiet=quiet)
 
     def test_courtesy_brushes_and_closes_each_foot_on_the_floor(self):
+        """验证轻柔礼步中两脚交替点地并回拢。"""
         for role in ROSTER:
             with self.subTest(role=role):
                 rig = self.rig(role)
@@ -42,6 +45,7 @@ class SoftDanceTest(unittest.TestCase):
                 self.assertNotEqual(*working)
 
     def test_flower_holds_one_palm_by_the_lower_cheek_and_plants_both_feet(self):
+        """验证花手动作一只手停在下脸颊旁，双脚维持接地。"""
         for role in ROSTER:
             with self.subTest(role=role):
                 rig = self.rig(role)
@@ -65,6 +69,7 @@ class SoftDanceTest(unittest.TestCase):
                 self.assertLess(max(max(col)-min(col) for col in zip(*ys)), 1.2)
 
     def test_palms_take_a_continuous_arc_between_soft_poses_and_nodding(self):
+        """验证柔和姿势与点头之间切换时掌心沿连续轨迹移动。"""
         for role in ROSTER:
             rig = self.rig(role)
             for start,end in ((0,1), (1,0), (1,2), (2,1)):

@@ -10,23 +10,28 @@ from pet import Amiya, display_neighbor
 
 class Display:
     def __init__(self, siblings, geometry, area=None):
+        """保存虚拟屏幕的完整区域、可用区域及相邻屏幕。"""
         self.siblings = siblings
         self.rect = QRect(*geometry)
         self.area = QRect(*area) if area else self.rect
         siblings.append(self)
 
     def virtualSiblings(self):
+        """返回测试屏幕所在虚拟桌面的屏幕集合。"""
         return self.siblings
 
     def geometry(self):
+        """返回测试屏幕的完整逻辑坐标区域。"""
         return self.rect
 
     def availableGeometry(self):
+        """返回测试屏幕可用于摆放桌宠的逻辑区域。"""
         return self.area
 
 
 class DisplayTest(unittest.TestCase):
     def test_route_in_both_directions_skips_mirrors(self):
+        """验证双向遍历显示屏时会跳过重复的镜像屏。"""
         siblings = []
         left = Display(siblings, (-1600, 30, 1600, 900))
         top = Display(siblings, (125, -1000, 1100, 1000))
@@ -40,6 +45,7 @@ class DisplayTest(unittest.TestCase):
         self.assertIsNone(display_neighbor(mirror, 1))
 
     def test_stride_across_logical_gap_and_outer_wall(self):
+        """验证角色能在存在逻辑坐标间隙的屏幕间交接，并在外侧边界转向。"""
         siblings = []
         left = Display(siblings, (0, 0, 1536, 960), (0, 25, 1536, 900))
         right = Display(siblings, (1920, -60, 1920, 1080))

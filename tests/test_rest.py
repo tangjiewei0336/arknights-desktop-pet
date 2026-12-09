@@ -18,10 +18,12 @@ from deskpet.animation.rig import CHEST, HAND, LEG
 class RestTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建休息动作测试共用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
+        """准备隔离配置下的桌宠、屏幕和鼠标状态。"""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         settings = QSettings(str(Path(tmp.name)/"settings.ini"), QSettings.IniFormat)
@@ -32,8 +34,10 @@ class RestTest(unittest.TestCase):
         self.addCleanup(self.pet.close)
 
     def select_rest(self):
+        """通过测试右键菜单选择坐下休息。"""
         class RestMenu(QMenu):
             def exec(self, pos):
+                """在模拟菜单中返回坐下休息动作。"""
                 return next(a for a in self.actions() if a.text() == "坐下休息" and a.isEnabled())
 
         with patch("pet.QMenu", RestMenu):
@@ -41,17 +45,20 @@ class RestTest(unittest.TestCase):
         self.assertEqual(self.pet.mode, "rest")
 
     def step(self, frames=20):
+        """手动推进指定数量的坐姿或恢复动画帧。"""
         for _ in range(frames):
             self.pet.last_time -= .02
             self.pet.tick()
 
     def mouse(self, kind, local):
+        """生成指定类型和窗体局部位置的鼠标事件。"""
         button = Qt.NoButton if kind == QMouseEvent.MouseMove else Qt.LeftButton
         held = Qt.NoButton if kind == QMouseEvent.MouseButtonRelease else Qt.LeftButton
         ev = QMouseEvent(kind, local, QPointF(self.pet.pos())+local, button, held, Qt.NoModifier)
         self.app.sendEvent(self.pet, ev)
 
     def test_sit_cannot_be_dragged_and_click_resumes_walk(self):
+        """验证坐下时拖不动角色，单击会让它起身恢复走路。"""
         p = self.pet
         self.select_rest()
         self.step()
@@ -77,6 +84,7 @@ class RestTest(unittest.TestCase):
         self.assertEqual(p.rest_progress, 0.)
 
     def test_roles_sizes_and_visitor(self):
+        """验证不同干员、体型和访客身份都能正确入座。"""
         p = self.pet
         p.owner = "访客"
         p.facing = -1
@@ -99,6 +107,7 @@ class RestTest(unittest.TestCase):
         self.assertEqual(p.rest_progress, 0.)
 
     def test_reversing_a_partial_sit_keeps_the_current_position(self):
+        """验证坐下动画中途反向起身时，角色的位置保持连续。"""
         p = self.pet
         area = p.rest_area()
         p.facing = 1
@@ -113,6 +122,7 @@ class RestTest(unittest.TestCase):
         self.assertAlmostEqual(p.root.x(), x, delta=1.)
 
     def test_talulah_raises_and_lowers_her_hand_on_the_authored_side(self):
+        """验证塔露拉举手和放手期间始终使用素材所设定的同一侧手。"""
         pet = self.pet
         pet.switch_role("塔露拉（友方）")
         rig = pet.rig
@@ -121,6 +131,7 @@ class RestTest(unittest.TestCase):
         for facing in (-1, 1):
             pet.facing = facing
             def palm_offset():
+                """获取当前手掌相对角色根节点的姿态偏移。"""
                 return pet.basis().map(rig.palm(0))-pet.basis().map(rig.grip_point(CHEST, 0))
             relaxed = palm_offset()
             self.assertGreater(relaxed.x()*facing, 0.)
@@ -134,6 +145,7 @@ class RestTest(unittest.TestCase):
                         self.assertLess(hand.y(), relaxed.y()-35.)
 
     def test_single_armed_talulah_has_one_hand_and_two_independent_boots_to_grab(self):
+        """验证塔露拉只能抓取实际拥有的一只手，而两只脚可以分别抓取。"""
         p = self.pet
         p.switch_role("塔露拉（友方）")
         for facing in (-1, 1):

@@ -20,9 +20,11 @@ from deskpet.animation.roster import ROSTER
 class RenderingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建渲染、命中和透明窗口测试所用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def test_trimmed_mesh_cannot_read_atlas_gutters(self):
+        """验证裁剪后的网格不会采样到图集块之间的边距。"""
         rig = Rig("缪尔赛思")
         self.addCleanup(rig.close)
         atlas = (ROOT / "assets" / (ROSTER[rig.name].asset + ".atlas")).read_text()
@@ -45,6 +47,7 @@ class RenderingTest(unittest.TestCase):
             self.assertFalse(any(rig.frame.constBits()[3::4]))
 
     def test_atlas_repair_preserves_premultiplied_colors(self):
+        """验证修补图集时保留有效的预乘透明度颜色。"""
         rig = Rig()
         self.addCleanup(rig.close)
         rgba = (ct.c_ubyte * 12)(8, 4, 1, 8, 54, 19, 80, 32, 2, 0, 0, 0)
@@ -52,6 +55,7 @@ class RenderingTest(unittest.TestCase):
         self.assertEqual(list(rgba), [8, 4, 1, 8, 32, 19, 32, 32, 0, 0, 0, 0])
 
     def test_grip_tolerance_does_not_paint_or_capture_empty_desktop(self):
+        """验证放宽抓取容差不会描画或拦截角色外的空白桌面。"""
         for size in (60, 80, 100):
             with self.subTest(size=size):
                 pet = Amiya("阿米娅", size=size)
@@ -76,6 +80,7 @@ class RenderingTest(unittest.TestCase):
                     self.assertEqual(pet.pick_grip(center), (kind, side))
 
     def test_visible_head_picks_chest_at_each_size_and_facing(self):
+        """验证每档体型和两种朝向下点击可见头部都能触发胸口抓取。"""
         for name in ROSTER:
             for size in (60, 80, 100):
                 with self.subTest(role=name, size=size):
@@ -95,6 +100,7 @@ class RenderingTest(unittest.TestCase):
                         pet.rig.close()
 
     def test_pickup_expressions_change_the_face_only(self):
+        """验证提起角色时替换表情不会改动脸部以外的像素。"""
         for name in ("Mon3tr", "纯烬艾雅法拉"):
             with self.subTest(role=name):
                 rig = Rig(name)
@@ -114,6 +120,7 @@ class RenderingTest(unittest.TestCase):
                         self.assertEqual(rig.frame.copy(body), neutral_body)
 
     def test_texas_right_glove_stays_visible_over_the_coat(self):
+        """验证缄默德克萨斯的右手套在需要时仍能露出外套。"""
         rig = Rig("缄默德克萨斯")
         self.addCleanup(rig.close)
         for phase in (0., .125, .25, .5, .75, .875):
@@ -132,6 +139,7 @@ class RenderingTest(unittest.TestCase):
                 self.assertGreater(visible_glove, 120)
 
     def test_texas_far_sleeve_stays_behind_the_chest_when_walking_either_way(self):
+        """验证缄默德克萨斯向两边走时远侧袖子都在躯干后方。"""
         pet = Amiya("缄默德克萨斯", size=100)
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
@@ -158,6 +166,7 @@ class RenderingTest(unittest.TestCase):
                     self.assertGreater(blue_pixels, 15*ratio**2)
 
     def test_retina_mask_includes_faint_subpixels_without_adding_neighbours(self):
+        """验证 Retina 窗口遮罩保留半透明亚像素且不扩大到相邻空白格。"""
         image = QImage(6, 4, QImage.Format_ARGB32_Premultiplied)
         image.fill(Qt.transparent)
         image.setDevicePixelRatio(2.)
@@ -167,6 +176,7 @@ class RenderingTest(unittest.TestCase):
                           if region.contains(QPoint(x, y))], [(1, 1)])
 
     def test_layered_window_damage_and_hit_testing_match_full_frame(self):
+        """验证局部刷新后的像素与命中结果和完整重绘一致。"""
         pet = Amiya("阿米娅", size=80)
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)
@@ -213,6 +223,7 @@ class RenderingTest(unittest.TestCase):
                     self.assertEqual(pet.input_region, reference)
 
     def test_fully_hidden_portal_frame_never_resets_to_rectangular_input(self):
+        """验证角色被传送门完全裁掉时透明窗体不会恢复矩形命中。"""
         pet = Amiya("阿米娅", size=80, owner="访客")
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)
@@ -225,6 +236,7 @@ class RenderingTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform in ("win32", "darwin"), "per-pixel native desktop window")
     def test_window_preserves_soft_alpha_separately_from_input(self):
+        """验证窗体保留柔和的半透明边缘，同时独立判断鼠标命中。"""
         pet = Amiya(size=100)
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)

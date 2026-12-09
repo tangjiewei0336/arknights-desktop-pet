@@ -19,23 +19,28 @@ class Drag(TransportAction):
     drag_floor_give = .12
 
     def __init__(self, actor, passenger):
+        """初始化拖拽动作的倾角与支撑状态。"""
         super().__init__(actor, passenger)
         self.leg = 0
         self.drag_lean = abs(self.angle)
 
     def prepare_passenger(self):
+        """在拖拽开始前选定要抓住的乘员脚踝。"""
         passenger = self.passenger
         passenger.facing = -self.toward
         # With the face up, the rear leg starts closer to the floor.
         self.leg = min((0, 1), key=lambda side: passenger.rig.grip_point(LEG, side).x())
 
     def passenger_anchor(self):
+        """返回被拖拽脚踝的桌面坐标。"""
         return world_anchor(self.passenger, "leg", self.leg)
 
     def hand_driver(self):
+        """返回发起者拖拽用手的桌面坐标。"""
         return world_anchor(self.actor, "hand", self.hand)
 
     def pose_passenger(self, dt, weight):
+        """在接触求解前摆出被拖拽角色的身体和腿部姿态。"""
         passenger = self.passenger
         passenger.rig.step(dt, self.leg, 0., passenger.angle*passenger.facing,
                            face=passenger.face_override or 2, grip=LEG, redraw=False)
@@ -49,6 +54,7 @@ class Drag(TransportAction):
         passenger.rig.draw()
 
     def drag_trunk(self, region):
+        """截取乘员躯干的轮廓，作为判断贴地位置的参考。"""
         passenger = self.passenger
         collar, hip = passenger.rig.grip_point(CHEST, 0), passenger.rig.hip()
         half_width = .14*passenger.rig.standing_height
@@ -58,6 +64,7 @@ class Drag(TransportAction):
         return region.intersected(QRect(left, top, right-left, math.ceil(hip.y())-top+1))
 
     def drag_support(self, basis, region, trunk, give):
+        """根据身体变换、轮廓和腿部让位量估算拖行支撑高度。"""
         silhouette = basis.map(region).boundingRect().bottom()
         if trunk.isEmpty():
             return silhouette
@@ -66,13 +73,14 @@ class Drag(TransportAction):
         return max(torso, silhouette-give)
 
     def settle_drag_body(self, dt, weight, region, trunk, give):
-        """Seek support under the trunk while keeping the face up."""
+        """搜索能支撑躯干且让脸朝上的拖行倾角。"""
         passenger = self.passenger
         blend = ease((weight-.63)/.37)
         if blend <= 0. or trunk.isEmpty():
             return
 
         def torso_clearance(angle):
+            """计算候选倾角下躯干与拖行支撑位置的差值。"""
             basis = QTransform().rotateRadians(self.toward*angle).scale(passenger.facing, 1.)
             silhouette = basis.map(region).boundingRect().bottom()
             trunk_bottom = basis.map(trunk).boundingRect().bottom()
@@ -83,7 +91,7 @@ class Drag(TransportAction):
         passenger.angle += (self.toward*self.drag_lean-passenger.angle)*blend
 
     def adjust_drag_ankle(self, basis, offset, raise_by, weight):
-        """Let the held leg give at the hip before bending the carrier's knees."""
+        """优先让被抓住的腿从髋部让位，再调整发起者的屈膝。"""
         if abs(raise_by) <= .5 or weight <= .35:
             return False
         passenger = self.passenger
@@ -103,6 +111,7 @@ class Drag(TransportAction):
         return True
 
     def apply_contact(self, dt, weight, base):
+        """贴地放置乘员并求解手到脚踝的约束，保持拖拽接触。"""
         actor, passenger = self.actor, self.passenger
         region = passenger.silhouette()
         trunk = self.drag_trunk(region)

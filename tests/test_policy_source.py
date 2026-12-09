@@ -6,6 +6,7 @@ from deskpet.animation.policy_source import load_policy_source
 
 class PolicySourceTest(unittest.TestCase):
     def test_reads_utf8_and_infers_a_top_level_sequence(self):
+        """验证 UTF-8 多条顶层语句被解析成顺序执行节点。"""
         source = '\ufeff# 招呼搭档\nwave(target="partner", intensity=0.6)\nwait(seconds=0.25)\n'
         self.assertEqual(load_policy_source(source.encode()), {
             "op": "sequence", "steps": [
@@ -15,6 +16,7 @@ class PolicySourceTest(unittest.TestCase):
         })
 
     def test_lowers_repeat_elif_and_boolean_precedence(self):
+        """验证循环、elif 和布尔优先级正确转换为策略树。"""
         tree = load_policy_source('''\
 for _ in range(2):
     if not has_fallen_item() and can_start(high_five()) or has_fallen_item(actor="home"):
@@ -42,6 +44,7 @@ for _ in range(2):
         self.assertEqual(branch["else"]["else"]["op"], "nod")
 
     def test_attempt_accepts_a_single_optional_fallback_action(self):
+        """验证 attempt 只接受一个主动作和可选的单个备用动作。"""
         action = {"op": "high_five", "actor": "self", "target": "partner"}
         self.assertEqual(load_policy_source("attempt(high_five())"), {"op": "attempt", "action": action})
         self.assertEqual(load_policy_source("attempt(high_five(), otherwise=nod())"), {
@@ -50,6 +53,7 @@ for _ in range(2):
         })
 
     def test_rejects_statements_and_arguments_outside_the_policy_language(self):
+        """验证源码解析拒绝动作语言之外的语句和传参方式。"""
         for code in (
             "import math", "plan = nod()", "while True:\n    nod()",
             "for step in range(2):\n    nod()", "for _ in range(1, 2):\n    nod()",
@@ -66,6 +70,7 @@ for _ in range(2):
                 load_policy_source("# 策略\n" + code)
 
     def test_reports_syntax_errors_and_invalid_encoding(self):
+        """验证错误信息能指出语法错误和无效编码。"""
         with self.assertRaisesRegex(ValueError, "第 2 行语法错误"):
             load_policy_source("nod()\nif can_start(wave())\n    wave()")
         with self.assertRaisesRegex(ValueError, "UTF-8"):
@@ -74,6 +79,7 @@ for _ in range(2):
             load_policy_source("# 还未编写")
 
     def test_keeps_action_ranges_and_complexity_limits(self):
+        """验证策略源码继续遵循动作参数与复杂度限制。"""
         for code, error in (
             ("nod(duration_s=4)", "duration_s"),
             ('wave(target="visitor")', "target"),

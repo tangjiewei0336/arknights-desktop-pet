@@ -10,6 +10,7 @@ from deskpet.desktop.window_hang import WindowHang
 
 class WindowHangFramesTest(unittest.TestCase):
     def test_all_roster_lower_their_boots_under_fixed_grips(self):
+        """验证各角色在扒住窗沿后的手部抓点固定，脚部随身体放下。"""
         for role in ROSTER:
             with self.subTest(role=role):
                 rear = WindowHang(role)
@@ -29,6 +30,7 @@ class WindowHangFramesTest(unittest.TestCase):
                 self.assertAlmostEqual(larger[2].y()/2, feet.y(), delta=1)
 
     def test_draws_native_cell_and_keeps_anchors_while_crossing_dpi_levels(self):
+        """验证不同像素比下使用合适的原始图集区域，并保留手脚锚点。"""
         rear = WindowHang("阿米娅")
         cell, hands, feet = rear.cell(.5)
         descent = WindowDescent.__new__(WindowDescent)

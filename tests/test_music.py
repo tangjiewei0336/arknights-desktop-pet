@@ -13,6 +13,7 @@ from pet import Amiya
 
 class MusicTest(unittest.TestCase):
     def test_knee_lifts_remain_an_occasional_automatic_or_fixed_move(self):
+        """验证交替提膝在自动编舞中偶尔出现，也可手动选定。"""
         # v1.14 selected one knee lift per 4–6 eight-beat figures in these passages.
         cases = (("轻快", "渐强", 4), ("激昂", "展开", 5),
                  ("明朗", "展开", 5), ("激昂", "高潮", 6))
@@ -28,7 +29,9 @@ class MusicTest(unittest.TestCase):
                 self.assertEqual(fixed, "交替提膝")
 
     def test_automatic_footwork_follows_the_section_and_leaves_quiet_passages_still(self):
+        """验证自动舞步随音乐段落变化，安静时抑制腿部动作。"""
         def moves(**section):
+            """用指定段落属性生成一组自动选中的舞步。"""
             state = Rhythm(locked=True, energy=.8, **section)
             return {choose_move(state, phrase) for phrase in range(84)}
 
@@ -40,9 +43,11 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(moves(mood="舒缓", section="展开", calm=True), {"轻轻摇头"})
 
     def test_each_performance_reorders_figures_and_duets_can_share_the_score(self):
+        """验证随机种子改变舞步顺序，相同共舞种子得到一致序列。"""
         bright = Rhythm(locked=True, mood="轻快", section="展开", energy=.75)
 
         def score(seed):
+            """使用固定种子生成供比较的连续乐句舞步。"""
             move = None
             start, last_turn = 0, -math.inf
             result = []
@@ -68,6 +73,7 @@ class MusicTest(unittest.TestCase):
             self.assertEqual(knee_indices, list(range(2, len(figures), 7)))
 
     def test_slow_dance_beat_subdivides_at_eighty_bpm(self):
+        """验证低于 80 BPM 时节拍翻倍，达到阈值后保持原速。"""
         for raw, expected in ((60, 120), (70, 140), (79.99, 159.98), (80, 80), (81, 81)):
             with self.subTest(raw=raw):
                 tracker = BeatTracker()
@@ -80,6 +86,7 @@ class MusicTest(unittest.TestCase):
                 self.assertAlmostEqual(60/tracker.period, raw)
 
     def test_tempo_and_phase_across_dynamic_range(self):
+        """验证不同音量范围下都能识别节拍速度和相位。"""
         for bpm, dance_bpm in ((60, 120), (80, 80), (100, 100), (120, 120), (150, 150)):
             tracker = BeatTracker()
             period = 60/bpm
@@ -97,6 +104,7 @@ class MusicTest(unittest.TestCase):
             self.assertFalse(tracker.snapshot(13.4).locked)
 
     def test_quiet_eighths_do_not_double_kick_tempo(self):
+        """验证较轻的八分音符不会让主要鼓点的节拍误判为两倍。"""
         tracker = BeatTracker()
         for i in range(1201):
             t = i/100
@@ -109,6 +117,7 @@ class MusicTest(unittest.TestCase):
         self.assertAlmostEqual(60/result.period, 90, delta=2)
 
     def test_quiet_and_sustained_sound(self):
+        """验证安静和持续音下的节拍器状态。"""
         tracker = BeatTracker()
         for i in range(300):
             tracker.feed(i/100, .08, .01)
@@ -116,8 +125,10 @@ class MusicTest(unittest.TestCase):
         self.assertGreater(tracker.snapshot(3).audible, 2.9)
 
     def test_recurring_contrast_and_timbre_variation(self):
+        """验证重复的强弱对比与音色变化能反映在乐句段落上。"""
         analysis = MusicPhrases()
         def phrase(level, bass, treble, count):
+            """连续送入指定的音量、低频和高频特征，用于模拟一个乐段。"""
             for _ in range(count):
                 for i in range(200):
                     analysis.feed(level, bass, treble, .25*math.exp(-(i%50)/10), .5, True)
@@ -139,6 +150,7 @@ class MusicTest(unittest.TestCase):
         self.assertIn("应援跳", {choose_move(chorus, i) for i in range(36)})
 
     def test_same_volume_can_be_subdued_or_bright(self):
+        """验证相同音量的音色可识别为不同的情绪。"""
         moods = []
         for bass, treble in ((.75, .07), (.30, .39)):
             tracker = BeatTracker()
@@ -153,6 +165,7 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(moods, ["沉稳", "轻快"])
 
     def test_cheer_holds_the_reach_and_nape_through_consecutive_jumps(self):
+        """验证连续应援跳中伸出的手保持伸展，另一只手留在后颈。"""
         from deskpet.animation.rig import CHEST, Rig
         from deskpet.animation.roster import ROSTER
         for name in ROSTER:
@@ -179,11 +192,13 @@ class MusicTest(unittest.TestCase):
                     rig.close()
 
     def test_reference_phrases_keep_stance_and_finish_the_jump(self):
+        """验证参考舞步在乐句内保持支撑并完整结束跳跃。"""
         from deskpet.animation.rig import Rig
         rig = Rig()
         self.addCleanup(rig.close)
         rig.walk(False)
         def frame(beat, weights):
+            """按拍数和动作权重采样骨骼舞姿。"""
             return rig.step(.02, 0, 0., 0., dance=(beat, 1., 1., .6, 0., 0.), tracks=weights)
 
         frame(1., (0, 1, 0))
@@ -200,6 +215,7 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(frame(6.58, (0, 0, 1)), 0.)
 
     def test_roster_smiles_during_airtime_and_restores_the_landing_face(self):
+        """验证角色腾空时切入笑脸，落地后恢复正常表情。"""
         from deskpet.animation.rig import DANCE_AUTO_FACE, Rig
         from deskpet.animation.roster import ROSTER
         for name in ROSTER:
@@ -209,6 +225,7 @@ class MusicTest(unittest.TestCase):
                     rig.walk(False)
                     rig.step(.4, 0, 0., 0.)
                     def render(beat, face):
+                        """用指定拍数和面部模式渲染测试角色。"""
                         height = rig.step(0., 0, 0., 0., face=face,
                                           dance=(beat, 1., 1., .8, 1., 0.))
                         return height, bytes(rig.frame.constBits())
@@ -224,6 +241,7 @@ class MusicTest(unittest.TestCase):
                     rig.close()
 
     def test_switching_dancer_keeps_music_and_beat(self):
+        """验证更换舞蹈角色时复用音乐采集和已有节拍。"""
         app = QApplication.instance() or QApplication([])
         pet = Amiya(size=100)
         pet.timer.stop()
@@ -243,6 +261,7 @@ class MusicTest(unittest.TestCase):
         self.assertGreater(pet.dance_beats, beat)
 
     def test_auto_completes_reference_phrase(self):
+        """验证自动编舞能让参考舞步在切换前完成当前乐句。"""
         app = QApplication.instance() or QApplication([])
         pet = Amiya(size=100)
         pet.timer.stop()
@@ -267,6 +286,7 @@ class MusicTest(unittest.TestCase):
         self.assertEqual(pet.dance_move, "轻轻摇头")
 
     def test_supporting_boot_stays_planted(self):
+        """验证腿部舞步中承重脚的鞋底保持接地。"""
         from deskpet.animation.rig import Rig
         from deskpet.animation.roster import ROSTER
         for name in ROSTER:
@@ -290,6 +310,7 @@ class MusicTest(unittest.TestCase):
                     rig.close()
 
     def test_pet_dances_switches_phrase_and_recovers(self):
+        """验证桌宠开始跳舞、切换乐句后可以恢复常规姿态。"""
         app = QApplication.instance() or QApplication([])
         pet = Amiya(size=100)
         self.addCleanup(pet.close)

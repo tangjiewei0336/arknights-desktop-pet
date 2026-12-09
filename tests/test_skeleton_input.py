@@ -7,6 +7,7 @@ from deskpet.animation.roster import ROSTER
 
 class SkeletonInputTest(unittest.TestCase):
     def test_truncated_model_reports_failure_and_complete_model_still_opens(self):
+        """验证截断骨骼数据会报告失败，完整骨骼仍能正常加载。"""
         api = load_library()
         role = ROSTER["阿米娅"]
         asset = ROOT / "assets" / role.asset

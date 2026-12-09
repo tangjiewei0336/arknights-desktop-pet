@@ -23,11 +23,12 @@ class Rhythm:
     calm: bool = False
 
     def beats(self, now):
+        """将指定时间转换为相对节拍原点的拍数。"""
         return (now-self.origin)/self.period
 
 
 def tonal_color(chroma):
-    """Major/minor evidence from pitch-class profiles; abstain on ambiguous harmony."""
+    """用音高类别分布判断音乐偏明朗还是低回，证据不足时返回空字符串。"""
     if sum(v > .12*max(chroma) for v in chroma) < 3:
         return ""
     mean = sum(chroma)/12
@@ -50,6 +51,7 @@ def tonal_color(chroma):
 class MusicPhrases:
     """Keep short phrase summaries; compare earlier passages after intervening contrast."""
     def __init__(self):
+        """初始化乐句特征历史、情绪与段落追踪状态。"""
         self.history = deque(maxlen=120)
         self.section, self.mood = "引入", "舒缓"
         self.samples = []
@@ -63,6 +65,7 @@ class MusicPhrases:
         self.lyrical = self.calm = False
 
     def feed(self, energy, bass, bright, attack, period, locked, chroma=(), rms=0.):
+        """用能量、频段、起音及节拍特征更新乐句、情绪和段落识别。"""
         if not self.samples:
             self.length = max(100, round(400*period))
         for i, value in enumerate(chroma):
@@ -181,6 +184,7 @@ class MusicPhrases:
             self.section, self.chorus_level = "展开", None
 
     def update_mood(self, samples, period, brightness, attack, tone, expression, motion):
+        """结合速度、亮度、调性与表现强度更新情绪，平滑短时波动。"""
         # A repeated bass accent can drive a slow song. Compare its envelope
         # with the preceding beat; output gain cancels in this correlation.
         bass = [s[1]*s[4] for s in samples]
@@ -234,6 +238,7 @@ GROOVE = ("点步摆臂", "背身回望", "交替挥手", "切分肩律", "月�
 
 
 def choose_move(state, phrase, seed=0, previous=None):
+    """根据当前音乐特征和乐句选舞步，并减少连续重复。"""
     if state.calm or state.section in ("引入", "回落") or not state.locked:
         return "轻轻摇头"
     knee_interval = 0
@@ -273,7 +278,7 @@ def choose_move(state, phrase, seed=0, previous=None):
 
 
 def schedule_move(state, phrase, requested, current, move_start, turn_start, playing=True, *, seed=0):
-    """Choose the next phrase and its turn downbeat for one dancer or a pair."""
+    """为单人或双人确定下一乐句的舞步和转身起拍。"""
     downbeat = 4*phrase
     if requested != "自动编舞":
         if requested == "乐句转身" and downbeat-turn_start >= 8:
@@ -292,6 +297,7 @@ def schedule_move(state, phrase, requested, current, move_start, turn_start, pla
 class BeatEnvelope:
     """Recover a beat grid when syncopation splits consecutive onset intervals."""
     def __init__(self):
+        """建立新颖度包络的采样窗口与节拍锁定状态。"""
         self.samples = deque(maxlen=600)
         self.tick = 0
         self.last_lock = -math.inf
@@ -299,6 +305,7 @@ class BeatEnvelope:
         self.challenge = None
 
     def feed(self, now, novelty, seed):
+        """累积新颖度样本并通过自相关估计节拍，证据充分时返回周期与起拍时间。"""
         self.samples.append(novelty)
         self.tick += 1
         if len(self.samples) < 500 or self.tick % 96:
@@ -317,10 +324,12 @@ class BeatEnvelope:
             correlations.append(products/((n-lag)*power))
 
         def corr(t):
+            """对候选时滞相邻的自相关值做线性插值。"""
             i = int(t)
             return correlations[i]+(t-i)*(correlations[i+1]-correlations[i])
 
         def score(t):
+            """对候选节拍周期及其倍数的自相关证据加权打分。"""
             return (corr(t)+.8*corr(2*t)+.6*corr(3*t)+.7*corr(4*t)+.25*corr(.5*t))*(1.-.003*(t-30))
 
         candidates = [i*.25 for i in range(120,401)]
@@ -357,6 +366,7 @@ class BeatEnvelope:
 
 class BeatTracker:
     def __init__(self):
+        """初始化起音检测、节拍包络和乐句分析的状态。"""
         self.phrases = MusicPhrases()
         self.envelope = BeatEnvelope()
         self.last_treble = 0.
@@ -369,6 +379,7 @@ class BeatTracker:
         self.sound_since = None
 
     def onset(self, now):
+        """记录新的起音，根据近期起音间隔校准节拍周期和原点。"""
         self.last_hit = now
         self.hits.append(now)
         if now-self.envelope.last_lock < 2.2:
@@ -381,6 +392,7 @@ class BeatTracker:
             return
 
         def score(period):
+            """按起音间隔与周期倍数的吻合度评分，对最近的起音加大权重。"""
             total = 0.
             for i, d in enumerate(intervals):
                 error, weight = min(((abs(d/period-r), w) for r, w in ((.5,.68),(1.,1.),(2.,.72))),
@@ -403,6 +415,7 @@ class BeatTracker:
         self.locked = True
 
     def feed(self, now, rms, bass, treble=0., chroma=()):
+        """消费一帧回放音频特征，更新响度、节拍网格和乐句。"""
         if now-self.audible > 1.1 and self.sound_since is not None:
             self.phrases = MusicPhrases()
             self.envelope = BeatEnvelope()
@@ -446,6 +459,7 @@ class BeatTracker:
                               self.locked and now-max(self.last_hit,self.envelope.last_lock) < 2., chroma, rms)
 
     def snapshot(self, now):
+        """生成供动画读取的节拍和情绪快照，低于每分钟 80 拍时将拍速翻倍。"""
         audible = self.audible if self.sound_since is not None and now-self.sound_since > .35 else -math.inf
         # Subdivide a slow detected beat for display and dancing. Keeping its
         # original downbeat also keeps every other dance beat on the music.
@@ -455,6 +469,7 @@ class BeatTracker:
 
 
 def capture_error(code, *, disconnected=False):
+    """根据系统与录音错误码生成对应的恢复提示。"""
     if sys.platform.startswith("linux"):
         hints = {
             1: "无法连接 PulseAudio 或 PipeWire-Pulse，请确认当前桌面会话的音频服务正在运行。",
@@ -472,6 +487,7 @@ def capture_error(code, *, disconnected=False):
 
 class MusicInput:
     def __init__(self, api):
+        """保存原生录音接口，并创建可停止的后台分析线程。"""
         self.api = api
         self.stop_event = threading.Event()
         self.state = Rhythm()
@@ -479,6 +495,7 @@ class MusicInput:
         self.thread = threading.Thread(target=self.run, daemon=True)
 
     def run(self):
+        """在后台读取系统音频特征、推进节拍与情绪分析，并在退出时关闭采集。"""
         api = self.api
         api.music_read.argtypes = [ct.POINTER(ct.c_float), ct.c_int]
         api.music_start.restype = api.music_read.restype = ct.c_int

@@ -17,13 +17,16 @@ from deskpet.animation.roster import ROSTER
 class FileWidgetTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建测试文件浮条和设备选择器所需的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def window(self, obj):
+        """显示待测窗体并登记清理，返回该窗体供断言使用。"""
         self.addCleanup(obj.close)
         return obj
 
     def test_list_refresh_by_identity_and_existing_portraits(self):
+        """验证设备列表按身份刷新，并使用当前角色已有的头像。"""
         for role in ROSTER:
             self.assertEqual(portrait(role).width(), 144, role)
         devices = [("111111", "小北", "万顷", "192.168.1.11"),
@@ -46,6 +49,7 @@ class FileWidgetTest(unittest.TestCase):
         self.assertTrue(picker.empty.isVisible())
 
     def test_batch_native_copy_cancel_and_discard_are_distinct(self):
+        """验证成批拖放的导出、取消和丢弃会产生可区分的结果。"""
         shelf = self.window(FileShelf())
         with TemporaryDirectory() as d:
             files = [Path(d) / s for s in ("作品一.txt", "海报.png")]
@@ -59,6 +63,7 @@ class FileWidgetTest(unittest.TestCase):
             for action, corner in [(Qt.IgnoreAction, False), (Qt.CopyAction, False),
                                    (Qt.LinkAction, False), (Qt.CopyAction, True)]:
                 def native_drag(drag, actions, default):
+                    """代替系统拖放执行，检查拖入内容和允许操作后返回模拟结果。"""
                     self.assertEqual(actions, Qt.CopyAction | Qt.LinkAction)
                     self.assertEqual(default, Qt.CopyAction)
                     mime = drag.mimeData()
@@ -68,6 +73,7 @@ class FileWidgetTest(unittest.TestCase):
                         target = next(w for w in self.app.topLevelWidgets()
                                       if isinstance(w, DiscardCorner) and w.isVisible())
                         def drop_event(data):
+                            """根据指定数据构造测试中的拖放事件。"""
                             return QDropEvent(QPointF(target.width()-8., 6.), Qt.CopyAction, data,
                                               Qt.LeftButton, Qt.NoModifier)
                         unrelated = QMimeData()
@@ -85,6 +91,7 @@ class FileWidgetTest(unittest.TestCase):
             self.assertEqual(results, ["exported", "exported", "discarded"])
 
     def test_single_line_filename_and_extra_count_survive_elision(self):
+        """验证长文件名省略时仍保持单行并显示额外文件数量。"""
         shelf = self.window(FileShelf())
         shelf.set_content(["duet.py"], "文件暂存")
         self.assertEqual(shelf.summary, "duet.py")
@@ -109,6 +116,7 @@ class FileWidgetTest(unittest.TestCase):
         self.assertEqual(shelf.size(), size)
 
     def test_head_placement_and_transfer_cancel(self):
+        """验证文件浮条在角色上方显示，并允许取消活动传输。"""
         pet = self.window(QWidget())
         pet.mode = "held"
         pet.display = self.app.primaryScreen()
@@ -131,6 +139,7 @@ class FileWidgetTest(unittest.TestCase):
         self.assertEqual(cancelled, [True])
 
     def test_send_hint_is_above_shelf_and_a_state_change_cannot_reverse_a_click(self):
+        """验证操作提示位于浮条上方，按下后状态变化不会误触另一个操作。"""
         shelf = self.window(FileShelf())
         shelf.move(200, 200)
         shelf.set_content(["demo.txt"], action_hint="点击发送")
@@ -149,6 +158,7 @@ class FileWidgetTest(unittest.TestCase):
         self.assertFalse(shelf.send_hint.isVisible())
 
     def test_shelf_follows_travel_without_wobbling_with_pose(self):
+        """验证浮条随角色移动但不会因骨骼姿态变化而上下摆动。"""
         from pet import Amiya
 
         pet = self.window(Amiya("阿米娅", 100))

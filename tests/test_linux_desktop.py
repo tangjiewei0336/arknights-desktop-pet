@@ -18,10 +18,12 @@ from deskpet.network.roaming_ui import RoamingDesktop
 class LinuxDesktopTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建用于检查 Linux 桌面后端的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
 
     def test_display_backend_selection(self):
+        """验证 X11、Wayland 和无显示环境下会选择对应的 Qt 后端。"""
         for original, expected in (
             ({"DISPLAY": ":0"}, "xcb"),
             ({"DISPLAY": ":1", "WAYLAND_DISPLAY": "wayland-0"}, "xcb"),
@@ -41,6 +43,7 @@ class LinuxDesktopTest(unittest.TestCase):
             configure_linux_display({})
 
     def test_mask_keeps_antialiasing_and_passes_through_clear_pixels(self):
+        """验证窗体遮罩保留半透明边缘并使空白区域可以穿透。"""
         image = QImage(5, 1, QImage.Format_ARGB32_Premultiplied)
         for x, alpha in enumerate((0, 1, 33, 127, 255)):
             image.setPixel(x, 0, alpha << 24)
@@ -48,6 +51,7 @@ class LinuxDesktopTest(unittest.TestCase):
         self.assertEqual([mask.contains(QPoint(x, 0)) for x in range(5)], [False, True, True, True, True])
 
     def test_xwayland_uses_a_positionable_unmanaged_window(self):
+        """验证 XWayland 桌宠使用可直接定位的非托管窗体。"""
         with (patch("pet.sys", SimpleNamespace(platform="linux")),
               patch("pet.QApplication.platformName", return_value="xcb"),
               patch.dict(os.environ, {"DISPLAY": ":1"}, clear=True)):
@@ -59,6 +63,7 @@ class LinuxDesktopTest(unittest.TestCase):
             self.assertTrue(flags & Qt.WindowStaysOnTopHint)
 
     def test_crossing_mask_moves_with_the_pet_at_the_edge(self):
+        """验证屏幕交接时透明命中范围随边缘画面移动。"""
         pet = Amiya()
         self.addCleanup(pet.rig.close)
         self.addCleanup(pet.close)
@@ -82,6 +87,7 @@ class LinuxDesktopTest(unittest.TestCase):
         self.assertTrue(pet.mask().intersected(pet.rect()).isEmpty())
 
     def test_recall_without_tray_and_when_tray_disappears(self):
+        """验证系统托盘不可用或消失时仍有召回入口。"""
         with tempfile.TemporaryDirectory() as tmp:
             settings = QSettings(str(Path(tmp) / "test.ini"), QSettings.IniFormat)
             with patch("pet.QSettings", return_value=settings):

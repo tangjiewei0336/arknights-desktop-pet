@@ -12,6 +12,7 @@ class BackView:
     """A phase of one plays one complete rear-pose loop."""
 
     def __init__(self, name, move=None):
+        """确定角色背面图集的路径和行列数，准备按需读取帧。"""
         profile = ROSTER[name]
         assets = ROOT / "assets"
         self.columns, self.rows = (6, 4) if move else (4, 2)
@@ -26,7 +27,7 @@ class BackView:
         self.cell = QImage()
 
     def frame(self, phase, pixel_height=None):
-        """Return a native tile for painting, or a thumbnail of the requested height."""
+        """按归一化相位取出背面原始帧，可按指定的像素高度缩放为缩略图。"""
         if not self.available or (pixel_height is not None and round(pixel_height) < 1):
             return QImage()
         if self.sheet.isNull():

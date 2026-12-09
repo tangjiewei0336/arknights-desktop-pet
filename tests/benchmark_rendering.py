@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication
 
 
 def edge_error(pet, density):
-    """Compare the final walk image against area coverage at 4x the target DPR."""
+    """将走路帧与四倍目标像素比计算的覆盖率参考帧比较，返回轮廓误差总和及采样数。"""
     rig = pet.rig
     actual = pet.frame
     ratio = actual.devicePixelRatio()
@@ -56,6 +56,7 @@ def edge_error(pet, density):
 
 
 def times_ms(values):
+    """汇总耗时样本的数量、中位数和第 95 百分位，单位为毫秒。"""
     if len(values) < 2:
         raise RuntimeError("Too few animation samples. Check that the display is available.")
     ordered = sorted(values)
@@ -64,6 +65,7 @@ def times_ms(values):
 
 
 def main():
+    """解析基准参数，在指定版本和角色上测量绘制、更新与边缘误差。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     roles = parser.add_mutually_exclusive_group()
@@ -86,6 +88,7 @@ def main():
 
     class MeasuredPet(pet_module.Amiya):
         def tick(self):
+            """调用实际动画帧逻辑，并记录耗时及是否渲染完整背面。"""
             started = time.perf_counter_ns()
             super().tick()
             elapsed = (time.perf_counter_ns() - started) / 1e6
@@ -93,6 +96,7 @@ def main():
             self.tick_samples.append((started, elapsed, bool(rear and rear[2] == .5)))
 
         def paintEvent(self, event):
+            """执行实际绘制，并记录该次绘制完成的时间。"""
             super().paintEvent(event)
             self.paint_samples.append(time.perf_counter_ns())
 

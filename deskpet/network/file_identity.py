@@ -12,11 +12,13 @@ from PySide6.QtCore import QLockFile
 
 
 def certificate_id(der):
+    """将 DER 证书的 SHA-256 摘要截取为 32 位十六进制设备标识。"""
     # The roaming protocol uses 32 hex digits for a device ID.
     return hashlib.sha256(der).hexdigest()[:32]
 
 
 def generate_certificate(cert, key):
+    """生成文件传输用的本机自签名证书和配套私钥，并写入指定路径。"""
     if sys.platform == "darwin":
         # macOS ships LibreSSL. Use the system binary for both universal2 slices.
         result = subprocess.run(
@@ -48,6 +50,7 @@ def generate_certificate(cert, key):
 
 
 def new_chain():
+    """在临时目录生成证书与私钥，返回拼接后的 PEM 字节。"""
     with tempfile.TemporaryDirectory() as directory:
         cert, key = Path(directory) / "cert.pem", Path(directory) / "key.pem"
         generate_certificate(cert, key)
@@ -55,6 +58,7 @@ def new_chain():
 
 
 def stored_chain(directory):
+    """在进程锁内读取已验证的 PEM 身份，首次使用时原子写入新身份。"""
     directory = Path(directory)
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     path = directory / "file-identity.pem"
@@ -80,6 +84,7 @@ def stored_chain(directory):
 
 class FileIdentity:
     def __init__(self, directory=None):
+        """载入持久身份或创建临时身份，导出公开证书与设备标识。"""
         self._chain = stored_chain(directory) if directory is not None else new_chain()
         pem, marker, _ = self._chain.partition(b"-----END CERTIFICATE-----")
         der = ssl.PEM_cert_to_DER_cert((pem + marker).decode("ascii"))
@@ -87,7 +92,10 @@ class FileIdentity:
         self.id = certificate_id(der)
 
     def secure_socket(self, raw, peer_certificate, expected_id, *, server):
-        """Return an authenticated TLS socket; raw stays usable to cancel a blocked handshake."""
+        """建立并返回验证过对端证书的 TLS 套接字。
+
+        server 指定连接端的角色。校验设备标识和对端证书均与预期一致。握手使用 raw 的副本，调用方仍可通过原套接字中断等待。
+        """
         if not isinstance(peer_certificate, str):
             raise ValueError("对方未提供文件传输证书")
         der = base64.b64decode(peer_certificate, validate=True)

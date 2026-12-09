@@ -8,7 +8,10 @@ _MAX_AST_DEPTH = 32
 
 
 def load_policy_source(payload: str | bytes) -> dict:
-    """Parse UTF-8 policy text and validate the resulting action tree."""
+    """将 UTF-8 策略文本解析为通过校验的动作树。
+
+    语法只接受已登记的动作、条件及有限循环，解析阶段不执行传入的文本。格式错误、嵌套过深或超过大小限制时抛出 ValueError。
+    """
     if len(payload) > MAX_POLICY_BYTES:
         raise ValueError("动作策略超过 16 KiB")
     try:
@@ -30,10 +33,12 @@ def load_policy_source(payload: str | bytes) -> dict:
 
 
 def _invalid(node, message):
+    """构造带源文件行号的策略语法错误。"""
     return ValueError(f"第 {getattr(node, 'lineno', 1)} 行，{message}")
 
 
 def _check_depth(module):
+    """遍历语法树并拒绝超过最大嵌套深度的输入。"""
     # Bound input nesting before descending into expressions and statements.
     pending = [(module, 0)]
     while pending:
@@ -44,18 +49,21 @@ def _check_depth(module):
 
 
 def _call_name(node):
+    """从直接函数调用中取出名称，拒绝属性和间接调用。"""
     if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
         raise _invalid(node, "需要直接调用已定义的动作或条件")
     return node.func.id
 
 
 def _literal(node):
+    """读取参数中的字符串或数值字面量。"""
     if not isinstance(node, ast.Constant) or type(node.value) not in (str, int, float):
         raise _invalid(node, "参数需直接填写字符串或数字")
     return node.value
 
 
 def _keywords(node, name):
+    """读取具名参数并拒绝位置参数、重复名称和展开语法。"""
     if node.args:
         raise _invalid(node, f"{name} 需要用名称传入参数")
     result = {"op": name}
@@ -67,6 +75,7 @@ def _keywords(node, name):
 
 
 def _action(node, *, allow_wait=False):
+    """将白名单内的动作调用转换成执行节点，可按语境允许等待动作。"""
     name = _call_name(node)
     if name not in ACTIONS and not (allow_wait and name == "wait"):
         raise _invalid(node, f"这里不能调用「{name}」")
@@ -74,6 +83,7 @@ def _action(node, *, allow_wait=False):
 
 
 def _attempt(node):
+    """读取尝试执行的动作以及可选的备用动作。"""
     if (len(node.args) != 1 or len(node.keywords) > 1
             or (node.keywords and node.keywords[0].arg != "otherwise")):
         raise _invalid(node, "attempt 需要一个动作，并可用 otherwise 指定一个备用动作")
@@ -84,6 +94,7 @@ def _attempt(node):
 
 
 def _condition(node):
+    """将布尔运算和受支持的条件调用转换成条件树。"""
     if isinstance(node, ast.BoolOp):
         op = "all" if isinstance(node.op, ast.And) else "any"
         return dict(op=op, conditions=[_condition(value) for value in node.values])
@@ -100,6 +111,7 @@ def _condition(node):
 
 
 def _repeat(node):
+    """将固定次数的 range 循环转换为重复动作节点。"""
     if (node.orelse or not isinstance(node.target, ast.Name) or node.target.id != "_"
             or not isinstance(node.iter, ast.Call) or _call_name(node.iter) != "range"
             or len(node.iter.args) != 1 or node.iter.keywords):
@@ -108,6 +120,7 @@ def _repeat(node):
 
 
 def _statement(node):
+    """解析动作调用、条件分支或循环语句。"""
     if isinstance(node, ast.Expr):
         if _call_name(node.value) == "attempt":
             return _attempt(node.value)
@@ -123,6 +136,7 @@ def _statement(node):
 
 
 def _block(statements):
+    """将非空语句块转换成单个动作或顺序执行节点。"""
     steps = [_statement(statement) for statement in statements]
     if not steps:
         raise ValueError("第 1 行，动作策略至少需要一条动作或控制语句")

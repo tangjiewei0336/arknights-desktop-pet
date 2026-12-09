@@ -16,6 +16,7 @@ from deskpet.animation.roster import ROSTER
 
 class StageDanceTest(unittest.TestCase):
     def rig(self, role):
+        """创建指定角色的舞台舞步测试骨骼，并登记清理。"""
         rig = Rig(role)
         self.addCleanup(rig.close)
         rig.walk(False)
@@ -23,12 +24,14 @@ class StageDanceTest(unittest.TestCase):
         return rig
 
     def stage(self, rig, move, beat, dt=.02):
+        """按给定舞步、拍数和时间间隔更新测试骨骼状态。"""
         weights = tuple(float(i == move) for i in range(5))
         lift = rig.step(dt, 0, 0., 0., face=DANCE_AUTO_FACE,
                         dance=(beat, 1., 1., .65, 0., 0.), stage=weights)
         self.assertAlmostEqual(lift, 0.)
 
     def test_box_cross_and_chasse_alternate_the_planted_shoe(self):
+        """验证方步、交叉步和滑步会交替切换贴地的承重脚。"""
         for role in ROSTER:
             rig = self.rig(role)
             for move, counts in ((2, range(9)), (3, (0,1,2,3,3.5,4,5,6,7,7.5,8))):
@@ -61,10 +64,12 @@ class StageDanceTest(unittest.TestCase):
                             self.assertNotEqual(a,b)
 
     def test_isolation_overhead_arc_and_freeze_are_distinct(self):
+        """验证身体律动、过头弧线和定格表现为不同姿态。"""
         for role in ROSTER:
             with self.subTest(role=role):
                 rig = self.rig(role)
                 def hands_and_hip(move, beat):
+                    """采样指定动作相位并返回双手与髋部的位置。"""
                     self.stage(rig, move, beat, dt=0.)
                     return (sorted((rig.palm(0),rig.palm(1)), key=lambda p:p.x()), rig.hip())
                 a,hip = hands_and_hip(0,.98)
@@ -90,6 +95,7 @@ class StageDanceTest(unittest.TestCase):
                 self.assertLess(near.x(), rows[-1][2].x()-reach)
 
     def test_stage_transitions_and_return_to_older_salute(self):
+        """验证舞台动作可以平滑混合到原有应援舞步。"""
         # Include a raised wrist switching to a low crossed-arm pose in both
         # directions. Heading interpolation must not flip at an antipode.
         for role in ROSTER:
@@ -110,6 +116,7 @@ class StageDanceTest(unittest.TestCase):
                             previous = palms
 
     def test_walking_into_a_stage_pose_keeps_the_elbow_on_its_arc(self):
+        """验证走路切入舞台姿势时肘部沿连续弧线移动。"""
         app = QApplication.instance() or QApplication([])
         for role, move in (("淬羽赫默", "切分肩律"), ("阿米娅", "恰恰点换"),
                            ("缪尔赛思", "月牙侧弧"), ("新约能天使", "回眸定格")):

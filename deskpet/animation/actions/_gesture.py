@@ -6,26 +6,31 @@ from deskpet.animation.actions._base import PolicyAction
 
 
 def _can_animate(pet):
+    """判断角色当前是否可切换到单人手势。"""
     return (pet.isVisible() and pet.portal is None and pet.descent is None and pet.window_seat is None
             and not (pet.menu_open or pet.file_drag_over or pet.file_press is not None))
 
 
 def _target_available(actor, target):
+    """判断手势的目标是否可用，或该手势是否无需目标。"""
     return target is None or (target is not actor and target.display == actor.display and target.isVisible())
 
 
 class GestureAction(PolicyAction):
     @classmethod
     def prepare(cls, desktop, node, actor, target):
+        """校验参与角色并返回启动手势的回调，条件不满足时返回 None。"""
         if not desktop.gesture_available(actor, cls.action, target):
             return None
         return partial(desktop._begin_gesture, cls, actor, node["duration_s"], node["intensity"], target)
 
     @classmethod
     def can_start(cls, actor, target=None) -> bool:
+        """判断发起者和可选目标是否满足手势的启动条件。"""
         return actor.mode in ("walk", "hover") and _can_animate(actor) and _target_available(actor, target)
 
     def __init__(self, actor, *, duration: float, intensity: float, target=None):
+        """记录手势时长、强度与目标，并保留进入手势前的角色状态。"""
         self.actor, self.target = actor, target
         self.duration, self.intensity = duration, intensity
         self.rig = actor.rig
@@ -45,6 +50,7 @@ class GestureAction(PolicyAction):
         self.rig.walk(False)
 
     def still_available(self) -> bool:
+        """检查动作进行期间角色、屏幕和目标是否仍满足约束。"""
         pet = self.actor
         return (pet.mode == "gesture" and _can_animate(pet) and pet.display == self.screen
                 and pet.rig is self.rig and pet.size_percent == self.size
@@ -55,6 +61,7 @@ class GestureAction(PolicyAction):
                 and _target_available(pet, self.target))
 
     def _step_base(self, dt):
+        """推进站立基准姿态，留待手势叠加后统一绘制。"""
         pet = self.actor
         impact, face = pet.reaction(dt)
         self.rig.step(dt, pet.side, 0., pet.angle*pet.facing, impact=impact, face=face, redraw=False)
@@ -62,9 +69,10 @@ class GestureAction(PolicyAction):
 
     @abstractmethod
     def pose(self):
-        """Apply the gesture to the current base pose before drawing."""
+        """将子类的手势叠加到当前基准姿态上，供后续绘制使用。"""
 
     def advance(self, dt: float) -> bool:
+        """推进手势进度并绘制当前姿态，完成时结束动作。"""
         self.elapsed = min(self.duration, self.elapsed+dt)
         self._step_base(dt)
         if self.elapsed < self.duration:
@@ -74,6 +82,7 @@ class GestureAction(PolicyAction):
         return self.elapsed < self.duration
 
     def release(self, *, interrupted=False, preserve_pose=False):
+        """结束手势并恢复角色状态，可在中断时保留当前姿态。"""
         pet = self.actor
         if pet.mode != "gesture":
             return

@@ -23,6 +23,7 @@ from deskpet.animation.music import MusicInput
 
 
 def wait_for(check, description, timeout=5):
+    """在指定超时内等待检查条件成立，超时报告等待的操作。"""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if check():
@@ -32,10 +33,12 @@ def wait_for(check, description, timeout=5):
 
 
 def pactl(*args):
+    """在测试音频会话中运行 pactl 并返回文本输出。"""
     return subprocess.check_output(["pactl", *args], text=True, timeout=3)
 
 
 def listening_to(sink):
+    """判断当前唯一的音频采集流是否连接到指定输出的监听源。"""
     sources = [row.split() for row in pactl("list", "short", "sources").splitlines()]
     monitor = next(row[0] for row in sources if row[1] == sink + ".monitor")
     streams = [row.split() for row in pactl("list", "short", "source-outputs").splitlines()]
@@ -43,6 +46,7 @@ def listening_to(sink):
 
 
 def make_clicks(path):
+    """生成 120 BPM 的点击轨和持续音，写入测试用 WAV。"""
     rate = 16000
     samples = array("h")
     for i in range(rate * 10):
@@ -58,12 +62,14 @@ def make_clicks(path):
 
 
 def capture(api):
+    """创建并启动使用给定库的音频采集器。"""
     music = MusicInput(api)
     music.thread.start()
     return music
 
 
 def check_clicks(music, sink, directory):
+    """播放真实测试音频并检查采集器是否锁定到 120 BPM。"""
     clicks = directory / "120-bpm.wav"
     make_clicks(clicks)
     player = subprocess.Popen(["paplay", f"--device={sink}", str(clicks)])
@@ -77,6 +83,7 @@ def check_clicks(music, sink, directory):
 
 
 def verify_pipewire(path, directory):
+    """在隔离的 PipeWire 服务中验证默认输出监听与节拍检测。"""
     os.environ.update(XDG_RUNTIME_DIR=str(directory), PIPEWIRE_RUNTIME_DIR=str(directory),
                       XDG_CONFIG_HOME=str(directory), XDG_STATE_HOME=str(directory),
                       XDG_CACHE_HOME=str(directory), PULSE_SERVER=f"unix:{directory}/pulse/native")
@@ -107,6 +114,7 @@ def verify_pipewire(path, directory):
 
 
 def verify(path, directory):
+    """在隔离的 PulseAudio 会话中验证错误处理、输出选择与音频重连。"""
     endpoint = directory / "pulse.sock"
     # Use a private socket and state directory even on a real desktop.
     os.environ.update(PULSE_SERVER=f"unix:{endpoint}", XDG_RUNTIME_DIR=str(directory),
@@ -138,6 +146,7 @@ def verify(path, directory):
     music = None
     try:
         def ready():
+            """判断隔离音频服务是否退出，或其两个测试输出已经注册。"""
             if server.poll() is not None:
                 return True
             result = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True, timeout=3)

@@ -15,6 +15,7 @@ class HighFive(PairAction):
     end_time = 1.12
 
     def __init__(self, actor, passenger):
+        """根据屏幕空间和双方的手臂长度选定击掌位置与站位。"""
         super().__init__(actor, passenger)
         self.heights = tuple(pet.rig.standing_height for pet in self.pets)
         toward = self.toward
@@ -41,6 +42,7 @@ class HighFive(PairAction):
         self.elapsed = 0.
 
     def approach(self, dt):
+        """让两名角色朝共同的击掌站位靠近，抵达后开始手势。"""
         progress = ease(self.elapsed/self.approach_time)
         for pet, start, end, direction in zip(self.pets, self.start, self.stage, self.directions):
             x = start+(end-start)*progress
@@ -50,6 +52,7 @@ class HighFive(PairAction):
             step_grounded(pet, x, dt, moving, self.floor, redraw=False)
 
     def gesture(self, dt, elapsed):
+        """为双方采样伸手、碰掌和收手的进度，并求解掌心位置。"""
         lift = ease(elapsed/self.windup_time)
         release = ease((elapsed-self.contact_end)/(self.end_time-self.contact_end))
         weight = lift*(1.-release)
@@ -78,6 +81,7 @@ class HighFive(PairAction):
             reach_hand(pet, hand, ready*(1.-strike)+meeting*strike, weight, redraw=False)
 
     def advance(self, dt):
+        """推进同步击掌的靠近与接触阶段，完成后释放参与者。"""
         self.elapsed += dt
         elapsed = self.elapsed-self.approach_time
         if elapsed < 0.:

@@ -16,21 +16,25 @@ class Carry(TransportAction):
     release_spacing = .55
 
     def __init__(self, actor, passenger):
+        """初始化扛起动作所需的乘员位置与接触覆盖层状态。"""
         super().__init__(actor, passenger)
         self.overlay = None
         self.support_constraint = Attachment(self.shoulder_driver, self.passenger_anchor, self.translate_passenger)
 
     def passenger_anchor(self):
+        """返回乘员在桌面坐标中的当前抓持锚点。"""
         return world_anchor(self.passenger, "hip")
 
     def shoulder_driver(self):
+        """返回支撑乘员的肩部在桌面上的位置。"""
         return world_anchor(self.actor, "shoulder", self.hand) + QPointF(self.toward*3., -5.)
 
     def translate_passenger(self, offset):
+        """按桌面坐标中的偏移移动乘员根节点。"""
         self.passenger.root += offset
 
     def clear_floor_about_grip(self, driver, local_grip, weight):
-        """Adjust the follower's lean while its grasp stays at the same point."""
+        """保持抓持点不动，调整乘员倾角以获得离地间隙。"""
         blend = ease((weight-.72)/.28)
         if blend <= 0.:
             return
@@ -38,6 +42,7 @@ class Carry(TransportAction):
         region = pet.silhouette()
 
         def gap(angle):
+            """计算给定倾角下，抓持点固定时乘员轮廓与地面的间隙。"""
             transform = QTransform().rotateRadians(angle).scale(pet.facing, 1.)
             sole = transform.map(region).boundingRect().bottom()
             return self.floor-driver.y()-sole+transform.map(local_grip).y()
@@ -66,12 +71,14 @@ class Carry(TransportAction):
         pet.angle += (nearest-start)*blend
 
     def pose_passenger(self, dt, weight):
+        """采样乘员的站立基准并按扛起权重倾斜身体。"""
         passenger = self.passenger
         lag = .10*math.sin(11.*self.elapsed)*weight
         passenger.rig.step(dt, 0, 0., passenger.angle*passenger.facing,
                            air=.23*weight, lag=lag, face=passenger.face_override or 0, grip=CHEST)
 
     def apply_contact(self, dt, weight, base):
+        """将乘员锚点约束到发起者的肩部，并调整发起者的手臂。"""
         actor, passenger = self.actor, self.passenger
         actor.rig.crouch(.12*self.height*4.*weight*(1.-weight), redraw=False)
         actor.root.setY(self.floor+actor.rig.support()[2])
@@ -85,6 +92,7 @@ class Carry(TransportAction):
         reach_hand(actor, self.hand, support, weight, redraw=False)
 
     def after_draw(self, weight):
+        """使用当前绘图位置更新遮挡重叠区域的手臂覆盖层。"""
         if weight > .60:
             if self.overlay is None:
                 from deskpet.desktop.contact_overlay import ContactOverlay
@@ -95,6 +103,7 @@ class Carry(TransportAction):
             self.overlay.hide()
 
     def release(self, interruptor=None, *, interrupted=False):
+        """清理扛起动作的覆盖层并还原两名参与者。"""
         if self.overlay is not None:
             self.overlay.close()
             self.overlay.deleteLater()

@@ -15,7 +15,10 @@ class Seat:
 
 
 def find_seat(windows, area, margins, x, *, near_y=None, max_dy=0., max_dx=0., window_id=None):
-    """Coordinates and margins (left, right, up, down) are logical pixels."""
+    """从窗口堆叠中选择有足够空间的可坐上沿。
+
+    窗口、屏幕、搜索范围和左右上下余量都使用逻辑像素。没有符合范围和可见性要求的窗沿时返回 None。
+    """
     left, right, above, below = margins
     foreground = []
     best = None

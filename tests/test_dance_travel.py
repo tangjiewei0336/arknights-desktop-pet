@@ -17,9 +17,11 @@ from pet import Amiya
 class DanceTravelTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建用于真实骨骼舞步测试的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def dancer(self, size, facing, area, start):
+        """创建指定尺寸、朝向和屏幕范围的舞者，并提供逐帧推进回调。"""
         pet = Amiya(size=size)
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
@@ -33,6 +35,7 @@ class DanceTravelTest(unittest.TestCase):
         frames = 0
 
         def tick(audible=True):
+            """模拟下一帧的节拍和声音状态，再更新测试角色。"""
             nonlocal frames
             frames += 1
             now = origin + frames/60
@@ -43,6 +46,7 @@ class DanceTravelTest(unittest.TestCase):
         return pet, tick
 
     def test_real_support_foot_remains_on_desktop_through_side_steps(self):
+        """验证横向舞步中实际承重脚持续接地。"""
         for size, facing in ((100, 1), (60, -1)):
             with self.subTest(size=size, facing=facing):
                 x = -800.
@@ -69,6 +73,7 @@ class DanceTravelTest(unittest.TestCase):
                     self.assertGreater((roots[119]-start)*facing, 17.*size/100)
 
     def test_edges_face_inwards_and_leave_adjacent_screens_alone(self):
+        """验证靠近屏幕边缘时角色往屏内迈步，舞蹈不会误触跨屏。"""
         area = QRect(-1200, -200, 1200, 900)
         for edge, facing in ((area.right()-12, 1), (area.left()+12, -1)):
             with self.subTest(facing=facing):
@@ -84,6 +89,7 @@ class DanceTravelTest(unittest.TestCase):
                 pet.display.virtualSiblings.assert_not_called()
 
     def test_midstep_stop_and_interaction_do_not_reset_desktop_position(self):
+        """验证舞步中途停止或交互时角色留在当前桌面位置。"""
         area = QRect(0, 0, 1200, 800)
         pet, tick = self.dancer(100, 1, area, 500.)
         with patch.object(pet, "redraw"), patch.object(pet.rig, "draw"):
@@ -103,6 +109,7 @@ class DanceTravelTest(unittest.TestCase):
             self.assertTrue(all(tick() == 800. for _ in range(260)))
 
     def test_shrinking_midstep_and_changing_move_keep_current_root(self):
+        """验证缩小体型或更换舞步不会让角色根节点跳回原位。"""
         pet, tick = self.dancer(100, 1, QRect(0, 0, 1200, 800), 500.)
         with patch.object(pet, "redraw"), patch.object(pet.rig, "draw"), patch.object(pet, "settings"):
             for _ in range(90):
@@ -117,6 +124,7 @@ class DanceTravelTest(unittest.TestCase):
             self.assertAlmostEqual(positions[-1], positions[-20], delta=.001)
 
     def test_tight_screen_limits_excursion_from_the_first_step(self):
+        """验证在狭窄屏幕上从第一步就限制舞蹈位移。"""
         area = QRect(-120, 0, 100, 700)
         start = area.center().x()+4.
         pet, tick = self.dancer(100, 1, area, start)

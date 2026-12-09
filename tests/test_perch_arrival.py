@@ -19,14 +19,17 @@ from deskpet.desktop.window_seat import Seat
 class PerchArrivalTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建用于窗沿入座姿态测试的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        """准备不受活动系统窗口和鼠标位置干扰的测试环境。"""
         settings_dir = self.enterContext(tempfile.TemporaryDirectory())
         settings = QSettings(str(Path(settings_dir)/"prefs.ini"), QSettings.IniFormat)
         self.enterContext(patch("pet.QSettings", return_value=settings))
 
     def release(self, role, grip, angle, facing=1):
+        """模拟在指定抓取部位、倾角和朝向下将角色放到窗沿。"""
         pet = Amiya(role=role, size=80)
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
@@ -48,6 +51,7 @@ class PerchArrivalTest(unittest.TestCase):
         return pet
 
     def test_held_ik_releases_into_contact_and_settles_on_moving_window(self):
+        """验证松开抓取后角色平滑落座，并跟随移动的宿主窗体。"""
         for grip, angle, facing in ((HAND, .5, 1), (CHEST, -.8, -1), (LEG, 2.9, -1)):
             with self.subTest(grip=grip):
                 pet = self.release("阿米娅", grip, angle, facing)
@@ -71,8 +75,10 @@ class PerchArrivalTest(unittest.TestCase):
                 self.assertLess((hip-(pet.window_seat.point-QPointF(0., 4.8))).manhattanLength(), .01)
 
     def test_grabbed_arm_unwinds_continuously_as_seated_clip_starts(self):
+        """验证切入坐姿时被拉住的手臂连续复原。"""
         pet = self.release("霍尔海雅", HAND, .5)
         def palm():
+            """获取被拉住的手掌在当前姿态下的位置。"""
             return pet.root + pet.basis().map(pet.rig.palm(pet.side))
         previous = palm()
         while pet.perch_progress < 1.:
@@ -83,7 +89,9 @@ class PerchArrivalTest(unittest.TestCase):
             previous = current
 
     def test_shoes_do_not_flip_relative_to_the_shins_during_arrival(self):
+        """验证角色落座过程中鞋子相对小腿的朝向连续。"""
         def sole_offsets(rig):
+            """计算左右脚底相对于对应小腿锚点的偏移量。"""
             # Project the same sole contact point onto both axes, then take
             # out the motion of the lower leg carrying that boot.
             x, y = rig.support(), rig.support(math.pi/2)

@@ -18,15 +18,18 @@ from deskpet.desktop.window_seat import find_seat
 
 
 def window(rect, native_id=1, seatable=True):
+    """用给定矩形、原生句柄和可坐标记构造测试窗口。"""
     return SimpleNamespace(id=native_id, rect=rect, seatable=seatable)
 
 
 class WindowSeatTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建用于窗沿选择和坐姿动画测试的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def test_needs_exposed_space_for_head_legs_and_whole_width(self):
+        """验证候选窗沿需留出头顶、腿部和角色全宽的空间。"""
         area = QRect(-800, 0, 800, 600)
         margins = (45, 50, 115, 53)
         host = window(QRect(-700, 250, 550, 330))
@@ -40,6 +43,7 @@ class WindowSeatTest(unittest.TestCase):
         self.assertIsNone(find_seat([host], area, margins, -400, near_y=400, max_dy=20, max_dx=20))
 
     def test_music_moves_both_boots_without_unseating_any_role(self):
+        """验证所有角色在窗沿随音乐晃动双脚时仍保持坐姿。"""
         for name in ROSTER:
             with self.subTest(name=name):
                 rig = Rig(name)
@@ -57,12 +61,14 @@ class WindowSeatTest(unittest.TestCase):
                     rig.close()
 
     def setUp(self):
+        """准备窗沿交互测试使用的独立配置与模拟窗口查询。"""
         temp = self.enterContext(tempfile.TemporaryDirectory())
         settings = QSettings(str(Path(temp)/"prefs.ini"), QSettings.IniFormat)
         self.enterContext(patch("pet.QSettings", return_value=settings))
         self.query = self.enterContext(patch("pet.visible_windows"))
 
     def open_pet(self):
+        """创建可测试窗沿行为的桌宠并登记清理。"""
         pet = Amiya(size=80)
         pet.timer.stop()
         self.addCleanup(pet.rig.close)
@@ -73,13 +79,16 @@ class WindowSeatTest(unittest.TestCase):
         return pet
 
     def menu(self, pet, choose):
+        """使用测试菜单替换真实弹窗，把生成的操作交给选择回调。"""
         class Menu(QMenu):
             def exec(self, pos):
+                """将右键菜单的内容交给测试回调选择。"""
                 return choose({a.text(): a for a in self.actions()})
         with patch("pet.QMenu", Menu):
             pet.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
 
     def test_menu_follow_music_click_and_chest_landing(self):
+        """验证坐窗沿时菜单、随音乐摆脚和点击后的跳下落地流程。"""
         pet = self.open_pet()
         pet.start_perch(find_seat([self.host], pet.display.availableGeometry(), pet.seat_margins(), pet.root.x()))
         self.assertEqual(pet.mode, "perch")
@@ -126,6 +135,7 @@ class WindowSeatTest(unittest.TestCase):
         self.assertIsNone(pet.descent)
 
     def test_overlap_and_resizing_preserve_the_relative_seat(self):
+        """验证被其他窗体遮挡或宿主调整大小后，角色保持相对座位。"""
         pet = self.open_pet()
         area = pet.display.availableGeometry()
         seat = find_seat([self.host], area, pet.seat_margins(), area.center().x())
@@ -142,6 +152,7 @@ class WindowSeatTest(unittest.TestCase):
         self.assertFalse(pet.perch_suspended)
 
     def test_small_host_hides_then_restores_the_same_pet(self):
+        """验证宿主太小时暂时隐藏角色，空间恢复后显示同一角色。"""
         pet = self.open_pet()
         rect = QRect(self.host.rect)
         pet.show()
@@ -166,6 +177,7 @@ class WindowSeatTest(unittest.TestCase):
         self.assertIsNone(pet.window_seat)
 
     def test_expanding_host_to_fill_the_screen_releases_the_seat(self):
+        """验证宿主扩大为全屏时角色离开窗沿。"""
         pet = self.open_pet()
         area = pet.display.availableGeometry()
         pet.show()
@@ -194,6 +206,7 @@ class WindowSeatTest(unittest.TestCase):
         self.assertEqual(pet.mode, "walk")
 
     def test_minimizing_during_descent_releases_from_the_last_window_position(self):
+        """验证宿主于扒窗下落期间最小化时，角色从最后的有效位置松手。"""
         pet = self.open_pet()
         pet.show()
         pet.start_perch(find_seat([self.host], pet.display.availableGeometry(), pet.seat_margins(), pet.root.x()))
@@ -221,6 +234,7 @@ class WindowSeatTest(unittest.TestCase):
         self.assertIsNone(pet.descent)
 
     def test_minimize_animation_does_not_move_the_pet_to_the_dock(self):
+        """验证窗口最小化的临时变形不会把坐着的桌宠拉向 Dock。"""
         pet = self.open_pet()
         pet.show()
         seat = find_seat([self.host], pet.display.availableGeometry(), pet.seat_margins(), pet.root.x())
@@ -236,6 +250,7 @@ class WindowSeatTest(unittest.TestCase):
         self.assertIsNone(pet.window_seat)
 
     def test_large_move_with_resize_accepts_the_new_stable_frame(self):
+        """验证宿主同时大幅移动和缩放后，接受稳定的新窗框。"""
         pet = self.open_pet()
         area = pet.display.availableGeometry()
         seat = find_seat([self.host], area, pet.seat_margins(), pet.root.x())
@@ -248,6 +263,7 @@ class WindowSeatTest(unittest.TestCase):
         self.assertEqual(pet.window_seat.point.y(), self.host.rect.top())
 
     def test_reappearance_resets_the_missing_window_timer(self):
+        """验证窗口重新出现会清除之前的缺失计时。"""
         pet = self.open_pet()
         pet.show()
         pet.start_perch(find_seat([self.host], pet.display.availableGeometry(), pet.seat_margins(), pet.root.x()))
@@ -265,6 +281,7 @@ class WindowSeatTest(unittest.TestCase):
         self.assertTrue(pet.isVisible())
 
     def test_release_at_window_and_missing_host(self):
+        """验证拖住角色到窗沿松手能入座，宿主消失后能自然下落。"""
         pet = self.open_pet()
         hip = pet.rig.hip()
         at = self.host.rect.topLeft() + QPoint(self.host.rect.width()//2, 0)

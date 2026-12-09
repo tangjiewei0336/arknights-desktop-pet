@@ -14,12 +14,14 @@ PACKET_GRIP = QPointF(-13./30, 9.5/23)
 
 
 def packet_rect(pet, side=None):
+    """根据指定持物手和当前体型计算文件包的局部矩形。"""
     size = pet.size_percent / 100
     palm = pet.rig.palm(pet.rig.carry_side if side is None else side)
     return QRectF(palm.x() - 2*size, palm.y() - 21*size, 30*size, 23*size)
 
 
 def draw_packet(painter, pet):
+    """在角色骨骼变换下将文件包画在当前持物手上。"""
     rect = packet_rect(pet)
     palm = pet.rig.palm(pet.rig.carry_side)
     painter.save()
@@ -30,6 +32,7 @@ def draw_packet(painter, pet):
 
 
 def paint_packet(painter, rect):
+    """将一个文件包图标绘制到指定的逻辑坐标矩形。"""
     painter.save()
     painter.setRenderHint(QPainter.Antialiasing)
     painter.translate(rect.bottomLeft())
@@ -59,6 +62,7 @@ def paint_packet(painter, rect):
 class FallenPacket(QWidget):
     """The visual file bundle, independent of the character and file contents."""
     def __init__(self, pet, clipboard=False):
+        """将角色手中的文件包或剪贴板初始化为独立下落的窗体。"""
         super().__init__(None, overlay_flags() | Qt.WindowTransparentForInput | Qt.NoDropShadowWindowHint)
         prepare_overlay(self)
         self.display = pet.display
@@ -87,20 +91,25 @@ class FallenPacket(QWidget):
         self.resize(span, span)
 
     def orientation(self):
+        """返回掉落物当前旋转与镜像的组合变换。"""
         return QTransform().rotate(self.angle).scale(self.facing, 1.)
 
     def grip_offset(self):
+        """将归一化抓握点转换为相对掉落物中心的桌面位移。"""
         return self.orientation().map(QPointF(self.grip.x()*self.packet_size.width(),
                                               self.grip.y()*self.packet_size.height()))
 
     def grip_position(self):
+        """返回当前掉落物抓握点的全局桌面坐标。"""
         return self.anchor + self.grip_offset()
 
     def place(self):
+        """用当前掉落物锚点更新窗体的位置并请求重绘。"""
         self.move((self.anchor-QPointF(self.width()/2, self.height()/2)).toPoint())
         self.update()
 
     def advance(self, dt):
+        """更新未贴地且未被抓住的掉落物重力、角度和落地状态。"""
         if self.on_floor or self.attachment:
             return
         area = self.display.availableGeometry()
@@ -122,6 +131,7 @@ class FallenPacket(QWidget):
         self.place()
 
     def start_lift(self, pet):
+        """记录落地朝向，并将掉落物的抓点约束到角色手掌。"""
         self.reach_offset = self.grip_position() - world_anchor(pet, "shoulder", self.side)
         self.resting_facing = self.facing
         self.floor_grip = self.grip
@@ -130,10 +140,12 @@ class FallenPacket(QWidget):
         self.attachment.solve()
 
     def translate(self, delta):
+        """按桌面位移移动掉落物锚点与其窗体。"""
         self.anchor += delta
         self.place()
 
     def follow_hand(self, pet, progress):
+        """按拾起进度调整掉落物的旋转、朝向和抓点，再求解跟手约束。"""
         angle = math.degrees(pet.angle) + pet.facing*self.carried_angle
         self.angle = self.resting_angle + math.remainder(angle-self.resting_angle, 360.)*progress
         self.facing = self.resting_facing + (pet.facing-self.resting_facing)*progress
@@ -146,6 +158,7 @@ class FallenPacket(QWidget):
         self.attachment.solve()
 
     def interrupt(self):
+        """中断拾取状态及跟手约束，使已经抬起的物件重新下落。"""
         self.reach_time = self.lift_time = 0.
         self.reach_rig = None
         if self.attachment:
@@ -154,6 +167,7 @@ class FallenPacket(QWidget):
             self.velocity = QPointF()
 
     def paintEvent(self, event):
+        """按当前朝向绘制掉落的文件包或内置剪贴板。"""
         painter = QPainter(self)
         frame = QRectF(QPointF(), self.packet_size)
         frame.moveCenter(QPointF())

@@ -16,9 +16,11 @@ from deskpet.animation.roster import ROSTER
 class DanceTurnTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建用于转身合成与动画帧的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def test_rear_idle_frames_are_animated_and_keep_the_soles_on_the_floor(self):
+        """验证各角色背身待机帧随相位移动，脚底仍在地面高度。"""
         for name in ROSTER:
             with self.subTest(name=name):
                 rear = BackView(name)
@@ -33,6 +35,7 @@ class DanceTurnTest(unittest.TestCase):
                 self.assertGreater(len(poses), 1)
 
     def test_whole_roster_pivots_and_finishes_on_the_original_pose(self):
+        """验证所有角色可以完成转身并恢复原正面姿势。"""
         for name in ROSTER:
             with self.subTest(name=name):
                 rear = BackView(name).frame(.5, 240)
@@ -44,6 +47,7 @@ class DanceTurnTest(unittest.TestCase):
                     rig.step(.5, 0, 0., 0.)
                     pose = (0., 1., 1., .6, 0., 0.)
                     def frame(turn):
+                        """按指定转身进度渲染一帧并返回像素数据。"""
                         rig.step(0., 0, 0., 0., face=DANCE_AUTO_FACE, dance=pose, turn=turn)
                         return bytes(rig.frame.constBits())
                     before = frame(0.)
@@ -56,11 +60,13 @@ class DanceTurnTest(unittest.TestCase):
                     rig.close()
 
     def test_quiet_head_sway_keeps_the_idle_hands_and_both_soles_still(self):
+        """验证安静音乐中的轻摇头不会带动待机双手和脚底。"""
         rig = Rig()
         self.addCleanup(rig.close)
         rig.walk(False)
         rig.step(.5, 0, 0., 0.)
         def pose(beat):
+            """采样安静舞动的给定拍数，返回身体高度、双手、支撑位置与像素。"""
             height = rig.step(0., 0, 0., 0., dance=(beat, 1., 1., .7, 0., 0.), quiet=1.)
             return height, rig.palm(0), rig.palm(1), rig.support()[:2], bytes(rig.frame.constBits())
         first, other = pose(1.), pose(3.)
@@ -71,6 +77,7 @@ class DanceTurnTest(unittest.TestCase):
         self.assertFalse(first[4] == other[4])
 
     def test_turns_are_spaced_and_reserved_for_energetic_auto_phrases(self):
+        """验证转身只在能量足够的自动编舞乐句中出现且保有间隔。"""
         pet = Amiya(size=100)
         pet.timer.stop()
         self.addCleanup(pet.rig.close)

@@ -12,6 +12,7 @@ from deskpet.desktop.window_edges import HostLayer, WindowEdge, _win_order, _on_
 
 class WindowEdgesTest(unittest.TestCase):
     def test_win32_omits_hidden_shell_and_own_windows_but_keeps_tool_occluders(self):
+        """验证 Windows 窗口枚举过滤隐藏窗体、桌面外壳和自身窗体，并保留可遮挡的工具窗。"""
         api = Mock()
         user = api.user32
         # 64-bit HWND values must survive EnumWindows and the DWM APIs.
@@ -22,12 +23,14 @@ class WindowEdgesTest(unittest.TestCase):
         user.IsIconic.side_effect = lambda h: h == minimized
         user.GetWindowThreadProcessId.side_effect = lambda h, out: setattr(out._obj, "value", os.getpid() if h == own else 1)
         def name(h, buffer, size):
+            """为模拟的 Win32 句柄填充窗口类名。"""
             buffer.value = "WorkerW" if h == shell else "AppWindow"
             return len(buffer.value)
         user.GetClassNameW.side_effect = name
         user.GetWindowLongW.side_effect = lambda h, style: 0x80 if h == tool else 0
         user.GetWindow.return_value = 0
         def dwm(h, attr, out, size):
+            """为模拟的 DWM 查询返回遮蔽状态或完整窗口矩形。"""
             if attr == 14:
                 out._obj.value = int(h == cloaked)
             else:
@@ -41,6 +44,7 @@ class WindowEdgesTest(unittest.TestCase):
                                                   WindowEdge(tool, QRect(16, 24, 400, 260), False)])
 
     def test_win32_orders_below_the_window_covering_the_host_without_focus(self):
+        """验证桌宠可置于遮挡宿主的窗口后面且不抢焦点。"""
         api = Mock()
         user = api.user32
         pet, host, foreground = range(2**32 + 3, 2**32 + 6)
@@ -55,6 +59,7 @@ class WindowEdgesTest(unittest.TestCase):
             self.assertEqual(user.SetWindowPos.call_args.args[1], -1)
 
     def test_x11_uses_an_unmanaged_sibling_only_while_attached(self):
+        """验证 X11 桌宠只在附着宿主时临时切换到同层的非托管窗口。"""
         for already_bypass in (False, True):
             with self.subTest(bypass=already_bypass):
                 widget = Mock()
@@ -73,6 +78,7 @@ class WindowEdgesTest(unittest.TestCase):
                                  [(72, 18), (72, 18)] + ([(72, 0)] if already_bypass else []))
 
     def test_mixed_dpi_keeps_full_coordinates_and_no_false_top_on_lower_screen(self):
+        """验证混合缩放转换保留窗口完整坐标，不在下方屏幕产生虚假窗沿。"""
         upper, lower = Mock(), Mock()
         upper.geometry.return_value = QRect(0, -900, 1600, 900)
         lower.geometry.return_value = QRect(0, 0, 1280, 720)
@@ -86,10 +92,12 @@ class WindowEdgesTest(unittest.TestCase):
         self.assertEqual(_on_screen(windows, displays, None)[0], windows[0])
 
     def test_pending_request_is_shared_and_a_slow_query_does_not_hold_release(self):
+        """验证并发窗口读取共享查询，慢查询不会卡住交互释放。"""
         cache = _WindowCache()
         started, ready = threading.Event(), threading.Event()
         expected = [WindowEdge(73, QRect(10, 45, 200, 100))]
         def reader():
+            """等待测试放行后返回模拟的窗口列表。"""
             started.set()
             ready.wait(5)
             return expected

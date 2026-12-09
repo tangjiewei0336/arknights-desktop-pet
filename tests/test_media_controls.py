@@ -22,10 +22,12 @@ from tests.courier_process_smoke import windows_window_probe
 class MediaControlsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建媒体按钮的桌面窗体测试所需的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
+        """隔离角色设置与指针位置，并在 Windows 后端准备原生命中检查。"""
         self.native_hit = windows_window_probe()[0] if self.app.platformName() == "windows" else None
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -40,6 +42,7 @@ class MediaControlsTest(unittest.TestCase):
 
     @contextmanager
     def open_pet(self, **options):
+        """打开暂停自动计时的测试角色，退出时释放抓取和窗体资源。"""
         pet = Amiya(**options)
         pet.timer.stop()
         pet.show()
@@ -54,15 +57,18 @@ class MediaControlsTest(unittest.TestCase):
             self.app.sendPostedEvents(pet, QEvent.DeferredDelete)
 
     def hover_at(self, pet, point, frames=1):
+        """将模拟光标放到指定窗体局部位置，并手动推进若干动画帧。"""
         self.cursor.return_value = pet.mapToGlobal(point)
         for _ in range(frames):
             pet.last_time -= .03
             pet.tick()
 
     def chest(self, pet):
+        """计算当前胸口抓点在测试窗体中的局部坐标。"""
         return (pet.origin + pet.basis().map(pet.rig.grip_point(CHEST, 0))).toPoint()
 
     def test_head_height_and_visitor_name_at_display_edges(self):
+        """验证屏幕边缘的按钮留在角色头顶上方，访客标签位于按钮之上。"""
         for size, edge, owner in ((60, "left", "访客"), (80, "middle", ""), (100, "right", "访客")):
             with self.subTest(size=size, edge=edge), self.open_pet(size=size, owner=owner) as pet:
                 area = pet.display.availableGeometry()
@@ -85,6 +91,7 @@ class MediaControlsTest(unittest.TestCase):
                     self.assertLess(pet.name_rect.bottom(), pet.buttons[0].y())
 
     def test_all_operators_keep_collar_grabbable_at_each_size(self):
+        """验证所有角色在三档体型、两种朝向下举手和待机时都可抓住领口。"""
         for role in ROSTER:
             for size in SIZE_OPTIONS.values():
                 for facing in (-1, 1):
@@ -120,6 +127,7 @@ class MediaControlsTest(unittest.TestCase):
                             send.assert_not_called()
 
     def test_hides_controls_when_there_is_no_room_above_head(self):
+        """验证头顶空间不足时收起媒体按钮并释放悬停区域。"""
         with self.open_pet() as pet:
             self.hover_at(pet, self.chest(pet), 24)
             self.assertTrue(all(b.isVisible() for b in pet.buttons))
@@ -130,6 +138,7 @@ class MediaControlsTest(unittest.TestCase):
             self.assertTrue(all(b.isHidden() for b in pet.buttons))
 
     def test_slow_approach_padded_clicks_and_leave(self):
+        """验证慢速移向按钮仍可点击透明边缘，离开后恢复走路。"""
         with self.open_pet(size=60) as pet:
             entry_body = pet.body_region
             self.hover_at(pet, self.chest(pet), 30)

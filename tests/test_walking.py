@@ -8,6 +8,7 @@ from deskpet.animation.roster import ROSTER
 
 class WalkingTest(unittest.TestCase):
     def test_wisdel_feet_stay_continuous_and_planted_across_walk_cycles(self):
+        """验证维什戴尔走路循环交接时脚底连续并保持接地。"""
         role = "维什戴尔"
         rig = Rig(role)
         self.addCleanup(rig.close)

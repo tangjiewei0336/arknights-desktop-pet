@@ -17,9 +17,11 @@ TEXT = QColor("#e9f2f6")
 
 class RoleTile(QStyledItemDelegate):
     def sizeHint(self, option, index):
+        """返回头像卡片在角色选择网格中的尺寸。"""
         return CARD
 
     def paint(self, painter, option, index):
+        """绘制卡片的角色头像、名称以及悬浮或选中的状态。"""
         painter.save()
         painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         card = QRectF(option.rect).adjusted(4, 4, -4, -4)
@@ -60,6 +62,7 @@ class RoleTile(QStyledItemDelegate):
 
 class RolePicker(QDialog):
     def __init__(self, current, screen_area, parent=None):
+        """在目标显示屏上建立角色选择对话框，并预选当前角色。"""
         super().__init__(parent)
         self.role = None
         self.setWindowTitle("明日方舟桌宠")
@@ -116,10 +119,12 @@ class RolePicker(QDialog):
         self.move(screen_area.center() - self.rect().center())
 
     def showEvent(self, event):
+        """打开角色列表后将当前选中的头像滚动到可见区域。"""
         super().showEvent(event)
         self.roles.scrollToItem(self.roles.currentItem(), QAbstractItemView.EnsureVisible)
 
     def choose(self, item):
+        """记录首次确认的角色名称并接受对话框。"""
         if item is not None and self.role is None:
             self.role = item.text()
             self.accept()

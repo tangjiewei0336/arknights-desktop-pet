@@ -2,6 +2,7 @@
 
 
 def ordered_displays(siblings):
+    """合并几何相同的镜像屏，再按桌面上的列与纵向位置排序。"""
     # Qt positions and work areas are already in logical desktop coordinates.
     # Screens in the same column share an x interval (also for centred stacks).
     columns = []
@@ -18,6 +19,7 @@ def ordered_displays(siblings):
 
 
 def display_neighbor(current, direction):
+    """沿指定方向返回下一个逻辑显示屏，到达边界时返回 None。"""
     screens = ordered_displays(current.virtualSiblings())
     for index, screen in enumerate(screens):
         if screen.geometry() == current.geometry():
@@ -27,7 +29,7 @@ def display_neighbor(current, direction):
 
 
 def display_distance(current, target):
-    """Signed number of crossings on one virtual desktop, including mirrored displays."""
+    """计算虚拟桌面上的有符号跨屏距离，并将镜像屏视作同一位置。"""
     if current == target:
         return 0
     siblings = current.virtualSiblings()

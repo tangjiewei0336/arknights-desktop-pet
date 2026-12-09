@@ -25,30 +25,37 @@ class Network(QObject):
     fileStatusRequested = Signal(str)
 
     def __init__(self):
+        """为网络测试替身创建临时传输身份和设备路由表。"""
         super().__init__()
         self.file_identity = FileIdentity()
         self.identity = self.file_identity.id
         self.peers = {}
 
     def file_devices(self):
+        """返回模拟发现表中已注册的文件设备。"""
         return self.peers
 
     def local(self, address):
+        """将环回地址视为该测试隔离网络的唯一局域网范围。"""
         return address.isLoopback()
 
     def request_file_pull(self, peer, key):
+        """将反向连接提示直接转交给配对测试端。"""
         self.other.filePull.emit(self.identity, key)
 
     def request_file_status(self, peer):
+        """将文件状态提示直接转交给配对测试端。"""
         self.other.fileStatusRequested.emit(self.identity)
 
 
 class FileTransferTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        """创建供传输工作线程回调使用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        """在环回接口启动两个带独立证书的传输端，并记录任务信号。"""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
@@ -71,6 +78,7 @@ class FileTransferTest(unittest.TestCase):
         self.tx.failed.connect(lambda *args: self.errors.append(args))
 
     def until(self, condition, seconds=8):
+        """处理 Qt 事件并等待给定传输条件，超时附上已有错误与邀请。"""
         deadline = time.monotonic()+seconds
         while not condition():
             self.app.processEvents()
@@ -79,6 +87,7 @@ class FileTransferTest(unittest.TestCase):
             time.sleep(.002)
 
     def send(self, paths):
+        """提交测试文件，验证完成发布前先收到清单并显式接受。"""
         key = self.tx.send(self.right.identity, paths)
         self.until(lambda: self.offers)
         self.assertEqual(self.offers[0][0], key)
@@ -87,6 +96,7 @@ class FileTransferTest(unittest.TestCase):
         return key
 
     def test_multi_file_same_name_existing_and_empty(self):
+        """验证同一批次支持同名文件、目标目录重名和零字节文件。"""
         inputs = []
         for i, value in enumerate((b"spark", b"")):
             directory = self.folder / str(i)
@@ -101,6 +111,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertFalse(self.errors)
 
     def test_progress_is_rate_limited_across_file_boundaries(self):
+        """验证跨文件的进度更新仍遵守同一批次的限流。"""
         inputs = []
         for i in range(64):
             path = self.folder / str(i)
@@ -120,6 +131,7 @@ class FileTransferTest(unittest.TestCase):
             self.assertLessEqual(len(events), 2 + int(elapsed / .12))
 
     def test_size_limit_and_decline(self):
+        """验证超限文件被拒绝，并可拒绝收到的有效清单。"""
         p = self.folder / "limit"
         with p.open("wb") as f:
             f.truncate(ft.MAX_FILE_SIZE+1)
@@ -134,6 +146,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertFalse(self.sent)
 
     def test_download_volume_without_hard_links_and_existing_destination(self):
+        """验证目标卷不支持硬链接时仍可安全保存，已有文件不会被覆盖。"""
         incoming = self.folder / "文件.txt"
         incoming.write_text("第二份", encoding="utf-8")
         self.shelf.mkdir()
@@ -148,6 +161,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertNotEqual(self.saved[0][0].name, incoming.name)
 
     def test_selected_id_must_match_certificate_before_upload(self):
+        """验证选定设备与实际证书不匹配时会在发送文件清单前失败。"""
         p = self.folder / "note.txt"
         p.write_text("note", encoding="utf-8")
         hashing = threading.Event()
@@ -155,6 +169,7 @@ class FileTransferTest(unittest.TestCase):
         digest = ft._digest
 
         def delayed_digest(path, job):
+            """暂停文件摘要计算，以便在连接前更换接收端证书。"""
             hashing.set()
             if not resume.wait(5):
                 raise TimeoutError()
@@ -174,6 +189,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertFalse(self.rx.jobs)
 
     def test_reconnect_requires_original_certificate_private_key(self):
+        """验证重连时对端仍需持有原设备证书对应的私钥。"""
         p = self.folder / "note.txt"
         p.write_text("note", encoding="utf-8")
         key = self.tx.send(self.right.identity, [p])
@@ -189,6 +205,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertEqual(len(self.offers), 1)
 
     def test_missing_grant_blocks_manifest_and_reverse_request(self):
+        """验证设备无授权时不能提交文件清单或发起反向拉取。"""
         path = self.folder / "private.txt"
         path.write_bytes(b"local only")
         self.left_trust.clear()
@@ -207,6 +224,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertFalse(self.offers or self.rx.jobs or self.shelf.exists())
 
     def test_reverse_connection(self):
+        """验证直接连接失败后可由接收端发起反向传输。"""
         # The advertised incoming port is unreachable on just the receiver side.
         self.left.peers[self.right.identity].file_port = 1
         p = self.folder / "reverse"
@@ -216,6 +234,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertEqual(self.saved[0][0].read_bytes(), p.read_bytes())
 
     def test_reverse_connection_checks_recipient_client_certificate(self):
+        """验证反向连接中的接收方也必须出示匹配的客户端证书。"""
         self.left.peers[self.right.identity].file_port = 1
         self.right.file_identity._chain = FileIdentity()._chain
         p = self.folder / "reverse.txt"
@@ -227,6 +246,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertFalse(self.saved or self.offers)
 
     def test_socket_break_resumes_exact_offset_and_lost_final_ack_is_idempotent(self):
+        """验证断线后按精确字节偏移恢复，并在回执丢失后避免重复保存。"""
         p = self.folder / "音乐.bin"
         p.write_bytes(os.urandom(ft.CHUNK*9+431))
         records = []
@@ -234,6 +254,7 @@ class FileTransferTest(unittest.TestCase):
         real_send = ft._send
         original_recv = ft._recv
         def cut_ack(sock, msg):
+            """记录续传偏移并模拟第一份接收完成回执丢失。"""
             if msg.get("type") == "next":
                 records.append(msg["offset"])
             if msg == {"type": "received"} and not lost_ack.is_set():
@@ -241,6 +262,7 @@ class FileTransferTest(unittest.TestCase):
                 raise ConnectionResetError("lose first receipt")
             return real_send(sock, msg)
         def cut_body(sock, maximum=ft.MAX_HEADER):
+            """在第一次发送一部分正文后模拟套接字中断。"""
             msg = original_recv(sock, maximum)
             if msg.get("type") == "next" and records == [0]:
                 data = p.read_bytes()[:ft.CHUNK+391]
@@ -259,6 +281,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(self.saved[0][0].read_bytes()).digest(), hashlib.sha256(p.read_bytes()).digest())
 
     def test_checksum_mismatch_never_publishes(self):
+        """验证内容摘要不符时暂存的数据不会发布到接收目录。"""
         good = self.folder / "complete"
         good.write_bytes(b"good")
         p = self.folder / "changed"
@@ -279,6 +302,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertEqual(unrelated.read_bytes(), b"partial")
 
     def test_hidden_files_keep_their_original_names_after_transfer(self):
+        """验证以点开头的普通文件能按原名接收。"""
         paths = [self.folder / name for name in (".env", ".gitignore", ".env.local")]
         for path in paths:
             path.write_bytes(path.name.encode())
@@ -287,6 +311,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertEqual(self.saved[0], [self.shelf / p.name for p in paths])
 
     def test_cancel_during_confirmation_closes_both_jobs(self):
+        """验证在接收确认阶段取消会关闭两端任务。"""
         p = self.folder / "cancel"
         p.write_text("test", encoding="utf-8")
         key = self.tx.send(self.right.identity, [p])
@@ -304,6 +329,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertFalse(self.sent)
 
     def test_status_check_without_verified_connection_preserves_offer(self):
+        """验证未认证的状态查询无法撤回已有接收邀请。"""
         path = self.folder / "待确认.txt"
         path.touch()
         key = self.tx.send(self.right.identity, [path])
@@ -317,6 +343,7 @@ class FileTransferTest(unittest.TestCase):
         self.rx.reject(key)
 
     def test_reverse_cancel_checks_status_over_tls_before_closing_offer(self):
+        """验证反向取消必须经 TLS 查询确认后才会关闭邀请。"""
         self.left.peers[self.right.identity].file_port = 1
         p = self.folder / "reverse-cancel"
         p.touch()
@@ -329,11 +356,13 @@ class FileTransferTest(unittest.TestCase):
         self.assertFalse(self.shelf.exists())
 
     def test_cancel_after_consent_removes_receivers_staged_files(self):
+        """验证接受传输后再取消会清理接收端的暂存文件。"""
         p = self.folder / "途中.bin"
         p.write_bytes(os.urandom(ft.CHUNK))
         staged, resume = threading.Event(), threading.Event()
         real_send = ft._send
         def pause_at_first_part(sock, msg):
+            """暂停首个文件的续传应答，使测试能在收到数据之前取消。"""
             if msg.get("type") == "next":
                 staged.set()
                 resume.wait(8)
@@ -350,6 +379,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertFalse((self.shelf / p.name).exists())
 
     def test_status_hint_can_travel_over_udp_or_an_existing_visit_link(self):
+        """验证文件状态提示可经发现数据报或已有串门连接送达。"""
         peers = [Roaming("甲"), Roaming("乙")]
         for peer in peers:
             peer.local_networks = lambda: []
@@ -371,12 +401,14 @@ class FileTransferTest(unittest.TestCase):
         self.assertEqual(observed, [sender.identity, sender.identity])
 
     def test_new_batch_after_restart_uses_partial_only_after_consent(self):
+        """验证服务重启后新批次仅在获得接收确认后才复用旧的暂存数据。"""
         p = self.folder / "resume"
         data = os.urandom(ft.CHUNK*3)
         p.write_bytes(data)
         prefix = 123456
         real_recv = ft._recv
         def interrupt(sock, maximum=ft.MAX_HEADER):
+            """写入指定长度的文件前缀后模拟连接断开，留下待续传数据。"""
             msg = real_recv(sock, maximum)
             if msg.get("type") == "next":
                 sock.sendall(data[:prefix])
@@ -394,6 +426,7 @@ class FileTransferTest(unittest.TestCase):
         offsets = []
         real_send = ft._send
         def observe(sock, msg):
+            """记录接收端发送的续传偏移，再继续发送控制帧。"""
             if msg.get("type") == "next":
                 offsets.append(msg["offset"])
             return real_send(sock, msg)
@@ -408,6 +441,7 @@ class FileTransferTest(unittest.TestCase):
         self.assertEqual(self.saved[0][0].read_bytes(), data)
 
     def test_names_are_cross_platform_and_never_paths(self):
+        """验证网络文件名兼容平台规则，且不能解析为目录路径。"""
         for unsafe in (".", "..", "../escape", "C:\\escape", "LPT2.txt", "NUL", "AUX .txt",
                        ".deskpet-partials", ".DESKPET-PARTIALS ", "inval\n"):
             self.assertNotEqual(ft.safe_name(unsafe), unsafe)

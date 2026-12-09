@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 @lru_cache(maxsize=1)
 def _cocoa_window_api():
+    """绑定附加及移除原生子窗口所需的 Cocoa 消息接口。"""
     objc = ct.CDLL("/usr/lib/libobjc.A.dylib")
     pointer = ct.c_void_p
     objc.sel_registerName.argtypes = [ct.c_char_p]
@@ -23,6 +24,7 @@ def _cocoa_window_api():
 
 
 def _set_cocoa_parent(overlay, passenger=None):
+    """将手臂覆盖层挂到乘员的 Cocoa 窗口上，省略乘员时解除挂接。"""
     # Cocoa's native child relation keeps a non-key tool panel above its owner
     # when the window server changes the ordering of newly registered windows.
     selectors, get, add, remove = _cocoa_window_api()
@@ -39,6 +41,7 @@ def _set_cocoa_parent(overlay, passenger=None):
 
 class ContactOverlay(QWidget):
     def __init__(self):
+        """创建透明且允许鼠标穿透的双人接触覆盖层。"""
         super().__init__(None)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -49,7 +52,7 @@ class ContactOverlay(QWidget):
         self.target_screen = None
 
     def refresh(self, carrier, passenger, side):
-        """Paint after both pets have redrawn and the passenger is in front."""
+        """在双方完成重绘后按最新位置绘制载体手臂，使其遮挡前景乘员。"""
         if not carrier.isVisible() or not passenger.isVisible():
             self.hide()
             return
@@ -109,11 +112,13 @@ class ContactOverlay(QWidget):
         self.update()
 
     def hideEvent(self, event):
+        """隐藏覆盖层时解除 Cocoa 窗口的父子关系。"""
         if self.windowHandle() is not None and QApplication.platformName() == "cocoa":
             _set_cocoa_parent(self)
         super().hideEvent(event)
 
     def paintEvent(self, event):
+        """用已合成的手臂画面替换覆盖层当前像素。"""
         painter = QPainter(self)
         painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.drawImage(0, 0, self.frame)

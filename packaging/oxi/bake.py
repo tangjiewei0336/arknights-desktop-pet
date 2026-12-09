@@ -9,6 +9,7 @@ WIDTH, HEIGHT = 192, 72
 
 
 def fireball(frame, particles, vertices, faces):
+    """将火球网格和粒子绘制成一帧带柔光的透明画面。"""
     phase = frame*math.tau/16
     hot = Image.new("RGBA", (WIDTH, HEIGHT))
     draw = ImageDraw.Draw(hot)
@@ -63,6 +64,7 @@ def fireball(frame, particles, vertices, faces):
 
 
 def bake():
+    """读取火球网格并逐帧烘焙，保存塔露拉火雨使用的贴图图集。"""
     vertices, faces = [], []
     for line in (SOURCE/"mesh_sphere_054.obj").read_text().splitlines():
         fields = line.split()

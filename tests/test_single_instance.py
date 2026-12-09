@@ -9,6 +9,7 @@ from deskpet.desktop.single_instance import acquire_instance
 
 class SingleInstanceTest(unittest.TestCase):
     def test_live_process_excludes_another_and_crash_releases_lock(self):
+        """验证运行中的桌宠阻止第二个实例，进程退出后锁可再次取得。"""
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)

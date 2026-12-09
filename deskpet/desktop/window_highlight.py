@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QWidget
 
 class WindowHighlight(QWidget):
     def __init__(self, parent, flags):
+        """创建不接收输入的窗沿高亮层，并设置淡入淡出动画。"""
         super().__init__(parent, flags | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
                          | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -26,7 +27,7 @@ class WindowHighlight(QWidget):
         self.fade.valueChanged.connect(lambda value: self.update())
 
     def set_target(self, seat, screen, strength):
-        """The seat and screen use Qt's global logical desktop coordinates."""
+        """根据 Qt 全局逻辑坐标定位高亮窗沿，并更新显示强度。"""
         left, right = math.ceil(seat.edge_left), math.floor(seat.edge_right)
         y = round(seat.point.y())
         rect = QRect(left, y-8, right-left+1, 17).intersected(screen.geometry())
@@ -47,11 +48,13 @@ class WindowHighlight(QWidget):
         self.update()
 
     def clear(self):
+        """停止高亮过渡，清空目标窗沿并隐藏覆盖层。"""
         self.target = None
         self.fade.stop()
         self.hide()
 
     def paintEvent(self, event):
+        """用渐变柔光描绘可坐窗体的上边缘。"""
         painter = QPainter(self)
         glow = QLinearGradient(0., 0., 0., self.height())
         for offset, color in ((0., (96, 186, 238, 0)), (.29, (96, 186, 238, 28)),

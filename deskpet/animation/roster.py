@@ -55,10 +55,12 @@ class Character:
 
     @property
     def hand_sides(self):
+        """返回角色实际可用的手臂侧别。"""
         return (0,) if self.left and self.left[0] == self.right[0] else (0, 1)
 
 
 def limb(side, wrist="Hand", palm="Hand", shoe="Foot", thigh="Leg", shin="Calf"):
+    """根据方向与骨骼后缀构造角色手脚所需的骨骼名称。"""
     return tuple(f"F_{side}_{name}" for name in (wrist, palm, shoe, thigh, shin))
 
 

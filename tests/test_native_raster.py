@@ -8,6 +8,7 @@ from deskpet.animation.roster import ROSTER
 
 class NativeRasterTest(unittest.TestCase):
     def test_translucent_hair_over_opaque_head(self):
+        """验证半透明头发叠在不透明头部时的混合与输出颜色。"""
         rig = Rig()
         self.addCleanup(rig.close)
         rig.api.model_step(rig.handle, .1, 0, 0, 0, 0, 0, 0, 0, None, 0, 0, 0, 0)
@@ -16,6 +17,7 @@ class NativeRasterTest(unittest.TestCase):
         hair = ("F_Front_Hair_A", bytes((91, 32, 87, 103)))
 
         def render(*layers):
+            """按提供的图层顺序渲染最小测试骨骼并取样像素。"""
             texture = bytearray(4 * rig.width * rig.height)
             for name, rgba in layers:
                 region = re.search(r"^" + name + r"\n  rotate: (\w+)\s+xy: (\d+), (\d+)\s+size: (\d+), (\d+)",

@@ -16,10 +16,12 @@ PICKUP_LIFT = .26
 
 class PickupReceipt(ActionReceipt):
     def __init__(self, courier, actor, packet):
+        """记录拾取动作所跟踪的文件和执行角色。"""
         super().__init__(packet, actor=actor)
         self.courier = courier
 
     def current_status(self):
+        """根据待拾取文件与角色手中的文件判断动作完成、运行或中断状态。"""
         # The same packet can disappear through pickup or through cancellation.
         if self.status == "running" and self.action is not self.courier.fallen_packets.get(self.actor):
             self.status = "completed" if self.action.picked_up else "interrupted"
@@ -31,6 +33,7 @@ class Pickup(PolicyAction):
 
     @classmethod
     def prepare(cls, desktop, node, actor, target):
+        """确认可拾取的地面文件并返回启动拾取的操作。"""
         courier = desktop.files
         packet = courier.fallen_packets.get(actor)
         if actor.mode != "walk" or packet is None:
@@ -39,6 +42,7 @@ class Pickup(PolicyAction):
 
     @staticmethod
     def advance(courier, pet, dt, area):
+        """让角色走近地上的文件，进入够取范围后开始拾取。"""
         packet = courier.fallen_packets.get(pet)
         if packet is None:
             return False
@@ -80,6 +84,7 @@ class Pickup(PolicyAction):
 
 
 def _step_pickup(courier, pet, packet, dt, floor):
+    """逐帧下蹲、伸手并抬起文件，完成后回到持文件状态。"""
     bending = packet.reach_time > 0.
     bend = ease(min(1., packet.reach_time/PICKUP_REACH))
     lift = ease(min(1., packet.lift_time/PICKUP_LIFT))
@@ -125,6 +130,7 @@ def _step_pickup(courier, pet, packet, dt, floor):
 
 
 def _adjust_pickup_distance(pet, side, target, dt):
+    """按手臂可达距离微调脚下站位，让角色能够够到文件。"""
     shoulder = world_anchor(pet, "shoulder", side)
     palm = world_anchor(pet, "hand", side)
     span = math.hypot(palm.x()-shoulder.x(), palm.y()-shoulder.y())

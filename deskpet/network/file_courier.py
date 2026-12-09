@@ -44,6 +44,7 @@ class FileCourier(QObject):
     saveFinished = Signal(object, object, str)
 
     def __init__(self, desk):
+        """初始化文件暂存、传送门投递和互信管理，并连接后端的 Qt 信号。"""
         super().__init__(desk.home)
         self.desk, self.net = desk, desk.net
         self.save_pool = QThreadPool(self)
@@ -82,14 +83,17 @@ class FileCourier(QObject):
 
     @property
     def downloads(self):
+        """返回系统下载目录，缺少系统配置时使用用户目录下的 Downloads。"""
         downloads = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
         return Path(downloads or Path.home() / "Downloads")
 
     @property
     def directory(self):
+        """返回接收文件使用的专属下载子目录。"""
         return self.downloads / "明日方舟桌宠"
 
     def start(self, address):
+        """开启接收服务并发布文件端口，失败时显示相应提示。"""
         try:
             self.net.file_port = self.transport.start(address)
             self.desk.settings.setValue("lan/lastFileIdentity", self.net.identity)
@@ -99,9 +103,11 @@ class FileCourier(QObject):
 
     @staticmethod
     def tip(message):
+        """在鼠标旁显示文件操作提示。"""
         QToolTip.showText(QCursor.pos(), message)
 
     def new_parcel(self, pet, paths=()):
+        """创建一项文件批次和对应浮条，绑定点击、拖出、取消与保存操作。"""
         item = Parcel(pet, tuple(paths), FileShelf())
         self.parcels.append(item)
         item.shelf.clicked.connect(lambda: self.activate(item))
@@ -116,6 +122,7 @@ class FileCourier(QObject):
         return item
 
     def drop(self, pet, paths):
+        """检查拖入的普通文件、数量和大小，接收后把文件交给指定桌宠。"""
         try:
             paths = tuple(dict.fromkeys(Path(path).absolute() for path in paths))
             if not 0 < len(paths) <= MAX_FILES:
@@ -139,6 +146,7 @@ class FileCourier(QObject):
         return True
 
     def update_hand(self, pet):
+        """根据暂存文件、拖出操作与掉落物状态更新角色的持物姿态。"""
         attached = [item for item in self.parcels if item.pet is pet and item.landing_screen is None and item.paths]
         packet = self.fallen_packets.get(pet)
         if packet and ((packet.clipboard and attached) or (not packet.clipboard and not attached)):
@@ -146,6 +154,7 @@ class FileCourier(QObject):
         pet.carry_files(pet not in self.fallen_packets and any(not item.shelf.dragging for item in attached))
 
     def drop_from_hand(self, pet):
+        """将角色手中的文件或内置剪贴板放入独立窗体并开始下落。"""
         if pet in self.fallen_packets:
             return
         clipboard = self.parcel_in_hand(pet) is None
@@ -162,6 +171,7 @@ class FileCourier(QObject):
         self.update_hand(pet)
 
     def clear_fallen_packet(self, pet):
+        """移除角色的掉落物，恢复其骨骼上的剪贴板显示状态。"""
         packet = self.fallen_packets.pop(pet, None)
         if packet is not None:
             pet.rig.clipboard_dropped = False
@@ -171,9 +181,11 @@ class FileCourier(QObject):
             self.position_timer.stop()
 
     def recover_packet(self, pet, dt, area):
+        """推进角色接近并拾取地上文件的动作，返回本帧是否被动作接管。"""
         return Pickup.advance(self, pet, dt, area)
 
     def refresh(self, item):
+        """根据批次的收发状态更新浮条内容、进度和角色持物姿态。"""
         state = item.state
         caption, hint, fraction, cancellable = "", "", None, False
         can_resume = False
@@ -206,6 +218,7 @@ class FileCourier(QObject):
         self.update_hand(item.pet)
 
     def position(self):
+        """更新所有文件浮条与掉落物的位置，并派发已传完的投递。"""
         if any(item.state == "dispatch" for item in self.parcels):
             self.dispatch_pending()
         above = {}
@@ -272,25 +285,30 @@ class FileCourier(QObject):
 
     @staticmethod
     def delivery_screen(item):
+        """返回接收进度或传送门所在的屏幕，拔除后选择可用屏幕。"""
         if item.landing_screen not in QApplication.screens():
             item.landing_screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         return item.landing_screen
 
     def trusted_devices(self):
+        """返回当前在线且具备有效互信的文件传输设备。"""
         return {peer: info for peer, info in self.net.file_devices().items() if self.trust.get(peer)}
 
     def expire_trust(self):
+        """检查已显示的设备及进行中的任务是否仍有有效授权。"""
         if any(not self.trust.get(peer) for peer in self.eligible) or any(
                 not job.committed and not self.trust.get(job.peer) for job in self.transport.jobs.values()):
             self.check_authorizations()
 
     def check_authorizations(self):
+        """取消失去互信授权的未提交任务，并刷新设备和浮条。"""
         for job in tuple(self.transport.jobs.values()):
             if not job.committed and not self.trust.get(job.peer):
                 self.transport.cancel(job.key)
         self.devices_changed()
 
     def devices_changed(self):
+        """同步可发送目标的变化，并刷新打开的选择器和待发送文件。"""
         self.eligible = set(self.trusted_devices())
         for item in tuple(self.parcels):
             if item.picker is not None:
@@ -299,10 +317,12 @@ class FileCourier(QObject):
                 self.refresh(item)
 
     def devices(self):
+        """构造附带角色与地址的互信目标列表，供设备选择器显示。"""
         return sorted(((key, p.name, p.role, p.address.toString().removeprefix("::ffff:"))
                        for key, p in self.trusted_devices().items()), key=lambda d: (d[1].casefold(), d[3], d[0]))
 
     def activate(self, item):
+        """按浮条状态处理点击，发起选择、取消传输或提示文件的取走方式。"""
         if item not in self.parcels:
             return
         if item.state == "draft" and not item.saving:
@@ -313,6 +333,7 @@ class FileCourier(QObject):
             self.tip("按住手中的文件或头顶文件图标，拖到要保存的位置")
 
     def resume(self, item):
+        """恢复仍获授权的暂停发送任务，并为投递保留本机角色。"""
         if item not in self.parcels or item.state != "retry" or item.saving:
             return
         if item.peer not in self.trusted_devices():
@@ -324,6 +345,7 @@ class FileCourier(QObject):
         self.transport.retry(item.job)
 
     def choose(self, item):
+        """在只有一台互信设备时直接发送，否则显示选择器或说明互信入口。"""
         if item.local_only:
             self.tip("按住手中的文件或头顶文件名，拖到要保存的位置")
             return
@@ -337,6 +359,7 @@ class FileCourier(QObject):
         self.show_picker(item)
 
     def show_picker(self, item):
+        """为有效的待发文件展示设备选择器，复用已打开的对话框。"""
         if item not in self.parcels or item.state != "draft" or item.saving or item.local_only:
             return
         if item.picker is None:
@@ -345,6 +368,7 @@ class FileCourier(QObject):
             item.picker = dialog
             dialog.chosen.connect(lambda key: self.send(item, key))
             def closed():
+                """在设备选择器关闭后清除该批次保存的弹窗引用。"""
                 item.picker = None
                 dialog.deleteLater()
             dialog.finished.connect(closed)
@@ -352,6 +376,7 @@ class FileCourier(QObject):
 
     @staticmethod
     def show_dialog(dialog, pet):
+        """将对话框摆放在角色附近的可用屏幕范围内并激活。"""
         dialog.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         if pet.isVisible():
             dialog.adjustSize()
@@ -365,6 +390,7 @@ class FileCourier(QObject):
         dialog.activateWindow()
 
     def send(self, item, key):
+        """将文件交给传输后端，记录目标、任务标识和发送初始进度。"""
         if item not in self.parcels or item.state != "draft" or item.local_only:
             return
         peer = self.net.file_devices().get(key)
@@ -383,9 +409,11 @@ class FileCourier(QObject):
         self.refresh(item)
 
     def sender_busy(self):
+        """判断是否还有正在发送或等待角色投递的批次。"""
         return any(item.state in ("sending", "dispatch") for item in self.parcels)
 
     def reserve_sender(self, item):
+        """中止普通串门，为发送占用角色，有需要时将文件交给本机角色。"""
         # A wall visit can already be waiting for 'ready' when the user clicks Send.
         visit = self.net.pending or self.net.active
         if visit and not visit.offer.get("delivery"):
@@ -395,6 +423,7 @@ class FileCourier(QObject):
             self.update_hand(source)
 
     def offer(self, job, peer_id, files):
+        """为已互信的接收批次建立独立浮条，并自动接受到接收目录。"""
         peer = self.trusted_devices().get(peer_id)
         if not peer:
             self.transport.reject(job)
@@ -408,38 +437,45 @@ class FileCourier(QObject):
         self.transport.accept(job, self.directory)
 
     def show_invitation(self, request):
+        """展示来自在线设备的互信申请，并将用户决定交给配对后端。"""
         dialog = PairInvitation(self.net.name, self.net.identity, request)
         self.invitation = dialog
         dialog.finished.connect(lambda result: self.pairing.answer(request, bool(result)))
         self.show_dialog(dialog, self.desk.home)
 
     def dismiss_invitation(self, request):
+        """撤下对应的互信确认弹窗。"""
         if self.invitation:
             dialog, self.invitation = self.invitation, None
             dialog.close()
             dialog.deleteLater()
 
     def add_trust_menu(self, menu):
+        """在设置菜单中注册文件传输信任的管理入口。"""
         menu.addAction("文件传输信任…", self.show_trust_list)
 
     def show_trust_list(self):
+        """打开或激活信任管理窗口。"""
         if self.trust_dialog is None:
             dialog = TrustList(self.trust, self.net, self.pairing)
             dialog.changed.connect(self.check_authorizations)
             self.trust_dialog = dialog
             def closed():
+                """清空信任管理器对已关闭窗口的引用。"""
                 self.trust_dialog = None
                 dialog.deleteLater()
             dialog.finished.connect(closed)
         self.show_dialog(self.trust_dialog, self.desk.home)
 
     def started(self, job, peer, outgoing):
+        """收到接收任务启动信号时，将对应浮条切换到接收状态。"""
         item = self.jobs.get(job)
         if item and not outgoing:
             item.state = "receiving"
             self.refresh(item)
 
     def progress(self, job, done, total):
+        """按已传与总字节数更新批次进度和相关浮条。"""
         item = self.jobs.get(job)
         if item and item.state in ("sending", "receiving"):
             item.fraction = done/total if total else 0.
@@ -449,6 +485,7 @@ class FileCourier(QObject):
             item.shelf.update()
 
     def failed(self, job, reason, retryable):
+        """按失败能否恢复及本地文件是否存在，将浮条暂停、恢复为草稿或移除。"""
         item = self.jobs.get(job)
         if not item:
             return
@@ -464,10 +501,12 @@ class FileCourier(QObject):
         self.tip(reason)
 
     def cancel(self, item):
+        """取消该文件批次当前关联的网络任务。"""
         if item.job:
             self.transport.cancel(item.job)
 
     def finished(self, job, paths):
+        """续期有效互信，并处理已接收的文件或排队派发发送方角色。"""
         item = self.jobs.get(job)
         if not item:
             return
@@ -488,6 +527,7 @@ class FileCourier(QObject):
         self.dispatch_pending()
 
     def dispatch_pending(self):
+        """处理待投递批次，在目标可达且角色有空闲时开启传送门串门。"""
         # A pet can deliver several bundles on one visit and queue another destination.
         home = self.desk.home
         for item in tuple(self.parcels):
@@ -510,16 +550,19 @@ class FileCourier(QObject):
                 return
 
     def accept_delivery(self, peer, job):
+        """判断指定设备的投递是否与本机正在接收或已接收的批次匹配。"""
         item = self.jobs.get(job)
         return bool(item and item.peer == peer and item.state in ("receiving", "received"))
 
     def visit_failed(self, job):
+        """在文件已经传完而角色无法到访时保留远端文件并移除本机待投递浮条。"""
         item = self.jobs.get(job)
         if item and item.state == "dispatch":
             self.tip("文件已送达，对方可从文件架取走")
             self.remove(item)
 
     def arrival(self, job, link, guest):
+        """将该来源已接收的文件交给到访角色，返回投递落地所在的屏幕。"""
         if not self.accept_delivery(link.peer, job):
             return None
         screen = self.delivery_screen(self.jobs[job])
@@ -532,11 +575,13 @@ class FileCourier(QObject):
         return screen
 
     def sender_left(self, job):
+        """在发送方角色成功出发后移除对应的本机投递浮条。"""
         item = self.jobs.get(job)
         if item and item.state == "dispatch":
             self.remove(item)
 
     def guest_left(self, guest):
+        """清理离开的访客所掉落的物件，并把其文件浮条交回本机角色。"""
         self.clear_fallen_packet(guest)
         for item in self.parcels:
             if item.pet is guest:
@@ -547,16 +592,19 @@ class FileCourier(QObject):
         self.update_hand(guest)
 
     def parcel_in_hand(self, pet):
+        """找到角色此时拿着的一个可取走的文件批次。"""
         if pet in self.fallen_packets:
             return None
         return next((p for p in self.parcels if p.pet is pet and p.landing_screen is None and p.paths and not p.shelf.dragging), None)
 
     def take_from_hand(self, pet):
+        """从角色手中的文件批次启动系统拖放。"""
         item = self.parcel_in_hand(pet)
         if item:
             item.shelf.start_drag()
 
     def save_to_downloads(self, item):
+        """将文件保存到下载目录，已在接收目录的文件可直接取走。"""
         if item not in self.parcels or not item.paths or item.saving:
             return
         # Completed incoming files are already in Downloads/明日方舟桌宠.
@@ -574,6 +622,7 @@ class FileCourier(QObject):
         self.refresh(item)
 
         def copy():
+            """在后台复制到暂存目录并安全发布同名文件的副本，再通知界面结果。"""
             error = ""
             try:
                 directory.mkdir(parents=True, exist_ok=True)
@@ -606,6 +655,7 @@ class FileCourier(QObject):
 
     @Slot(object, object, str)
     def saved(self, item, saved, error):
+        """根据保存结果更新对应浮条，报告保存路径或失败原因。"""
         item.saving, item.saved = False, saved
         if error:
             if item in self.parcels:
@@ -616,10 +666,12 @@ class FileCourier(QObject):
             self.tip(f"文件已保存在 {self.downloads}")
 
     def over_shelf(self, pet, point):
+        """判断桌面坐标是否落在该角色某个可见文件浮条的命中区域。"""
         return any(item.pet is pet and item.shelf.isVisible() and item.shelf.mask().contains(item.shelf.mapFromGlobal(point))
                    for item in self.parcels)
 
     def take(self, item):
+        """结束用户已经取走或丢弃的文件批次，必要时让送件角色返回。"""
         if item not in self.parcels:
             return
         if item.state in ("sending", "receiving", "retry", "waiting"):
@@ -630,6 +682,7 @@ class FileCourier(QObject):
             self.desk.return_courier(guest, link)
 
     def remove(self, item):
+        """从管理列表移除一项暂存文件及其界面和任务引用。"""
         if item not in self.parcels:
             return
         self.parcels.remove(item)
@@ -642,6 +695,7 @@ class FileCourier(QObject):
             self.position_timer.stop()
 
     def stop_network(self):
+        """停止互信申请、过期检查及网络传输，关闭相关设备选择器。"""
         self.pairing.cancel()
         self.trust_timer.stop()
         self.transport.stop()
@@ -650,6 +704,7 @@ class FileCourier(QObject):
                 item.picker.reject()
 
     def close(self):
+        """关闭文件与互信功能，回收暂存浮条和掉落物窗体。"""
         if self.trust_dialog:
             self.trust_dialog.close()
         self.stop_network()

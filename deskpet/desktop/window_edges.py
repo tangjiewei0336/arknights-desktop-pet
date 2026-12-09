@@ -24,6 +24,7 @@ class _MacWindow(ct.Structure):
 
 @lru_cache(maxsize=1)
 def _mac_reader():
+    """绑定原生的 macOS 窗口列表读取接口。"""
     from deskpet.animation.rig import library_path
     read = ct.CDLL(str(library_path())).pet_visible_windows
     read.argtypes = [ct.POINTER(_MacWindow), ct.c_int]
@@ -32,6 +33,7 @@ def _mac_reader():
 
 
 def _mac_windows():
+    """读取 macOS 的原生可见窗口及其可坐判定。"""
     read = _mac_reader()
     buffer = (_MacWindow * 128)()
     count = read(buffer, len(buffer))
@@ -43,6 +45,7 @@ def _mac_windows():
 
 
 def _windows_windows():
+    """枚举 Windows 上可以作为窗沿候选的窗口。"""
     from ctypes import wintypes as wt
     user = ct.windll.user32
     dwm = ct.windll.dwmapi
@@ -62,6 +65,7 @@ def _windows_windows():
 
     @proc
     def visit(handle, unused):
+        """收集符合可见性、窗口样式和进程过滤条件的 Win32 窗口。"""
         if not user.IsWindowVisible(handle) or user.IsIconic(handle):
             return True
         user.GetWindowThreadProcessId(handle, ct.byref(pid))
@@ -92,6 +96,7 @@ def _windows_windows():
 
 @lru_cache(maxsize=1)
 def _x11_connection():
+    """打开 X11 连接并准备枚举窗口所需的 EWMH 属性。"""
     from Xlib.display import Display
     display = Display()
     names = ("_NET_CLIENT_LIST_STACKING", "_NET_CURRENT_DESKTOP", "_NET_WM_DESKTOP",
@@ -102,12 +107,14 @@ def _x11_connection():
 
 
 def _x11_windows():
+    """按堆叠顺序读取 X11 或 XWayland 暴露的应用窗体。"""
     from Xlib import X, error
     try:
         display, atoms = _x11_connection()
         root = display.screen().root
 
         def prop(window, name):
+            """读取窗口的 32 位 X11 属性，缺失时返回空序列。"""
             item = window.get_full_property(atoms[name], X.AnyPropertyType)
             return item.value if item and item.format == 32 else ()
 
@@ -160,12 +167,14 @@ def _x11_windows():
 class _WindowCache:
     """Share background queries while dragging; recheck the desktop on release."""
     def __init__(self):
+        """初始化窗口列表缓存、刷新时钟和线程同步状态。"""
         self.condition = Condition()
         self.busy = False
         self.at = -float("inf")
         self.windows = []
 
     def get(self, reader, wait):
+        """返回缓存的窗口列表，并按调用方要求后台刷新或限时等待。"""
         with self.condition:
             if not self.busy and (wait or time.monotonic() - self.at >= .075):
                 self.busy = True
@@ -175,6 +184,7 @@ class _WindowCache:
             return self.windows if time.monotonic() - self.at < .6 else []
 
     def _refresh(self, reader):
+        """在工作线程读取窗口列表，更新共享缓存并唤醒等待读取的调用方。"""
         windows = []
         try:
             windows = reader()
@@ -190,7 +200,7 @@ _cache = _WindowCache()
 
 
 def _on_screen(windows, displays, target):
-    """Qt scales sizes around each display's native origin on Windows and X11."""
+    """依据显示屏原点和 Qt 缩放比例把原生窗口矩形转换为逻辑坐标。"""
     result = []
     for window in windows:
         rect = window.rect
@@ -203,6 +213,7 @@ def _on_screen(windows, displays, target):
             # Prefer the screen showing most of the real top edge. A window
             # crossing a stacked display keeps its original (unclipped) top.
             def overlap(item):
+                """按窗沿所在屏幕的覆盖宽度与交叠面积为候选显示屏评分。"""
                 bounds = item[1]
                 common = bounds.intersected(rect)
                 return (int(bounds.top() <= rect.top() <= bounds.bottom()) * common.width(),
@@ -221,11 +232,10 @@ def _on_screen(windows, displays, target):
 
 
 def visible_windows(wait=False, screen=None):
-    """Read front-to-back window frames, keeping their full, real top edge.
+    """按从前到后的顺序读取可见窗口，并保留完整的真实窗沿。
 
-    Pass the seat's QScreen for consistent coordinates on mixed-scale monitors.
-    The first asynchronous call may be empty. Explicit interactions can request
-    a bounded wait. Pure Wayland clients are not exposed through XWayland.
+    混合缩放环境下可传入目标 QScreen 对齐逻辑坐标。初次异步读取可能为空，
+    显式交互可用 wait 请求限时等待。XWayland 的列表只包含它能看到的窗口。
     """
     app = QGuiApplication.instance()
     if not app or app.platformName() in ("offscreen", "minimal"):
@@ -253,6 +263,7 @@ def visible_windows(wait=False, screen=None):
 
 @lru_cache(maxsize=1)
 def _mac_layer_api():
+    """绑定 macOS 桌宠与宿主窗口同步层级所需的原生接口。"""
     from deskpet.animation.rig import library_path
     lib = ct.CDLL(str(library_path()))
     lib.pet_host_layer.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_int]
@@ -264,13 +275,14 @@ def _mac_layer_api():
 
 @lru_cache(maxsize=1)
 def _layer_display():
+    """获取用于设置 X11 窗口层级的连接。"""
     # The enumeration worker uses a separate connection.
     from Xlib.display import Display
     return Display()
 
 
 def window_exists(host):
-    """Distinguish a destroyed window from one that is temporarily off-screen."""
+    """判断宿主窗口是否仍然存在，以区分被销毁和暂时离屏。"""
     platform = QGuiApplication.platformName()
     if platform == "cocoa":
         return bool(_mac_layer_api().pet_window_exists(host))
@@ -293,6 +305,7 @@ def window_exists(host):
 
 
 def _win_order(wid, host):
+    """用 Win32 接口把桌宠放到宿主层级，或恢复自己的置顶层级。"""
     from ctypes import wintypes as wt
     api = ct.windll.user32
     api.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT]
@@ -315,6 +328,7 @@ def _win_order(wid, host):
 
 
 def reveal_windows_overlay(wid):
+    """重新显示 Windows 桌宠的分层窗口并恢复置顶顺序。"""
     from ctypes import wintypes as wt
     api = ct.windll.user32
     api.ShowWindow.argtypes = [wt.HWND, ct.c_int]
@@ -323,6 +337,7 @@ def reveal_windows_overlay(wid):
 
 
 def _x11_order(wid, host):
+    """使用 X11 堆叠请求调整桌宠相对于宿主窗体的位置。"""
     from Xlib import X, error
     display = _layer_display()
     window = display.create_resource_object("window", wid)
@@ -347,11 +362,13 @@ def _x11_order(wid, host):
 class HostLayer:
     """Order a visible desktop overlay above its host, or restore its floating level."""
     def __init__(self):
+        """保存当前宿主及恢复平台窗体层级所需的初始状态。"""
         self.host = 0
         self.original_level = 0
         self.added_bypass = False
 
     def sync(self, widget, host):
+        """将桌宠同步到宿主窗体的层级，在离开宿主时恢复正常层级。"""
         if not host and not self.host:
             return
         if host and not widget.isVisible():

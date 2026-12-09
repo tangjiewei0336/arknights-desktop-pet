@@ -6,6 +6,7 @@ from deskpet.animation.roster import ROSTER
 
 
 def portrait(role):
+    """按角色载入并缓存用于选择界面或访客列表的头像。"""
     profile = ROSTER.get(role)
     if profile is None:
         return QPixmap()

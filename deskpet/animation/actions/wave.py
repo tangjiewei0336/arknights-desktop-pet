@@ -10,6 +10,7 @@ from deskpet.animation.roster import ROSTER
 
 
 def _free_hands(rig):
+    """找出当前可用于挥手的手，排除不存在或正在占用的手。"""
     sides = ROSTER[rig.name].hand_sides
     if rig.carrying:
         occupied = rig.carry_side
@@ -26,9 +27,11 @@ class Wave(GestureAction):
 
     @classmethod
     def can_start(cls, actor, target=None) -> bool:
+        """检查角色能否发起手势，且至少有一只可用于挥手的手。"""
         return super().can_start(actor, target) and bool(_free_hands(actor.rig))
 
     def __init__(self, actor, *, duration: float, intensity: float, target=None):
+        """初始化挥手手势，并选定参与动作的一侧手臂。"""
         super().__init__(actor, duration=duration, intensity=intensity, target=target)
         self.hand = max(_free_hands(self.rig), key=lambda side: self.rig.shoulder(side).x())
         sides = ROSTER[self.rig.name].hand_sides
@@ -36,6 +39,7 @@ class Wave(GestureAction):
         self.outward = 1. if self.rig.shoulder(self.hand).x() >= center.x() else -1.
 
     def pose(self):
+        """逐帧调整选中手臂的朝向和摆动幅度，生成挥手姿势。"""
         ramp_time = min(.23, .25*self.duration)
         hold_time = self.duration-2.*ramp_time
         hold = max(0., min(1., (self.elapsed-ramp_time)/hold_time))

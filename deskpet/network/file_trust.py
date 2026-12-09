@@ -12,14 +12,17 @@ TRUST_LIFETIME = 7 * 24 * 60 * 60
 
 class TrustedDevices:
     def __init__(self, settings, local_identity):
+        """为当前设备保存配置后端和读取本机身份的回调。"""
         self.settings = settings
         self.local_identity = local_identity
 
     @property
     def group(self):
+        """返回当前本机身份对应的信任记录配置分组。"""
         return f"{GROUP}/{self.local_identity()}"
 
     def get(self, peer):
+        """读取对端设备的名称和最近活动时间，并清除无效或已过期的记录。"""
         if not node_id(self.local_identity()) or not node_id(peer):
             return None
         key = f"{self.group}/{peer}"
@@ -37,15 +40,18 @@ class TrustedDevices:
         return None
 
     def grant(self, peer, name):
+        """为指定设备登记互信关系，并立即同步配置。"""
         if not node_id(self.local_identity()) or not node_id(peer):
             raise ValueError("无效的设备身份")
         self._record_activity(peer, name)
         self.settings.sync()
 
     def _record_activity(self, peer, name):
+        """记录互信设备的显示名称和本次活动时间。"""
         self.settings.setValue(f"{self.group}/{peer}", json.dumps([name, time()], ensure_ascii=False))
 
     def completed(self, peer):
+        """在传输成功后续期仍有效的互信记录。"""
         # A completed transfer can only renew an unexpired, unrevoked grant.
         current = self.get(peer)
         if current:
@@ -54,10 +60,12 @@ class TrustedDevices:
             self._record_activity(peer, current[0])
 
     def revoke(self, peer):
+        """从当前设备的配置中删除指定互信项并同步更改。"""
         self.settings.remove(f"{self.group}/{peer}")
         self.settings.sync()
 
     def entries(self):
+        """列出有效的互信设备及其到期时间，按名称和设备标识排序。"""
         if not node_id(self.local_identity()):
             return []
         self.settings.beginGroup(self.group)

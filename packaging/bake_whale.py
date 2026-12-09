@@ -11,8 +11,10 @@ S = 2
 
 
 def figure(move, t):
+    """按动作进度合成一张大肥鱼背身或悬挂的透明画面。"""
     canvas = Image.new("RGBA", (240*S, 290*S))
     def place(name, x, y, w, h, angle=0, mirror=False):
+        """缩放、旋转或镜像一个部件，然后将其合成到指定中心。"""
         piece = PARTS[name]
         if mirror:
             piece = ImageOps.mirror(piece)
@@ -40,11 +42,13 @@ def figure(move, t):
     place("dress_back", 122+lean/3, hip-17, 103, 107, lean/2)
 
     def limb(name, start, end, width, mirror):
+        """用起止点计算肢体贴图的长度与角度，再渲染该段。"""
         dx, dy = end[0]-start[0], end[1]-start[1]
         place(name, (start[0]+end[0])/2, (start[1]+end[1])/2, width,
               math.hypot(dx, dy)+3, math.degrees(math.atan2(dx, dy)), mirror)
 
     def forearm(side, elbow, wrist, hand):
+        """分别沿骨节绘制大肥鱼的袖子和手掌。"""
         limb("sleeve", elbow, wrist, 19, side<0)
         limb("hand", wrist, hand, 12, side<0)
 
@@ -75,11 +79,13 @@ def figure(move, t):
 
 
 def visible_bounds(frame):
+    """使用透明度阈值取得画面中有效像素的外接矩形。"""
     # Near-transparent resampling fringes on the skirt and tail are not feet.
     return frame.getchannel("A").point(lambda a: 255 if a > 30 else 0).getbbox()
 
 
 def bake(move, count, columns, path):
+    """逐帧生成大肥鱼指定动作，将画面排入图集并保存。"""
     frames = [figure(move, i/(count-1 if move=="hang" else count)) for i in range(count)]
     if move != "hang":
         # Foot-centred cells reaching the last row of pixels, as for the Spine sheets.
