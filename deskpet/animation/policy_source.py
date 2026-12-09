@@ -58,9 +58,9 @@ def _call_name(node):
 
 
 def _literal(node):
-    """读取参数中的字符串或数值字面量。"""
-    if not isinstance(node, ast.Constant) or type(node.value) not in (str, int, float):
-        raise _invalid(node, "参数需直接填写字符串或数字")
+    """读取参数中的字符串、数值或布尔字面量。"""
+    if not isinstance(node, ast.Constant) or type(node.value) not in (str, int, float, bool):
+        raise _invalid(node, "参数需直接填写字符串、数字或 True/False")
     return node.value
 
 

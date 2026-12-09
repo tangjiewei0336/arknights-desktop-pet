@@ -18,6 +18,7 @@ from deskpet.network.file_hand import draw_packet, packet_rect
 from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
 from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, REFERENCE_MOVES, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
 from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig
+from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_pose
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.role_picker import RolePicker
 from deskpet.desktop.window_edges import HostLayer, reveal_windows_overlay, visible_windows, window_exists
@@ -136,34 +137,6 @@ def smooth(t):
     """将零到一的进度映射为起止平滑的插值权重。"""
     t = clamp(t, 0., 1.)
     return t*t*(3.-2.*t)
-
-
-# Grounded recovery, sampled from first contact through standing. Each key
-# gives trunk flexion, hip/knee turns, and upper/lower arm reach in degrees.
-CHEST_RECOVERY = (
-    (0.,  (0, 0, 0, 0, 0, 0.)),
-    (.17, (35, 46, -36, 40, 64, .82)),
-    (.45, (13, 18, -12, 27, 35, .52)),
-    (.67, (0, 0, 0, 0, 0, 0.)),
-)
-LEG_RECOVERY = (
-    (0.,  (0, 0, 0, 0, 0, 0.)),
-    (.20, (52, 64, -43, 58, 72, .90)),
-    (.50, (43, 71, -53, 29, 18, .97)),
-    (.75, (24, 32, -27, 14, 24, .75)),
-    (1.,  (0, 0, 0, 0, 0, 0.)),
-)
-
-
-def recovery_pose(keys, elapsed, contact):
-    """从触地时的关节姿态开始，按恢复进度插值到站姿。"""
-    for (start, a), (end, b) in zip(keys, keys[1:]):
-        if start == 0.:
-            a = contact
-        if elapsed < end:
-            t = smooth((elapsed-start)/(end-start))
-            return tuple(x+(y-x)*t for x, y in zip(a, b))
-    return keys[-1][1]
 
 
 SIZE_OPTIONS = {"大": 100, "中": 80, "小": 60}
@@ -1085,6 +1058,16 @@ class Amiya(QWidget):
         """按角色状态构建右键动作及设置菜单，并执行选中的操作。"""
         if self.portal or self.mode in ("cross", "exit", "enter"):
             return
+        pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
+        if pair is not None and pair.action == "drag" and pair.hold:
+            menu = QMenu(self)
+            release = menu.addAction("结束拖行")
+            release.setEnabled(pair.phase not in ("release", "rise"))
+            selected = menu.exec(event.globalPos())
+            menu.deleteLater()
+            if selected == release and release.isEnabled() and self.desktop.pair_contact is pair:
+                pair.request_release()
+            return
         if self.desktop and self.rig.carrying and self.over_packet(QPointF(event.pos())):
             parcel = self.desktop.files.parcel_in_hand(self)
             if parcel:
@@ -1113,7 +1096,10 @@ class Amiya(QWidget):
             for label, command in ((f"拉着{partner.rig.name}走", "drag"),
                                    (f"把{partner.rig.name}扛上肩", "carry"),
                                    (f"和{partner.rig.name}击掌", "high_five")):
-                policy_actions[menu.addAction(label)] = {"op": command, "target": "partner"}
+                policy = {"op": command, "target": "partner"}
+                if command == "drag":
+                    policy["hold"] = True
+                policy_actions[menu.addAction(label)] = policy
         load_policy_action = None
         if self.desktop:
             for label, command in gestures:

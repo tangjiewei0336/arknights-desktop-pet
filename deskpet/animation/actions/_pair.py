@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF
 
 from deskpet.animation.actions._base import PolicyAction, ease
 from deskpet.animation.contacts import world_anchor
+from deskpet.animation.recovery import GroundRise
 from deskpet.animation.roster import ROSTER
 
 
@@ -77,9 +78,12 @@ class TransportAction(PairAction):
 
     lift_time = .68
     lower_time = .70
+    rise_keys = None
 
     def __init__(self, actor, passenger):
         """根据角色高度与屏幕边界计算搬运动作的起步点、行程和时长。"""
+        if self.rise_keys is None:
+            raise TypeError("搬运动作需要提供起身关键姿势 rise_keys")
         super().__init__(actor, passenger)
         self.angle = self.toward*self.passenger_tilt
         self.height = actor.rig.standing_height
@@ -96,6 +100,25 @@ class TransportAction(PairAction):
         self.elapsed = None
         self.hand = 0
         self.passenger_start = QPointF(passenger.root)
+        self.hold = False
+        self.release_before_contact = False
+        self.release_at = None
+        self.rise = None
+
+    @property
+    def phase(self):
+        """返回当前搬运阶段，供菜单和状态检查读取。"""
+        if self.rise is not None:
+            return "rise"
+        if self.release_before_contact or self.release_at is not None:
+            return "release"
+        if self.elapsed is None:
+            return "approach"
+        if self.elapsed < self.lift_time:
+            return "lift"
+        if self.elapsed < self.lift_time+self.travel_time:
+            return "travel"
+        return "hold" if self.hold else "travel"
 
     def ground_passenger(self, angle):
         """根据倾斜姿态的最低可见部位计算乘员贴地时的根节点高度。"""
@@ -144,30 +167,69 @@ class TransportAction(PairAction):
     def after_draw(self, weight):
         """在双方重绘后按当前接触权重 weight 更新覆盖层。"""
 
-    def advance(self, dt):
-        """从同一桌面帧推进靠近、搬运和放下，并同步更新两名角色。"""
+    def request_release(self):
+        """从当前站位开始松开接触；靠近阶段收到请求时直接结束。"""
         if self.elapsed is None:
+            self.release_before_contact = True
+        elif self.release_at is None and self.rise is None:
+            self.release_at = self.elapsed
+            self.release_actor_x = self.actor.root.x()
+            self.release_passenger = QPointF(self.passenger.root)
+            self.release_angle = self.passenger.angle
+            self.release_weight = ease(self.elapsed/self.lift_time)
+
+    def advance_rise(self, dt):
+        """让发起者停稳，同时用通用起身器恢复另一名角色。"""
+        actor, passenger = self.actor, self.passenger
+        step_grounded(actor, actor.root.x(), dt, False, self.floor, redraw=False)
+        moving = self.rise.advance(dt)
+        actor.rig.draw()
+        actor.redraw()
+        passenger.redraw()
+        self.after_draw(0.)
+        return moving
+
+    def advance(self, dt):
+        """按靠近、搬运、保持、松手和起身的顺序同步更新双方。"""
+        if self.elapsed is None:
+            if self.release_before_contact:
+                return False
             return self.approach(dt)
         self.elapsed += dt
+        if self.rise is not None:
+            return self.advance_rise(dt)
         travel_end = self.lift_time+self.travel_time
-        lift = ease(self.elapsed/self.lift_time)
-        lower = ease((self.elapsed-travel_end)/self.lower_time)
-        weight = lift*(1.-lower)
-        travel = ease((self.elapsed-self.lift_time)/self.travel_time)
+        if self.release_at is None and not self.hold and self.elapsed >= travel_end:
+            self.request_release()
         actor, passenger = self.actor, self.passenger
-        x = self.staging_x-self.toward*self.distance*travel
-        step_grounded(actor, x, dt, 0. < travel < 1., self.floor, redraw=False)
-        passenger.angle = self.angle*weight
+        if self.release_at is None:
+            lift = ease(self.elapsed/self.lift_time)
+            travel = ease((self.elapsed-self.lift_time)/self.travel_time)
+            x = self.staging_x-self.toward*self.distance*travel
+            weight = lift
+            base = self.passenger_start
+            moving = 0. < travel < 1.
+            passenger.angle = self.angle*lift
+        else:
+            lower = ease((self.elapsed-self.release_at)/self.lower_time)
+            x = self.release_actor_x
+            weight = self.release_weight*(1.-lower)
+            end = QPointF(x+self.toward*self.release_spacing*self.height, self.floor)
+            base = self.release_passenger*(1.-lower)+end*lower
+            moving = False
+            passenger.angle = self.release_angle
+        step_grounded(actor, x, dt, moving, self.floor, redraw=False)
         passenger.rig.walk(False)
         self.pose_passenger(dt, weight)
-        end = QPointF(actor.root.x()+self.toward*self.release_spacing*self.height, self.floor)
-        base = self.passenger_start*(1.-lower)+end*lower
         self.apply_contact(dt, weight, base)
+        if self.release_at is not None and self.elapsed-self.release_at >= self.lower_time:
+            self.rise = GroundRise.from_pet(passenger, self.floor, self.rise_keys)
+            self.rise.advance(0.)
         actor.rig.draw()
         actor.redraw()
         passenger.redraw()
         self.after_draw(weight)
-        return self.elapsed < travel_end+self.lower_time
+        return True
 
     def _release_pet(self, pet, interruptor, interrupted):
         """结束搬运对单名角色的控制，并按结束或中断的情况恢复其姿态。"""

@@ -5,7 +5,7 @@ description: 桌宠策略、角色、动作与骨骼的类职责、构造参数�
 
 # Python 类与继承
 
-[`PolicyRunner`](python.md#policyrunner) 按策略选择下一步，`RoamingDesktop` 根据桌面现态准备并启动动作。动作类控制角色的接近、接触和收势。`Amiya` 管理单个角色的位置与交互，`Rig` 负责其中的骨骼和图像。[策略执行参数](python.md) · [底层动画参数](rig/index.md)
+桌宠的动作从脚本走向画面，依次经过四层。`PolicyRunner` 决定下一步做什么，`RoamingDesktop` 检查当前桌面能否执行，动作类逐帧更新姿势，`Amiya` 和 `Rig` 则负责角色窗口与骨骼画面。本页说明这些类如何分工，以及扩展动作时可复用哪一层。[策略执行参数](python.md) · [底层动画参数](rig/index.md)
 
 ## 角色与桌面宿主 { #desktop }
 
@@ -15,7 +15,7 @@ description: 桌宠策略、角色、动作与骨骼的类职责、构造参数�
 Amiya(role=None, size=None, owner="")
 ```
 
-一个 `Amiya` 实例对应一个 Qt 桌宠窗体，可载入任意 `ROSTER` 中的角色。它持有 `Rig`、当前屏幕 `display`、全局骨骼原点 `root` 和动作模式 `mode`。鼠标、坐姿、起跳和跨屏都通过该实例进入帧循环。
+一个 `Amiya` 实例就是一个桌宠窗口，可以显示 `ROSTER` 中的任意角色。它记录当前屏幕 `display`、骨骼在桌面的原点 `root`、动作模式 `mode`，以及绘制角色的 `Rig`。鼠标抓取、坐下、起跳和跨屏都由它的帧循环更新。
 
 | 参数 | 默认值 | 含义 |
 | --- | --- | --- |
@@ -36,11 +36,11 @@ RoamingDesktop(home, *, identity_directory=None)
 | `home` | 必填 | 本机的 `Amiya` 对象。构造器将管理器设为 `home.desktop`，并接入窗体信号。 |
 | `identity_directory` | `None` | 本机文件传输身份的保存目录。默认使用系统通用应用数据目录下的 `ArknightsDesktopPet`，测试可传独立目录。 |
 
-管理器负责本机与访客的协作。它持有当前 `policy_runner`、`gesture_action`、`pair_contact`、`duet` 及文件投递管理器。`run_policy()` 绑定 `self`、`home`、`partner`，检查动作可用性并通过 Qt 定时器推进策略。执行角色的帧循环推进手势或双人姿态。抓取和访客离场可中断它们。[`run_policy`](python.md#run_policy) · [源码](../../deskpet/network/roaming_ui.py)
+桌面管理器协调本机角色和访客。它保存当前的 `policy_runner`、`gesture_action`、`pair_contact`、`duet`，也管理文件投递。`run_policy()` 绑定脚本中的 `self`、`home`、`partner`，检查动作能否开始，并让 Qt 定时器推进脚本。角色自己的帧循环更新手势和双人姿势。鼠标抓取或访客离场时，管理器会中断相关动作。[`run_policy`](python.md#run_policy) · [源码](../../deskpet/network/roaming_ui.py)
 
 ## 策略和动作实例 { #actions }
 
-[`PolicyRunner`](python.md#policyrunner) 保存执行进度、等待时间和参与者，调用宿主传入的 `start`、`check`。[`ActionReceipt`](python.md#actionreceipt) 用来让执行器查询已经启动的动作是否完成。点头、挥手与双人接触由宿主更新回执，拾取由 `PickupReceipt` 覆盖 `current_status()` 来确认是否真正拾起物件。
+[`PolicyRunner`](python.md#policyrunner) 记录脚本执行到哪里、还要等多久、哪些角色参与其中。它调用桌面管理器提供的 `start` 和 `check`。每个已启动的动作都有一个 [`ActionReceipt`](python.md#actionreceipt)，脚本通过回执得知动作是否完成。拾取动作使用 `PickupReceipt`，只有物品真正被拿起时才报告完成。
 
 ```mermaid
 classDiagram
@@ -54,6 +54,7 @@ classDiagram
     PairAction <|-- TransportAction
     TransportAction <|-- Drag
     TransportAction <|-- Carry
+    TransportAction ..> GroundRise : 松手后创建
     ActionReceipt <|-- PickupReceipt
 ```
 
@@ -88,16 +89,28 @@ PairAction(actor, passenger)
 
 ### `TransportAction` { #transportaction }
 
-复用 `PairAction(actor, passenger)` 的参与者与释放流程，增加接近、抬起、移动和放下的时间轴。`Drag` 让发起者的手掌贴住搭档的脚踝，`Carry` 用肩部支撑搭档的骨盆。
+`TransportAction` 在 `PairAction` 的基础上，统一处理靠近、建立接触、移动、松手和起身。`Drag` 约束手掌与脚踝，`Carry` 约束肩部与髋部。`Drag` 还可以通过 `hold=True` 在移动结束后保持抓持；用户右键结束时，`request_release()` 从当下姿态进入松手阶段。
+
+`phase` 可读出当前阶段，依次可能是 `approach`、`lift`、`travel`、`hold`、`release` 或 `rise`。`hold` 阶段会一直保持接触，直到调用 `request_release()`。松手和起身阶段都完成后，桌面管理器才会释放双方并完成动作回执。
 
 | 方法 | 子类承担的工作 |
 | --- | --- |
-| `prepare_passenger()` | 进入接触阶段时选择乘员姿态或抓点。 |
-| `pose_passenger(dt, weight)` | 用本帧秒数 `dt` 采样乘员骨骼，再用接触权重 `weight` 混合姿态。 |
-| `apply_contact(dt, weight, base)` | 根据当前接触权重与桌面参考点 `base` 放置乘员，并解算手掌、脚踝或肩部接触。`base` 为 `QPointF`，在起始位置与释放位置之间变化。 |
+| `prepare_passenger()` | 建立接触前，为被带动的角色选择姿态或抓点。 |
+| `pose_passenger(dt, weight)` | 按本帧时长 `dt` 更新对方的骨骼，用 `weight` 控制接触姿势的强度。 |
+| `apply_contact(dt, weight, base)` | 根据接触强度和参考位置 `base` 放置对方，并解算手掌、脚踝或肩部接触。`base` 是 `QPointF`，松手时会从当前位置过渡到落地点。 |
 | `after_draw(weight)` | 双方绘制完成后更新依赖画面位置的组件，例如肩扛的手臂覆盖层。 |
+| `rise_keys` | 子类提供的起身关键姿势。`Drag` 和 `Carry` 分别提供 `DRAG_RISE`、`CARRY_RISE`。 |
 
-`pose_passenger` 与 `apply_contact` 是必需的抽象方法。`weight` 从 `0` 过渡到 `1`，放下时再回到 `0`。[搬运基类](../../deskpet/animation/actions/_pair.py) · [拖行](actions/drag.md) · [肩扛](actions/carry.md)
+`pose_passenger` 与 `apply_contact` 是子类必须实现的方法。`weight` 在建立接触时从 `0` 增至 `1`，松手时再降至 `0`。随后，基类创建 `GroundRise`，等搭档站稳才结束动作。[搬运基类](../../deskpet/animation/actions/_pair.py) · [拖行](actions/drag.md) · [肩扛](actions/carry.md)
+
+### `GroundRise` { #groundrise }
+
+```python
+GroundRise.from_pet(pet, floor, keys)
+rise.advance(dt)
+```
+
+`GroundRise` 是拖行和肩扛共用的起身器。`pet` 是需要起身的角色，`floor` 是桌面地面在全局坐标中的纵坐标，`keys` 是按时间排列的六项骨骼姿势。构造时会记下角色当前的倾角和水平位置。每帧调用 `advance(dt)`，它会先更新骨骼画面，再用新轮廓计算贴地高度，避免用上一帧的形状定位。返回 `True` 表示仍在起身，返回 `False` 表示已经站稳。`DRAG_RISE` 与 `CARRY_RISE` 提供两套关键姿势，同一执行器也可供后续搬运动作使用。[源码](../../deskpet/animation/recovery.py)
 
 ### `Pickup` 与 `PickupReceipt` { #pickup }
 

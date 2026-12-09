@@ -12,6 +12,8 @@ class PolicyTest(unittest.TestCase):
             {"op": "wave", "intensity": float("nan")},
             {"op": "wave", "target": 42},
             {"op": "drag", "actor": "partner", "target": "partner"},
+            {"op": "drag", "hold": "yes"},
+            {"op": "carry", "hold": True},
         ):
             with self.subTest(node=node), self.assertRaises(ValueError):
                 validate_policy(node)

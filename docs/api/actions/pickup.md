@@ -1,6 +1,6 @@
 # `pickup` 拾取
 
-等待角色拿回自己掉落的文件包或板夹。角色可以继续走向物品，弯身伸手，再把物品拿起来。
+角色走向自己掉落的文件包或板夹，弯腰伸手，把它重新拿起来。脚本会等到角色真正拿起物品才继续。
 
 ## 语法 { #syntax }
 
@@ -8,7 +8,7 @@
 pickup(actor="self")
 ```
 
-使用命名参数。所有参数均可省略，角色名见[角色绑定](../format.md#roles)。
+参数都要写出名称，也可以全部省略。角色名的含义见[角色绑定](../format.md#roles)。
 
 ## 参数 { #parameters }
 
@@ -22,7 +22,7 @@ pickup(actor="self")
 
 ## 完成与中断 { #completion }
 
-物品已经被抓住并举起时完成。掉落记录在拾取成功前被清除，或鼠标接管相关角色时，策略中断。可用 [`has_fallen_item`](../conditions.md#has_fallen_item) 单独检查是否有掉落物。
+角色抓住并举起物品后，动作完成。如果物品在此之前被移走，或鼠标接管角色，动作会中断。可先用 [`has_fallen_item`](../conditions.md#has_fallen_item) 检查是否有掉落物。
 
 ## 示例 { #example }
 

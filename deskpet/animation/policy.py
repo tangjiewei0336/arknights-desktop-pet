@@ -38,11 +38,17 @@ def _actor(node, key, default):
 def _validate_action(node, op):
     """校验原子动作的参数并补齐默认值。"""
     if op in PAIR_ACTIONS:
-        _fields(node, "actor", "target")
+        _fields(node, "actor", "target", *(["hold"] if op == "drag" else []))
         actor, target = _actor(node, "actor", "self"), _actor(node, "target", "partner")
         if actor == target:
             raise ValueError(f"「{op}」需要两个角色")
-        return dict(op=op, actor=actor, target=target)
+        result = dict(op=op, actor=actor, target=target)
+        if op == "drag":
+            hold = node.get("hold", False)
+            if type(hold) is not bool:
+                raise ValueError("「hold」必须是 True 或 False")
+            result["hold"] = hold
+        return result
     if op in GESTURES:
         _fields(node, "actor", "target", "duration_s", "intensity")
         result = dict(op=op, actor=_actor(node, "actor", "self"),

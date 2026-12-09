@@ -7,6 +7,7 @@ from PySide6.QtGui import QTransform
 from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._pair import TransportAction
 from deskpet.animation.contacts import Attachment, reach_hand, world_anchor
+from deskpet.animation.recovery import CARRY_RISE
 from deskpet.animation.rig import CHEST
 
 
@@ -16,6 +17,7 @@ class Carry(TransportAction):
     action = "carry"
     passenger_tilt = 1.33
     release_spacing = .55
+    rise_keys = CARRY_RISE
 
     def __init__(self, actor, passenger):
         """初始化扛起动作所需的乘员位置与接触覆盖层状态。"""

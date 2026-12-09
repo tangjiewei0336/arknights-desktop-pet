@@ -381,6 +381,74 @@ class LocalVisitsTest(unittest.TestCase):
                 self.assertGreater(checked, 10)
                 self.assertIsNone(self.desk.pair_contact)
 
+    def test_held_drag_waits_for_menu_release_then_uses_grounded_rise(self):
+        """验证持续拖行在用户松手前保持接触，结束时被拖者逐步起身。"""
+        actor, guest = self.home, self.pair_on_desktop("Mon3tr")
+        self.assertTrue(self.desk.run_policy("drag(hold=True)\nnod()", actor, guest))
+        pair = self.desk.pair_contact
+        for _ in range(165):
+            self.desk.advance_pair_contact(actor, .04)
+        self.assertIs(self.desk.pair_contact, pair)
+        self.assertIsNone(pair.release_at)
+        self.assertEqual(pair.phase, "hold")
+        self.assertGreater(pair.elapsed, pair.lift_time+pair.travel_time)
+        self.assertLess((pair.hand_driver()-pair.passenger_anchor()).manhattanLength(), 5.)
+
+        class ReleaseMenu(QMenu):
+            def exec(self, pos):
+                """在测试菜单里选择主动结束拖行。"""
+                return next(action for action in self.actions() if action.text() == "结束拖行")
+
+        with patch("pet.QMenu", ReleaseMenu):
+            guest.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(10, 10), QPoint(10, 10)))
+        self.assertIs(self.desk.pair_contact, pair)
+        self.assertIsNotNone(pair.release_at)
+        self.assertEqual(pair.phase, "release")
+        self.assertEqual(self.desk.policy_status, "running")
+        rise_angles = []
+        for _ in range(90):
+            self.desk.advance_pair_contact(actor, .04)
+            if pair.rise is not None and self.desk.pair_contact is not None:
+                rise_angles.append(abs(guest.angle))
+                if abs(guest.angle) > .18:
+                    bottom = guest.root.y()+guest.basis().map(guest.silhouette()).boundingRect().bottom()
+                    self.assertLessEqual(bottom, pair.floor+2.)
+            if self.desk.pair_contact is None:
+                break
+        self.assertGreater(len(rise_angles), 10)
+        self.assertGreater(rise_angles[0], rise_angles[-1])
+        self.assertIsNone(self.desk.pair_contact)
+        self.desk.advance_policy()
+        self.assertEqual(self.desk.gesture_action.action, "nod")
+        for _ in range(30):
+            self.desk.advance_gesture(actor, .04)
+        self.desk.advance_policy()
+        self.assertEqual(self.desk.policy_status, "completed")
+        self.assertEqual((actor.mode, guest.mode), ("walk", "walk"))
+
+    def test_recovery_is_shared_by_drag_and_carry(self):
+        """验证不同体型的拖行和肩扛共用起身流程，并恢复正确的鞋底高度。"""
+        actor = self.home
+        for role, size in (("缄默德克萨斯", 60), ("纯烬艾雅法拉", 80), ("Mon3tr", 100)):
+            guest = self.pair_on_desktop(role)
+            actor.set_character_size(size)
+            guest.set_character_size(size)
+            for action in ("drag", "carry"):
+                with self.subTest(role=role, size=size, action=action):
+                    self.assertTrue(self.desk.start_pair_contact(actor, action, guest))
+                    pair = self.desk.pair_contact
+                    sampled = []
+                    for _ in range(190):
+                        self.desk.advance_pair_contact(actor, .04)
+                        if pair.rise is not None and self.desk.pair_contact is not None:
+                            sampled.append((pair.rise.elapsed, guest.angle, guest.root.y()))
+                        if self.desk.pair_contact is None:
+                            break
+                    self.assertGreater(len(sampled), 10)
+                    self.assertAlmostEqual(sampled[-1][1], 0., delta=.07)
+                    self.assertLess(abs(sampled[-1][2]-(pair.floor+guest.rig.support()[2])), 3.)
+                    self.assertEqual((actor.mode, guest.mode), ("walk", "walk"))
+
     def test_menu_starts_pair_and_mouse_grab_releases_other_pet(self):
         """验证右键能启动双人动作，抓起一人会及时释放另一人。"""
         guest = self.pair_on_desktop()

@@ -1,10 +1,10 @@
 # 判断条件
 
-条件写在 [`if` 或 `elif`](flow.md#if) 中。条件只读取运行时的角色和桌面状态，返回真或假。
+在 [`if` 或 `elif`](flow.md#if) 后写条件。条件只检查当前桌面状态，不会启动动作。
 
 ## `can_start` { #can_start }
 
-检查一个具体动作当前能否开始。检查使用动作自身的参数、默认值和启动条件。需要根据当前动作是否可用来决定别的行为时，可用这个条件。只想尝试执行一次时，可直接写 [`attempt`](flow.md#attempt)。
+检查一个动作现在能否开始，包括角色、站位和参数限制。这个检查不会预先占用角色。执行动作时仍会再检查一次。只需在失败时换一个动作，可直接用 [`attempt`](flow.md#attempt)。
 
 | 参数 | 类型 | 要求 |
 | --- | --- | --- |
@@ -12,12 +12,12 @@
 
 ```python
 if can_start(high_five()):
-    attempt(wave())
+    high_five()
 ```
 
 ## `has_fallen_item` { #has_fallen_item }
 
-指定角色可见，且有自己的文件包或板夹掉落在桌面时为真。拾取还需要角色处于行走模式。
+指定角色可见，且它的文件包或板夹掉在桌面上时为真。这个条件只判断物品是否掉落。实际拾取时，角色还必须处于行走状态。
 
 | 参数 | 类型 | 默认值 | 要求 |
 | --- | --- | --- | --- |
@@ -30,7 +30,7 @@ if has_fallen_item(actor="home"):
 
 ## `and` { #all }
 
-从左到右求值，第一个假使结果为假，全部为真时结果为真。
+从左到右检查。遇到第一个假条件就停止；所有条件都为真，结果才为真。
 
 ```python
 if not has_fallen_item() and can_start(high_five()):
@@ -39,7 +39,7 @@ if not has_fallen_item() and can_start(high_five()):
 
 ## `or` { #any }
 
-从左到右求值，第一个真使结果为真，全部为假时结果为假。
+从左到右检查。遇到第一个真条件就停止；全部为假时结果才为假。
 
 ```python
 if can_start(carry()) or can_start(drag()):
@@ -48,7 +48,7 @@ if can_start(carry()) or can_start(drag()):
 
 ## `not` { #not }
 
-将紧随其后的条件取反。括号可以用来明确组合顺序。
+把后面的条件结果取反。复杂条件可以用括号写清组合顺序。
 
 ```python
 if not (has_fallen_item() or can_start(high_five())):

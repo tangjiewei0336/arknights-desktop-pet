@@ -5,7 +5,7 @@ description: 明日方舟桌宠的动作脚本、策略执行器和底层动画�
 
 # API 参考
 
-根据你的调用位置选择入口。`.policy` 脚本调用完整动作，桌宠源码也可处理策略回执或直接更新骨骼和接触点。
+先按你要修改的层次选入口。编写 `.policy` 文件时，调用完整动作即可；扩展桌宠源码时，可以接入策略执行器，或直接更新骨骼与接触约束。
 
 <div class="grid cards docs-cards" markdown="1">
 
@@ -36,7 +36,7 @@ description: 明日方舟桌宠的动作脚本、策略执行器和底层动画�
 | [`nod`](actions/nod.md) | 一位执行者，可指定朝向目标 | 点头回应。 | [nod.py](../../deskpet/animation/actions/nod.py) |
 | [`wave`](actions/wave.md) | 一位执行者，可指定朝向目标 | 用空闲的手挥手招呼。 | [wave.py](../../deskpet/animation/actions/wave.py) |
 | [`high_five`](actions/high_five.md) | 两位 | 接近搭档，在共同触点击掌。 | [high_five.py](../../deskpet/animation/actions/high_five.py) |
-| [`drag`](actions/drag.md) | 两位 | 抓住搭档的一只脚踝，贴地拖行。 | [drag.py](../../deskpet/animation/actions/drag.py) |
+| [`drag`](actions/drag.md) | 两位 | 抓住搭档的脚踝拖行，可保持抓持，等待用户结束。 | [drag.py](../../deskpet/animation/actions/drag.py) |
 | [`carry`](actions/carry.md) | 两位 | 把搭档扛在肩上，移动后放下。 | [carry.py](../../deskpet/animation/actions/carry.py) |
 | [`pickup`](actions/pickup.md) | 一位 | 拿回自己掉下的文件包或板夹。 | [pickup.py](../../deskpet/animation/actions/pickup.py) |
 

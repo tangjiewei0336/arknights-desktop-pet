@@ -52,6 +52,18 @@ for _ in range(2):
             "else": {"op": "nod", "actor": "self", "duration_s": .8, "intensity": .8},
         })
 
+    def test_drag_hold_accepts_only_boolean_literals(self):
+        """验证持续拖行只接受布尔开关，并能用于条件中的启动检查。"""
+        held = {"op": "drag", "actor": "self", "target": "partner", "hold": True}
+        self.assertEqual(load_policy_source("drag(hold=True)"), held)
+        self.assertEqual(load_policy_source("drag()"), {**held, "hold": False})
+        self.assertEqual(load_policy_source("if can_start(drag(hold=True)):\n    drag(hold=True)"), {
+            "op": "if", "condition": {"op": "can_start", "action": held}, "then": held,
+        })
+        for value in ('"True"', "1", "None", "False or True"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                load_policy_source(f"drag(hold={value})")
+
     def test_rejects_statements_and_arguments_outside_the_policy_language(self):
         """验证源码解析拒绝动作语言之外的语句和传参方式。"""
         for code in (

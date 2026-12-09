@@ -1,4 +1,5 @@
 """Drag a partner along the floor by one ankle."""
+from functools import partial
 import math
 
 from PySide6.QtCore import QPointF, QRect
@@ -7,6 +8,7 @@ from PySide6.QtGui import QTransform
 from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._pair import TransportAction
 from deskpet.animation.contacts import reach_hand, world_anchor
+from deskpet.animation.recovery import DRAG_RISE
 from deskpet.animation.rig import CHEST, LEG
 from deskpet.animation.roster import ROSTER
 
@@ -19,6 +21,16 @@ class Drag(TransportAction):
     release_spacing = .28
     drag_crouch_limit = .09
     drag_floor_give = .12
+    rise_keys = DRAG_RISE
+
+    @classmethod
+    def prepare(cls, desktop, node, actor, target):
+        """按策略的 hold 参数准备普通拖行或等待用户松手的拖行。"""
+        pair = desktop._prepare_pair_contact(actor, cls.action, target)
+        if pair is None:
+            return None
+        pair.hold = node["hold"]
+        return partial(desktop._begin_pair_contact, pair)
 
     def __init__(self, actor, passenger):
         """初始化拖拽动作的倾角与支撑状态。"""
