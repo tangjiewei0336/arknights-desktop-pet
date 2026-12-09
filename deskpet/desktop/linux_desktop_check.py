@@ -4,8 +4,8 @@ import time
 from PySide6.QtWidgets import QSystemTrayIcon
 from PySide6.QtDBus import QDBusConnection
 
+from deskpet.animation.role_assets import installed_roles
 from deskpet.network.roaming_ui import RoamingDesktop
-from deskpet.animation.roster import ROSTER
 
 
 def check_desktop(app, pet_type):
@@ -28,7 +28,7 @@ def check_desktop(app, pet_type):
             time.sleep(.02)
         else:
             raise RuntimeError("The pet window or its X11 tray icon did not appear")
-        for role in ROSTER:
+        for role in installed_roles():
             pet.switch_role(role)
             pet.repaint()
             app.processEvents()

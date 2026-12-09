@@ -1,13 +1,14 @@
 """Portraits shared by the operator and device pickers."""
 from PySide6.QtGui import QPixmap
 
-from deskpet import ROOT
+from deskpet.animation.role_assets import asset_path
 from deskpet.animation.roster import ROSTER
 
 
 def portrait(role):
-    """按角色载入并缓存用于选择界面或访客列表的头像。"""
+    """按角色从可用的资源包载入头像。"""
     profile = ROSTER.get(role)
     if profile is None:
         return QPixmap()
-    return QPixmap(str(ROOT / "assets" / "portraits" / f"{profile.asset}.png"))
+    path = asset_path(role, f"portraits/{profile.asset}.png")
+    return QPixmap(str(path)) if path.is_file() else QPixmap()

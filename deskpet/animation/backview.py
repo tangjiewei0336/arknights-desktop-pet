@@ -4,7 +4,7 @@ import math
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
-from deskpet import ROOT
+from deskpet.animation.role_assets import asset_path
 from deskpet.animation.roster import ROSTER
 
 
@@ -14,13 +14,12 @@ class BackView:
     def __init__(self, name, move=None):
         """确定角色背面图集的路径和行列数，准备按需读取帧。"""
         profile = ROSTER[name]
-        assets = ROOT / "assets"
         self.columns, self.rows = (6, 4) if move else (4, 2)
         if move:
             suffix = {"背身踏拍": "step", "背身回望": "glance"}[move]
-            self.path = assets / "back-dance" / (profile.asset.removeprefix("build_") + "-" + suffix + ".webp")
+            self.path = asset_path(name, f"back-dance/{profile.asset.removeprefix('build_')}-{suffix}.webp")
         else:
-            self.path = assets / "back" / (profile.asset + ".png")
+            self.path = asset_path(name, f"back/{profile.asset}.png")
         self.available = self.path.is_file()
         self.sheet = QImage()
         self.last_index = None

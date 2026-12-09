@@ -11,6 +11,7 @@ from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion, QTransform
 from shiboken6 import VoidPtr
 
 from deskpet import ROOT
+from deskpet.animation.role_assets import role_asset_root
 from deskpet.animation.roster import ROSTER
 
 DENSITY = 2
@@ -153,7 +154,10 @@ class Rig:
         profile = ROSTER[name]
         self.has_walk_broom = profile.walk_broom
         self.walk_broom_mix = 0.
-        asset = ROOT / "assets" / (profile.motion_asset or profile.asset)
+        root = role_asset_root(name)
+        if root is None:
+            raise RuntimeError(f"{name}的资源包尚未安装，请在切换干员中下载。")
+        asset = root / (profile.motion_asset or profile.asset)
         self.api = load_library()
         texture = QImage(str(asset.with_suffix(".png"))).convertToFormat(QImage.Format_RGBA8888)
         if texture.isNull():
@@ -200,7 +204,7 @@ class Rig:
         self.costume = None
         if profile.motion_asset:
             from deskpet.animation.whale_costume import WhaleCostume
-            self.costume = WhaleCostume(self)
+            self.costume = WhaleCostume(self, root)
         self.frame = QImage()
         self.device_ratio = 1.
         self.set_scale(factor)

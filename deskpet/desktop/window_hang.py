@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtGui import QImage
 
 from deskpet import ROOT
+from deskpet.animation.role_assets import asset_path
 from deskpet.animation.roster import ROSTER
 
 
@@ -15,15 +16,18 @@ ASSETS = ROOT / "assets" / "hang"
 @lru_cache(maxsize=1)
 def _layout():
     """读取并缓存所有角色的悬挂图集布局与锚点。"""
-    return json.loads((ASSETS / "frames.json").read_text(encoding="utf-8"))
+    try:
+        return json.loads((ASSETS / "frames.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 @lru_cache(maxsize=2)
-def _sheet(asset):
+def _sheet(path):
     """读取并缓存指定角色的悬挂动作图集。"""
-    image = QImage(str(ASSETS / (asset + ".png")))
+    image = QImage(str(path))
     if image.isNull():
-        raise RuntimeError(f"无法读取扒窗动作 {asset}")
+        raise RuntimeError(f"无法读取扒窗动作 {path.stem}")
     return image
 
 
@@ -31,15 +35,26 @@ class WindowHang:
     def __init__(self, name):
         """载入角色对应的悬挂图集布局，并初始化缩放缓存。"""
         self.asset = ROSTER[name].asset
-        self.layout = _layout()[self.asset]
-        self.standing = self.layout["standing"]
+        self.path = asset_path(name, f"hang/{self.asset}.png")
+        self.layout = _layout().get(self.asset)
+        self.standing = self.layout["standing"] if self.layout else 0
         self.last_key = None
         self.last_frame = None
 
     @cached_property
     def sheet(self):
         """返回当前角色的原始悬挂图集。"""
-        return _sheet(self.asset)
+        return _sheet(self.path)
+
+    @property
+    def available(self):
+        """缺少图集或锚点时，由桌宠改为直接下落。"""
+        if not self.layout or not self.path.is_file():
+            return False
+        try:
+            return not self.sheet.isNull()
+        except RuntimeError:
+            return False
 
     def cell(self, progress):
         """返回对应进度的图集帧区域，以及相对于帧左上角的手部和脚底坐标。"""

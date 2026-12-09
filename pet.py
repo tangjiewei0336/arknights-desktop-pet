@@ -19,9 +19,11 @@ from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, Medi
 from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
 from deskpet.animation.rig import CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_region
 from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_pose
+from deskpet.animation.role_assets import BUILTIN_ROLES, installed_roles, role_asset_root, role_available
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.role_picker import RolePicker
 from deskpet.desktop.window_edges import HostLayer, reveal_windows_overlay, visible_windows, window_exists
+from deskpet.desktop.window_hang import WindowHang
 from deskpet.desktop.window_highlight import WindowHighlight
 from deskpet.desktop.window_descent import WindowDescent
 from deskpet.desktop.window_seat import find_seat
@@ -243,11 +245,11 @@ class Amiya(QWidget):
         self._window_seating_enabled = self.settings.value("windowSeatingEnabled", True, type=bool)
         if role is None:
             saved_role = self.settings.value("role", "") if not owner else ""
-            role = saved_role if isinstance(saved_role, str) and saved_role in ROSTER else "阿米娅"
+            role = saved_role if isinstance(saved_role, str) and role_available(saved_role) else "阿米娅"
         self.setWindowTitle(role)
         self.owner = owner
         self.local_guest = False
-        self.effects = OperatorEffects()
+        self.effects = OperatorEffects(role)
         self.desktop = None
         self.file_press = None
         self.file_drag_over = False
@@ -1003,7 +1005,7 @@ class Amiya(QWidget):
                              self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip,
                              walk_broom=self.mode == "walk" and not self.rig.carrying)
             self.effects.clear(self)
-            self.effects = OperatorEffects()
+            self.effects = OperatorEffects(name)
             previous, self.rig = self.rig, replacement
             if previous.carrying:
                 self.rig.carrying = True
@@ -1684,7 +1686,11 @@ class Amiya(QWidget):
         if self.perch_progress < 1.:
             self.perch_release_pending = True
             return
-        self.descent = WindowDescent(self)
+        back = WindowHang(self.rig.name)
+        if not back.available:
+            self.leave_window(jump=True)
+            return
+        self.descent = WindowDescent(self, back)
         self.mode, self.grip, self.side = "unperch", CHEST, 0
         self.hands = self.angle = 0.
         self.unsetCursor()
@@ -2481,12 +2487,17 @@ if __name__ == "__main__":
         QMessageBox.information(None, "明日方舟桌宠 · 需要 X11 或 XWayland", wayland_message)
         sys.exit(1)
     if sys.argv[1:] == ["--check-assets"]:
-        from deskpet.desktop.window_hang import WindowHang
         bench_image()
-        for role in ROSTER:
+        for role in BUILTIN_ROLES:
+            if role_asset_root(role) != ROOT / "assets":
+                raise RuntimeError(f"缺少预装角色资源 {role}")
+        roles = BUILTIN_ROLES if getattr(sys, "frozen", False) else installed_roles()
+        for role in roles:
             model = Rig(role)
             try:
                 hanging = WindowHang(role)
+                if not hanging.available:
+                    raise RuntimeError(f"{role} 扒窗素材缺失")
                 for extension in (0., .5, 1.):
                     frame, grip, soles = hanging.frame(extension, 160)
                     if frame.isNull() or not frame.rect().contains(grip.toPoint()) or soles.y() <= grip.y():

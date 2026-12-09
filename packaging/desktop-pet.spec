@@ -4,6 +4,16 @@ import sys
 import sysconfig
 
 root = Path(SPECPATH).parent
+sys.path.insert(0, str(root))
+from deskpet.animation.role_assets import BUILTIN_ROLES, SHARED_FILES, role_files
+
+assets = root / "assets"
+bundled_assets = set(SHARED_FILES)
+for role in BUILTIN_ROLES:
+    bundled_assets.update(role_files(role))
+asset_data = [(str(assets / name), str(Path("assets") / Path(name).parent))
+              for name in sorted(bundled_assets)]
+
 windows = sys.platform == "win32"
 macos = sys.platform == "darwin"
 python_license = Path(sys.base_prefix) / "LICENSE.txt" if windows else Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
@@ -47,7 +57,7 @@ analysis = Analysis(
     [str(root / "pet.py")], pathex=[str(root)], hiddenimports=xlib_imports,
     excludes=["cryptography"] if macos else [],
     binaries=[(str(native_library), ".")],
-    datas=[(str(root / "assets"), "assets"), (str(root / "packaging/Amiya.ico"), "packaging"), *notices],
+    datas=[*asset_data, (str(root / "packaging/Amiya.ico"), "packaging"), *notices],
 )
 if sys.platform.startswith("linux"):
     import subprocess
