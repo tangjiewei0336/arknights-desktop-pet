@@ -21,6 +21,35 @@ HAND, CHEST, LEG = range(3)
 DANCE_AUTO_FACE = 7
 
 
+class MeshFrame:
+    """Reusable GPU vertex/index data and a shared premultiplied atlas."""
+
+    vertex_stride = 16 * ct.sizeof(ct.c_float)
+    index_stride = ct.sizeof(ct.c_uint32)
+
+    def __init__(self, texture, width, height):
+        self._atlas_pixels = texture
+        self.atlas = QImage(self._atlas_pixels, width, height, QImage.Format_RGBA8888_Premultiplied)
+        self.vertex_capacity = 4096
+        self.index_capacity = 12288
+        self.vertices = ct.create_string_buffer(self.vertex_capacity * self.vertex_stride)
+        self.indices = ct.create_string_buffer(self.index_capacity * self.index_stride)
+        self.counts = (ct.c_int * 2)()
+
+    def grow(self):
+        vertices, indices = self.counts
+        if vertices > self.vertex_capacity:
+            self.vertex_capacity = max(vertices, self.vertex_capacity * 2)
+            self.vertices = ct.create_string_buffer(self.vertex_capacity * self.vertex_stride)
+        if indices > self.index_capacity:
+            self.index_capacity = max(indices, self.index_capacity * 2)
+            self.indices = ct.create_string_buffer(self.index_capacity * self.index_stride)
+
+    def draw(self, function, args):
+        function(*args, self.vertices, self.vertex_capacity, self.indices, self.index_capacity, self.counts)
+        return self.counts[0] <= self.vertex_capacity and self.counts[1] <= self.index_capacity
+
+
 def library_path():
     """返回原生骨骼库的位置，源码运行时在库缺失或过期后重新编译。"""
     windows = sys.platform == "win32"
@@ -61,6 +90,7 @@ def load_library():
         ("model_open", ptr, [ct.c_char_p, i, ct.c_char_p, i, ct.POINTER(ct.c_char_p), ct.POINTER(f), i, i]),
         ("model_prepare_atlas", None, [ptr, i]),
         ("model_alpha_mask", None, [ptr, i, ptr, i, i, i, i, i]),
+        ("model_alpha_top", i, [ptr, i, i, i]),
         ("model_alpha_coverage", None, [ptr, i, ptr, i, i, i]),
         ("model_pose_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_costume_pose", None, [ptr, ct.POINTER(f)]),
@@ -105,6 +135,7 @@ def load_library():
         ("model_carry", None, [ptr, i, f]),
         ("model_draw", None, [ptr, ptr, i, ptr, i, i, f, f, f]),
         ("model_draw_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f]),
+        ("model_draw_mesh_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f, ptr, i, ptr, i, ct.POINTER(i)]),
         ("model_draw_arm_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f, i]),
     ]:
         fn = getattr(api, name)
@@ -139,6 +170,17 @@ def native_alpha_region(image, logical_size, bounds, *, hit_test=False):
     load_library().model_alpha_mask(start, stride, int(VoidPtr(mask.bits())), mask.bytesPerLine(),
                                     rect.width(), rect.height(), scale, hit_test)
     return QRegion(QBitmap.fromImage(mask)).translated(rect.topLeft())
+
+
+def native_alpha_top(image, bounds):
+    """Find the first clickable row in a one-to-one premultiplied frame."""
+    rect = image.rect().intersected(bounds)
+    if rect.isEmpty():
+        return 0
+    stride = image.bytesPerLine()
+    start = int(VoidPtr(image.constBits())) + rect.y()*stride + 4*rect.x()
+    offset = load_library().model_alpha_top(start, stride, rect.width(), rect.height())
+    return rect.top() + offset if offset >= 0 else 0
 
 
 def native_alpha_coverage(image):
@@ -219,14 +261,22 @@ class Rig:
             self.costume = WhaleCostume(self)
         self.set_scale(factor)
         self.frame = QImage()
+        self.mesh_enabled = False
+        self.mesh_frame = None
+        self._mesh_buffer = None
         self.set_render_density(1.)
+
+    def paints_mesh(self):
+        return self.mesh_enabled and self.costume is None and self.turn_phase is None and self.rear_pose is None
 
     def set_render_density(self, device_ratio):
         """用窗体的设备像素比 device_ratio 更新缓冲，返回是否需要重绘。"""
         # Keep the source denser than the physical display. At a 1:1 ratio
         # Qt snaps the image to a whole pixel instead of filtering subpixel motion.
         density = max(DENSITY, device_ratio)
-        if self.costume is None:
+        if self.paints_mesh():
+            density = 1.
+        elif self.costume is None:
             # At 150% zoom the extra half-sample smooths fine hair and outlines.
             # Above that, taper the oversampling cost for multiple animated pets.
             density = max(DENSITY, min(2.5, 1.5*device_ratio), 1.25*device_ratio)
@@ -367,6 +417,9 @@ class Rig:
     def draw(self):
         """按当前动作选择正面渲染或正背面合成。"""
         self.turn_projection = None
+        self.mesh_frame = None
+        if self.mesh_enabled:
+            self.set_render_density(self.device_ratio)
         if self.turn_phase is None and self.rear_pose is None:
             self.draw_front()
             return
@@ -380,7 +433,8 @@ class Rig:
         self.paint_region = self.frame.rect()
 
     def draw_front(self):
-        """将当前正面骨骼或大肥鱼换装绘制到高分辨率帧缓冲。"""
+        """生成正面画面。GPU 路径仅在 CPU 生成一倍命中帧，同时导出网格。"""
+        self.mesh_frame = None
         pixels = self.frame.width()
         multiplier = pixels / self.size
         if self.costume:
@@ -399,9 +453,25 @@ class Rig:
             x, y = rect.x(), rect.y()
             stride = self.frame.bytesPerLine()
             address = ct.addressof(ct.c_ubyte.from_buffer(self.frame.bits())) + y*stride + x*4
-            self.api.model_draw_tile(self.handle, address, rect.width(), rect.height(), stride//4,
-                                     self.texture, self.width, self.height, self.scale*multiplier,
-                                     self.base.x()*multiplier-x, self.base.y()*multiplier-y)
+            args = (self.handle, address, rect.width(), rect.height(), stride//4,
+                    self.texture, self.width, self.height, self.scale*multiplier,
+                    self.base.x()*multiplier-x, self.base.y()*multiplier-y)
+            if not self.paints_mesh():
+                self.api.model_draw_tile(*args)
+                return
+            if self._mesh_buffer is None:
+                self._mesh_buffer = MeshFrame(self.texture, self.width, self.height)
+            mesh = self._mesh_buffer
+            if not mesh.draw(self.api.model_draw_mesh_tile, args):
+                mesh.grow()
+                painter = QPainter(self.frame)
+                painter.setCompositionMode(QPainter.CompositionMode_Source)
+                painter.fillRect(rect, Qt.transparent)
+                painter.end()
+                args = (args[0], int(VoidPtr(self.frame.bits())) + y*stride + x*4, *args[2:])
+                if not mesh.draw(self.api.model_draw_mesh_tile, args):
+                    return
+            self.mesh_frame = mesh
 
 
     def flip_center(self):

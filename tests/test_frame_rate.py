@@ -35,7 +35,7 @@ class FrameRateTest(unittest.TestCase):
 
     def test_fractional_periods_do_not_drift_or_burst_after_a_stall(self):
         """模拟 Qt 按整数毫秒唤醒，验证长期误差与暂停后的间隔。"""
-        with patch("deskpet.desktop.frame_rate.monotonic") as clock:
+        with patch("deskpet.desktop.frame_rate.perf_counter") as clock:
             for fps in FRAME_RATES:
                 with self.subTest(fps=fps):
                     clock.return_value = 0.

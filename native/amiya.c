@@ -2184,6 +2184,15 @@ void model_alpha_mask(const unsigned char *src, int stride, unsigned char *mask,
     }
 }
 
+int model_alpha_top(const unsigned char *src, int stride, int width, int height) {
+    for (int y = 0; y < height; ++y) {
+        const unsigned char *row = src + (size_t)y*stride;
+        for (int x = 0; x < width; ++x)
+            if (row[4*x+3] >= 128) return y;
+    }
+    return -1;
+}
+
 // Preserve faint pixels through Qt's smooth downsampling. Write the same
 // grayscale values as the coverage palette without an intermediate Alpha8 image.
 void model_alpha_coverage(const unsigned char *src, int srcStride, unsigned char *coverage,
@@ -2217,14 +2226,69 @@ void model_prepare_atlas(unsigned char *rgba, int pixels) {
 
 typedef struct { int left, top, right, bottom; } AtlasBounds;
 
+typedef struct {
+    float position_uv[4], tint[4], tile[4], effect[4];
+} MeshVertex;
+
+typedef struct {
+    MeshVertex *vertices;
+    uint32_t *indices;
+    int vertexCapacity, indexCapacity, vertexCount, indexCount;
+} MeshOutput;
+
+static void mesh_vertex(MeshVertex *out, const float *v, const float *uv, int i, float ox, float oy,
+                        AtlasBounds tile, const float *tint, float across, float halo, float du, float dv) {
+    *out = (MeshVertex){ {v[i]-ox, v[i+1]-oy, uv[i], uv[i+1]}, {tint[0], tint[1], tint[2], tint[3]},
+                         {tile.left, tile.top, tile.right, tile.bottom}, {across, halo, du, dv} };
+}
+
+// Export the same clipped triangles and premultiplied tint used for the CPU hit image.
+static void mesh_slot(MeshOutput *out, const float *v, int n, const float *uv, const unsigned short *tri, int count,
+                      float ox, float oy, AtlasBounds tile, const float *tint, float halo,
+                      const EyeLine *eyes, float curl, float mouthCenter, float mouthRadius) {
+    int base = out->vertexCount, index = out->indexCount;
+    out->vertexCount += curl > 0.f ? count : n/2;
+    out->indexCount += count;
+    if (out->vertexCount > out->vertexCapacity || out->indexCount > out->indexCapacity) return;
+    if (curl <= 0.f) {
+        for (int i=0; i<n; i+=2)
+            mesh_vertex(out->vertices+base+i/2, v, uv, i, ox, oy, tile, tint, 0, halo, 0, 0);
+        for (int i=0; i<count; ++i)
+            out->indices[index+i] = base+tri[i];
+        return;
+    }
+    for (int j=0; j<count; j+=3) {
+        int a=2*tri[j], b=2*tri[j+1], c=2*tri[j+2];
+        float bx=v[b]-v[a], by=v[b+1]-v[a+1], cx=v[c]-v[a], cy=v[c+1]-v[a+1];
+        float det=bx*cy-by*cx;
+        float du=0.f, dv=0.f;
+        if (fabsf(det) >= 1e-5f) {
+            float wu = (bx*eyes->upY+by*eyes->upX)*curl/det;
+            float wv = (cx*eyes->upY+cy*eyes->upX)*curl/det;
+            du = (uv[c]-uv[a])*wu - (uv[b]-uv[a])*wv;
+            dv = (uv[c+1]-uv[a+1])*wu - (uv[b+1]-uv[a+1])*wv;
+        }
+        for (int k=0; k<3; ++k) {
+            int i=2*tri[j+k];
+            float across = (v[i]*eyes->upY + v[i+1]*eyes->upX - mouthCenter)/mouthRadius;
+            mesh_vertex(out->vertices+base+j+k, v, uv, i, ox, oy, tile, tint, across, halo, du, dv);
+            out->indices[index+j+k] = base+j+k;
+        }
+    }
+}
+
 static inline uint32_t border_texel(const unsigned char *texture, int stride, AtlasBounds tile, int x, int y) {
     if (x < tile.left || y < tile.top || x >= tile.right || y >= tile.bottom) return 0;
     return texel(texture + 4*(y*stride+x));
 }
 
+static inline unsigned lerp_alpha(unsigned a, unsigned b, unsigned fraction) {
+    return (a*(256-fraction) + b*fraction + 128) >> 8;
+}
+
 static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity,
                       unsigned char *dst, int width, int height, int stride, const unsigned char *tex, int tw, int th,
-                      float scale, float ox, float oy) {
+                      float scale, float ox, float oy, MeshOutput *mesh) {
     if (slot->color.a <= 0.f || opacity <= 0.f) return;
     const float *uv; const unsigned short *tri; int count;
     float *v = m->vertices;
@@ -2270,6 +2334,11 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
     }
     float alpha = slot->color.a * opacity;
     float red = alpha*slot->color.r, green = alpha*slot->color.g, blue = alpha*slot->color.b;
+    if (mesh) {
+        const float tint[] = {red, green, blue, alpha};
+        mesh_slot(mesh, v, n, uv, tri, count, ox, oy, tile, tint, slot == m->halo ? m->haloMode : 0,
+                  eyes, curl, mouthCenter, mouthRadius);
+    }
     int untinted = alpha == 1.f && slot->color.r == 1.f && slot->color.g == 1.f && slot->color.b == 1.f;
     for (int j=0;j<count;j+=3) {
         int a=2*tri[j],b=2*tri[j+1],c=2*tri[j+2];
@@ -2283,7 +2352,9 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
         if (v[mid+1] > v[high+1]) { int t=mid; mid=high; high=t; }
         if (v[low+1] > v[mid+1]) { int t=low; low=mid; mid=t; }
         float yLow=v[low+1], yMid=v[mid+1], yHigh=v[high+1];
-        int top=fmaxf(0,ceilf(yLow-.5f)), bottom=fminf(height,ceilf(yHigh-.5f));
+        int top=(int)ceilf(yLow-.5f), bottom=(int)ceilf(yHigh-.5f);
+        if (top < 0) top = 0;
+        if (bottom > height) bottom = height;
         if (top >= bottom) continue;
         float longSlope = (v[high]-v[low])/(yHigh-yLow);
         float upperSlope = yMid>yLow ? (v[mid]-v[low])/(yMid-yLow) : 0.f;
@@ -2305,8 +2376,10 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
             float row = iy+.5f;
             float longX = v[low] + (row-yLow)*longSlope;
             float shortX = row<yMid ? v[low]+(row-yLow)*upperSlope : v[mid]+(row-yMid)*lowerSlope;
-            int first = fmaxf(0, ceilf(fminf(longX,shortX)-.5f));
-            int end = fminf(width, ceilf(fmaxf(longX,shortX)-.5f));
+            int first = (int)ceilf((longX < shortX ? longX : shortX)-.5f);
+            int end = (int)ceilf((longX > shortX ? longX : shortX)-.5f);
+            if (first < 0) first = 0;
+            if (end > width) end = width;
             if (first >= end) continue;
             float rowU = tw*uv[a] - .5f + (row-y)*duY;
             float rowV = th*uv[a+1] - .5f + (row-y)*dvY;
@@ -2316,6 +2389,10 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
             int64_t scanU = linear ? (int64_t)(startU*precision) + (1 << 15) : 0;
             int64_t scanV = linear ? (int64_t)(startV*precision) + (1 << 15) : 0;
             for (int ix=first; ix<end; ix++, scanU+=stepU, scanV+=stepV) {
+                unsigned char *q = dst + 4*(iy*stride+ix);
+                // The Quick view already draws the color. Opaque coverage
+                // below this slot stays opaque regardless of this sample.
+                if (mesh && q[3] == 255) continue;
                 int64_t u=scanU, t=scanV;
                 if (!linear) {
                     // Curved mouths and very thin triangles use the original
@@ -2347,6 +2424,14 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
                 }
                 if (!(tl | tr | bl | br)) continue;
                 unsigned fu=(u >> 16) & 255, ft=(t >> 16) & 255;
+                if (mesh) {
+                    unsigned upper = lerp_alpha(tl >> 24, tr >> 24, fu);
+                    unsigned lower = lerp_alpha(bl >> 24, br >> 24, fu);
+                    unsigned a = lerp_alpha(upper, lower, ft);
+                    if (alpha != 1.f) a = (unsigned)(a*alpha + .5f);
+                    q[3] = a + (q[3]*(255-a) + 127)/255;
+                    continue;
+                }
                 uint64_t upper = lerp_rgba(expand_rgba(tl), expand_rgba(tr), fu);
                 uint64_t lower = lerp_rgba(expand_rgba(bl), expand_rgba(br), fu);
                 uint64_t filtered = lerp_rgba(upper, lower, ft);
@@ -2361,7 +2446,6 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
                     }
                     color = rgb | (a << 24);
                 }
-                unsigned char *q = dst + 4*(iy*stride+ix);
                 unsigned ca = color >> 24;
                 if (!untinted) {
                     unsigned r = (unsigned)((color & 255)*red + .5f);
@@ -2380,7 +2464,7 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
 
 static void draw_greeting_tile(Model *m, unsigned char *dst, int width, int height, int stride,
                                const unsigned char *tex, int tw, int th, float scale, float ox, float oy,
-                               int onlyArm) {
+                               int onlyArm, MeshOutput *mesh) {
     // Draw each complete arm once. A second, faded copy darkens the outlines
     // and makes the sleeve appear to split around the head as it moves.
     spSlot **order = raised_greeting_order(m);
@@ -2399,17 +2483,17 @@ static void draw_greeting_tile(Model *m, unsigned char *dst, int width, int heig
             if (clip) spSkeletonClipping_clipStart(m->clipper, clip, (spClippingAttachment*)clip->attachment);
             activeClip = clip;
         }
-        draw_slot(m, slot, &eyes, 1.f, dst, width, height, stride, tex, tw, th, scale, ox, oy);
+        draw_slot(m, slot, &eyes, 1.f, dst, width, height, stride, tex, tw, th, scale, ox, oy, mesh);
     }
     spSkeletonClipping_clipEnd2(m->clipper);
 }
 
 // Composite atlas triangles directly into Qt's premultiplied RGBA framebuffer.
 static void draw_tile(Model *m, unsigned char *dst, int width, int height, int stride, const unsigned char *tex,
-                      int tw, int th, float scale, float ox, float oy, int onlyArm) {
+                      int tw, int th, float scale, float ox, float oy, int onlyArm, MeshOutput *mesh) {
     // The caller clears the previous pose and supplies a transparent tile.
     if (m->greeting > .001f && m->greeting > m->lift && !m->handsBehindHead && !m->danceArmInFront) {
-        draw_greeting_tile(m, dst, width, height, stride, tex, tw, th, scale, ox, oy, onlyArm);
+        draw_greeting_tile(m, dst, width, height, stride, tex, tw, th, scale, ox, oy, onlyArm, mesh);
         return;
     }
     int slots = m->s->slotsCount;
@@ -2466,7 +2550,7 @@ static void draw_tile(Model *m, unsigned char *dst, int width, int height, int s
                     int raised = front > 0.f && lifted_slot(m, slot, m->liftedSide);
                     float opacity = pass ? (raised ? front : 0.f) : (raised && front >= 1.f ? 0.f : 1.f);
                     if (opacity > 0.f)
-                        draw_slot(m, slot, &eyes, opacity, dst, width, height, stride, tex, tw, th, scale, ox, oy);
+                        draw_slot(m, slot, &eyes, opacity, dst, width, height, stride, tex, tw, th, scale, ox, oy, mesh);
                 }
             }
             // An invisible or empty end slot still terminates the clipping interval.
@@ -2478,12 +2562,21 @@ static void draw_tile(Model *m, unsigned char *dst, int width, int height, int s
 
 void model_draw_tile(Model *m, unsigned char *dst, int width, int height, int stride, const unsigned char *tex,
                      int tw, int th, float scale, float ox, float oy) {
-    draw_tile(m, dst, width, height, stride, tex, tw, th, scale, ox, oy, -1);
+    draw_tile(m, dst, width, height, stride, tex, tw, th, scale, ox, oy, -1, NULL);
+}
+
+void model_draw_mesh_tile(Model *m, unsigned char *dst, int width, int height, int stride, const unsigned char *tex,
+                          int tw, int th, float scale, float ox, float oy, MeshVertex *vertices, int vertexCapacity,
+                          uint32_t *indices, int indexCapacity, int *counts) {
+    MeshOutput mesh = {vertices, indices, vertexCapacity, indexCapacity, 0, 0};
+    draw_tile(m, dst, width, height, stride, tex, tw, th, scale, ox, oy, -1, &mesh);
+    counts[0] = mesh.vertexCount;
+    counts[1] = mesh.indexCount;
 }
 
 void model_draw_arm_tile(Model *m, unsigned char *dst, int width, int height, int stride,
                          const unsigned char *tex, int tw, int th, float scale, float ox, float oy, int side) {
-    draw_tile(m, dst, width, height, stride, tex, tw, th, scale, ox, oy, m->armCount == 1 ? 0 : side);
+    draw_tile(m, dst, width, height, stride, tex, tw, th, scale, ox, oy, m->armCount == 1 ? 0 : side, NULL);
 }
 
 void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex,

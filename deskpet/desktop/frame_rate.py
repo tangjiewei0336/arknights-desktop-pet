@@ -1,13 +1,21 @@
 """Keep all active pets at a given frame rate on the same Qt wake-up."""
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import math
-from time import monotonic
+from time import perf_counter
 
 from PySide6.QtCore import QMetaMethod, QObject, Qt, QTimer, Signal
+
+from deskpet.desktop.window_moves import move_input_windows
 
 
 FRAME_RATES = (30, 45, 60, 90, 120)
 DEFAULT_FRAME_RATE = 60
+
+
+@lru_cache(maxsize=1)
+def _pose_workers():
+    return ThreadPoolExecutor(max_workers=4, thread_name_prefix="pet-pose")
 
 
 class FrameClock(QTimer):
@@ -21,24 +29,43 @@ class FrameClock(QTimer):
         self.setTimerType(Qt.PreciseTimer)
         self.setSingleShot(True)
         self.timeout.connect(self._advance)
+        self.pending_draws = None
 
     def start(self):
         """从当前时刻重新计时，丢弃暂停前的帧时间。"""
-        self._deadline = monotonic() + 1. / self.fps
+        self._deadline = perf_counter() + 1. / self.fps
         super().start(math.ceil(1000 / self.fps))
 
     def _advance(self):
         """累加精确帧间隔，抵消整数毫秒舍入误差，长时间停顿后不补帧。"""
         if not self.isSignalConnected(QMetaMethod.fromSignal(self.frame)):
             return
-        now = monotonic()
+        now = perf_counter()
         period = 1. / self.fps
         if now - self._deadline > period / 2:
             self._deadline = now
         self._deadline += period
         # 在绘制前预约下一帧，把所有角色的绘制耗时计入帧间隔。
         super().start(math.ceil((self._deadline - now) * 1000))
-        self.frame.emit()
+        previous = self.pending_draws
+        draws = self.pending_draws = []
+        try:
+            self.frame.emit()
+        finally:
+            self.pending_draws = previous
+        if len(draws) > 1:
+            # Each job owns a different Spine model and QImage. QWidget and
+            # Qt Quick access stays on this thread after all jobs have joined.
+            jobs = [_pose_workers().submit(draw) for draw, _, _ in draws]
+            try:
+                move_input_windows([placement for _, _, placement in draws])
+            finally:
+                for job in jobs:
+                    job.result()
+        elif draws:
+            draws[0][0]()
+        for _, present, _ in draws:
+            present()
 
 
 @lru_cache(maxsize=len(FRAME_RATES))
@@ -72,6 +99,13 @@ class FrameTimer(QObject):
 
     def isActive(self):
         return self._clock is not None
+
+    def defer_draw(self, draw, present, position):
+        pending = self._clock.pending_draws if self._clock else None
+        if pending is None:
+            return False
+        pending.append((draw, present, (self.parent(), position)))
+        return True
 
     def start(self):
         if self._clock is None:

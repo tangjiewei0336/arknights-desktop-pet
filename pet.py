@@ -10,7 +10,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QStandardPaths, Qt
 from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTip, QWidget
 
-from deskpet.animation.operator_effects import OperatorEffects
+from deskpet.animation.operator_effects import OperatorEffects, TALULAH
 from deskpet.desktop.displays import display_neighbor
 from deskpet.desktop.frame_rate import FrameTimer
 from deskpet.network.file_portal import FilePortal
@@ -18,7 +18,7 @@ from deskpet.network.file_hand import draw_packet, packet_rect
 from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
 from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
 from deskpet.animation.rig import (
-    CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_coverage, native_alpha_region,
+    CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_coverage, native_alpha_region, native_alpha_top,
 )
 from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_pose
 from deskpet.animation.roster import ROSTER
@@ -536,9 +536,10 @@ class Amiya(QWidget):
         self.root = anchor - self.held_offset()
 
     @staticmethod
-    def begin_frame(widget):
+    def begin_frame(widget, ratio=None):
         """为给定窗体创建或复用当前像素密度的帧缓冲，并清除先前的绘制范围。"""
-        ratio = widget.devicePixelRatioF()
+        if ratio is None:
+            ratio = widget.devicePixelRatioF()
         physical_size = widget.size() * ratio
         if widget.frame.size() != physical_size or widget.frame.devicePixelRatio() != ratio:
             widget.frame = QImage(physical_size, QImage.Format_ARGB32_Premultiplied)
@@ -608,15 +609,8 @@ class Amiya(QWidget):
         # Qt.ThresholdDither includes alpha values from 128 through 255.
         return self.logical_hit_image().pixel(point) >> 24 >= 128
 
-    def redraw(self, refresh_hover_area=False):
-        """根据姿态和当前屏幕摆放窗体，绘制角色与覆盖内容并同步命中区域。
-
-        切换角色或体型时可传入 refresh_hover_area，使媒体控件使用更新后的悬停轮廓。
-        """
-        if self.mode in ("cross", "enter", "exit"):
-            self.effects.clear(self)
-            self.draw_crossing()
-            return
+    def frame_corner(self):
+        """返回当前姿态所需的逻辑窗体位置。"""
         corner = self.root - self.window_anchor
         if self.portal:
             corner = QPointF(self.portal.corner(self))
@@ -632,13 +626,32 @@ class Amiya(QWidget):
             area = self.display.availableGeometry()
             corner.setX(clamp(corner.x(), area.left(), area.right()+1-self.width()))
             corner.setY(clamp(corner.y(), area.top(), area.bottom()+1-self.height()))
-        corner = corner.toPoint()
-        self.move(corner)
+        return corner.toPoint()
+
+    def redraw(self, refresh_hover_area=False):
+        """根据姿态和当前屏幕摆放窗体，绘制角色与覆盖内容并同步命中区域。
+
+        切换角色或体型时可传入 refresh_hover_area，使媒体控件使用更新后的悬停轮廓。
+        """
+        if self.mode in ("cross", "enter", "exit"):
+            self.effects.clear(self)
+            self.draw_crossing()
+            return
+        corner = self.frame_corner()
+        if self.pos() != corner:
+            self.move(corner)
         self.origin = self.root - QPointF(corner)
         ratio = self.devicePixelRatioF()
-        if self.rig.set_render_density(ratio):
+        mesh_enabled = bool(self.gpu_display and self.gpu_display.supports_mesh
+                            and not self.portal and not self.bench and self.descent is None
+                            and self.mode not in ("pair", "gesture") and not self.rig.carrying
+                            and (self.rig.name != TALULAH or time.monotonic() < self.effects.ready_at))
+        mesh_changed = self.rig.mesh_enabled != mesh_enabled
+        self.rig.mesh_enabled = mesh_enabled
+        if self.rig.set_render_density(ratio) or mesh_changed:
             self.rig.draw()
-        painter = self.begin_frame(self)
+        mesh = self.rig.mesh_frame
+        painter = self.begin_frame(self, 1. if mesh is not None else ratio)
         previous_bounds = self._painted_bounds
         if self.bench and next(iter(self.bench.occupants.values())) is self:
             opacity = max(p.rest_progress for p in self.bench.occupants.values())
@@ -674,7 +687,12 @@ class Amiya(QWidget):
         if self.owner:
             width = min(180, self.fontMetrics().horizontalAdvance(self.owner)+16)
             cx = clamp(self.origin.x(), area.left()+width/2, area.right()-width/2)
-            anchor = self.media_hover_bridge.top() if not self.media_hover_bridge.isEmpty() else self.body_region.boundingRect().top()
+            if not self.media_hover_bridge.isEmpty():
+                anchor = self.media_hover_bridge.top()
+            elif mesh is not None and self._body_region is None:
+                anchor = native_alpha_top(self.frame, self._body_bounds)
+            else:
+                anchor = self.body_region.boundingRect().top()
             if not self.effects.target.isEmpty():
                 anchor = min(anchor, self.effects.target.top())
             if self.portal:
@@ -692,7 +710,9 @@ class Amiya(QWidget):
             painted = painted.united(self.name_rect.adjusted(-1, -1, 1, 1))
         self._painted_bounds = painted.intersected(self.rect())
         if self.gpu_display is not None:
-            self.gpu_display.present(self.frame, self.buttons)
+            pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y()) if mesh else None
+            badge = self.name_rect if self.owner else None
+            self.gpu_display.present(self.frame, self.buttons, mesh=mesh, pose=pose, badge=badge)
         # Windows layered windows already pass through zero-alpha pixels.
         # Cocoa and X11 need an explicit shape for native pointer routing.
         if self.native_shape:
@@ -2129,6 +2149,10 @@ class Amiya(QWidget):
 
     def draw_edge_frame(self, widget, origin, *, paired=False):
         """将跨屏中的角色投影并裁剪到给定窗体。"""
+        if self.rig.mesh_enabled:
+            self.rig.mesh_enabled = False
+            self.rig.set_render_density(self.devicePixelRatioF())
+            self.rig.draw()
         painter = self.begin_frame(widget)
         painter.save()
         painter.translate(origin)
@@ -2402,10 +2426,12 @@ class Amiya(QWidget):
         self.hands = clamp(self.hands + (speed if greeting else -speed), 0., 1.)
         reach = self.hands*self.hands*(3. - 2.*self.hands)
         pose = self.release_pose(dt)
+        batch_draw = (self.mode == "walk" and self.gpu_display is not None and self.gpu_display.shared
+                      and self.rig.paints_mesh() and not holding_local_file)
         self.rig.step(dt, self.side, self.weight, self.angle*self.facing,
                       self.air, self.leg_lag, impact, face, flip=pose,
                       hands=reach*(1.-self.weight), grip=self.grip,
-                      walk_broom=self.mode in ("walk", "hover"))
+                      walk_broom=self.mode in ("walk", "hover"), redraw=not batch_draw)
         if recovering:
             # In flight the center of mass carries its momentum. On contact
             # it travels along the floor as the body rolls onto its feet.
@@ -2446,6 +2472,10 @@ class Amiya(QWidget):
                 self.walk_across_displays(area, stride)
         if self.descent and not self.descent.airborne(self, dt):
             self.descent = None
+        if batch_draw:
+            if self.mode == "walk" and self.timer.defer_draw(self.rig.draw, self.redraw, self.frame_corner()):
+                return
+            self.rig.draw()
         self.redraw()
 
 
