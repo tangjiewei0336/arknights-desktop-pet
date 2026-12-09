@@ -104,4 +104,5 @@ class ContactRigTest(unittest.TestCase):
                 region = transform.mapRect(bounds).toAlignedRect()
                 alpha = sum(image.constBits()[3::4])
                 self.assertGreater(alpha, 0)
-                self.assertEqual(alpha, sum(image.copy(region).constBits()[3::4]))
+                cropped = image.copy(region)
+                self.assertEqual(alpha, sum(cropped.constBits()[3::4]))

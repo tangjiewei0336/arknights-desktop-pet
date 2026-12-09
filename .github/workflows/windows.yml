@@ -21,6 +21,10 @@ jobs:
         run: python -m pip install -r requirements.txt PySide6-Essentials==6.8.3 pyinstaller==6.22.3
       - name: Build and test the portable ZIP
         run: python packaging/build-windows.py
+      - name: Verify window edge seating on the Windows desktop
+        env:
+          QT_QPA_PLATFORM: windows
+        run: python tests/windows_window_seat_smoke.py --exe dist/ArknightsDesktopPet/ArknightsDesktopPet.exe
       - name: Verify file delivery and automatic return on the Windows desktop
         env:
           QT_QPA_PLATFORM: windows

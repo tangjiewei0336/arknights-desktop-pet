@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>明日方舟桌宠使用指南 · v2.2.0 正式版</title><style>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>明日方舟桌宠使用指南 · v2.3.0</title><style>
 @page{size:A4;margin:0}
 *{box-sizing:border-box}
 html,body{padding:0;margin:0}
@@ -117,17 +117,17 @@ body{font-size:11.5pt;line-height:1.62}
 .pairing{display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:5mm;margin:4mm 0 6mm}.pairing img{display:block;width:100%;border-radius:2mm}.pairing figcaption{margin-top:2mm;font-size:10pt;line-height:1.55}</style>
 <!-- 在 Chrome 打开此页，选择“打印 → 另存为 PDF”，选 A4、100% 缩放、开启背景图形并关闭页眉页脚。 -->
 <body>
-<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>v2.2.0 正式版</span></header>
+<section class="sheet starter" id="start"><header><span>明日方舟桌宠　/　使用指南</span><span>v2.3.0</span></header>
 
 <div class="hero"><div><p class="eyebrow">安装与启动</p><h1>明日方舟桌宠</h1><p class="lead">和干员一起听歌、串门，也可以请她把文件送到朋友的电脑。</p></div><figure><img src="images/cover.webp" alt="缪尔赛思、阿米娅和塞雷娅"></figure></div>
-<div class="sectionhead"><h3>按系统和文件名后缀选安装包</h3><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.2.0">下载 v2.2.0 正式版 ↗</a></div>
+<div class="sectionhead"><h3>按系统和文件名后缀选安装包</h3><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest">下载最新正式版 ↗</a></div>
 <div class="rows">
 <div class="row"><div class="os">macOS<span class="sub">14.4 或更高</span></div><p>下载 <b>macOS-universal.dmg</b>，打开后把 <b>Arknights Desktop Pet</b> 拖进「应用程序」，再从那里启动。Intel 和 Apple 芯片使用同一份。</p></div>
 
 <div class="row"><div class="os">Windows<span class="sub">Intel / AMD 64 位</span></div><p>下载 <b>Windows-x64.zip</b>，选择「全部解压缩」。打开解压出的 <b>ArknightsDesktopPet</b> 文件夹，双击 <b>ArknightsDesktopPet.exe</b>。</p></div>
 
 <div class="row"><div class="os">Linux<span class="sub">X11 / XWayland</span></div><p>在终端运行 <code>uname -m</code> 查看架构，再选对应的 <b>.tar.gz</b>。<br><b>x86_64</b> 对应 Intel / AMD（glibc 2.35 起）。<br><b>aarch64</b> 对应 ARM64（glibc 2.39 起）。</p></div></div>
-<div class="tagline"><h3>在 Linux 上启动</h3><p>在存放安装包的文件夹中打开终端，执行以下两行命令。</p><div class="cmd">tar -xzf "Arknights-Desktop-Pet-2.2.0-Linux-$(uname -m).tar.gz"
+<div class="tagline"><h3>在 Linux 上启动</h3><p>在存放安装包的文件夹中打开终端，把示例版本号换成下载的版本。</p><div class="cmd">tar -xzf "Arknights-Desktop-Pet-2.3.0-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet</div><p class="small">也可以在文件管理器里双击同名程序。Linux 和 Windows 用户移动桌宠时，请保留解压后的整个文件夹，包括里面的 <code>_internal</code>。</p></div>
 <div class="startup"><h3>首次启动</h3><p><b>Mac</b>　此版尚未经过 Apple 公证。如果确认下载自本项目，遇到拦截时，可按苹果说明在「隐私与安全性」中选择「仍要打开」。<a href="https://support.apple.com/zh-cn/102445">苹果操作说明 ↗</a></p><p><b>Linux</b>　如果提示需要 X11，在 Wayland 桌面启用 XWayland，或在登录界面选用 X11 会话后再启动。</p></div><nav class="toc"><a href="#interact">02　鼠标与设置</a><a href="#perch">03　坐上窗沿</a><a href="#music">04　音乐与舞步</a><a href="#visit">05　跨屏与串门</a><a href="#delivery">06　暂存与发送</a><a href="#receive">07　接收与续传</a></nav>
 
@@ -139,10 +139,10 @@ body{font-size:11.5pt;line-height:1.62}
 <div><b><span class="key">2</span> 胸口</b><p>点头部也能拎起。她会低头蜷腿。松手时伸脚迎地，再站直继续走。</p></div>
 <div><b><span class="key">3</span> 小腿</b><p>抓住任一小腿倒提，手里的文件会掉下，传输照常进行。松手后她会走过去捡回。缪尔赛思也会掉自己的文件夹。</p></div></div></div>
 <div class="rest"><div><h3>让她坐一会儿</h3><p>右键选「坐下休息」，她会一直坐到你轻点角色或板凳。平时走动约 2–4 分钟后，她也会自己找凳子，休息 1–5 分钟再起身。</p></div><img src="images/sit.webp" alt="坐在板凳一端的阿米娅"></div>
-<h3>右键自己的角色，打开「设置」</h3>
-<div class="data"><div><b>切换干员…</b><span>打开头像面板，从 20 位角色中点选。窗口较小时可向下滚动，当前角色的头像右上角带有勾选标记。</span></div>
+<h3>右键自己的角色或托盘图标，打开「设置 → 常规」</h3>
+<div class="data"><div><b>切换干员</b><span>点击右侧的名字打开头像面板。窗口较小时可向下滚动，当前角色的头像右上角带有勾选标记。</span></div>
 <div><b>人物大小</b><span>大为 100%，中为 80%，小为 60%。重启后会记住。</span></div>
-<div><b>表情</b><span>选「随互动变化」，或固定为微笑、紧张、闭眼。</span></div>
+<div><b>表情</b><span>选「随互动变化」，或固定为自然、微笑、紧张、闭眼、专注或惊讶。</span></div>
 <div><b>开机启动</b><span>先把程序放到固定位置，再勾选。每次登录会自动启动一只桌宠。</span></div></div>
 <p class="note">点击新约能天使的光环可点亮或熄灭。塔露拉头顶出现技能图标时，点击可放出横向火雨。</p>
 <footer><span>左键拖动或轻点　·　右键打开菜单</span><span class="pg">02 / 07</span></footer></section>
@@ -155,7 +155,7 @@ body{font-size:11.5pt;line-height:1.62}
 <h3>拖到发光处，再松手</h3>
 <div class="steps">
 
-<div class="step"><span class="index">01</span><div><b>右键打开「设置」，勾选「允许坐上窗沿」。</b><p>这个选项默认开启。关闭后，角色在窗口附近松手也会落回桌面。</p></div></div>
+<div class="step"><span class="index">01</span><div><b>在「设置 → 常规」中打开「允许坐上窗沿」。</b><p>这个选项默认开启。关闭后，角色在窗口附近松手也会落回桌面。</p></div></div>
 
 <div class="step"><span class="index">02</span><div><b>拎起她，让髋部靠近窗口顶边。</b><p>髋部与顶边相距小于当前屏幕高度的 10% 时，能坐的那段边缘会渐渐亮起。顺着这道柔光拖到合适的位置。</p></div></div>
 
@@ -166,7 +166,7 @@ body{font-size:11.5pt;line-height:1.62}
 <figure><img src="images/turn.webp" alt="角色转身面向窗口"><figcaption>轻点后转身</figcaption></figure>
 <figure><img src="images/hang.webp" alt="角色背对用户，抓住窗沿垂下身体"><figcaption>抓稳后放低身体</figcaption></figure>
 </div>
-<div class="panel"><h3>窗沿一直没亮？</h3><p>先退出窗口的全屏或最大化状态，把上方留空，并确认顶边没有被其他窗口挡住。也可以把「设置 → 人物大小」调到中或小，再靠近顶边。</p><p>Linux 可选择 X11 或 XWayland 应用的窗口。窗口最小化、关闭或闪退后，她会落回桌面并继续走动。</p></div>
+<div class="panel"><h3>窗沿一直没亮？</h3><p>先退出窗口的全屏或最大化状态，把上方留空，并确认顶边没有被其他窗口挡住。也可以把「设置 → 常规 → 人物大小」调到中或小，再靠近顶边。</p><p>Linux 可选择 X11 或 XWayland 应用的窗口。窗口最小化、关闭或闪退后，她会落回桌面并继续走动。</p></div>
 <p class="note">坐在窗沿时会暂停后空翻。想回到平地跳舞，轻点让她转身、抓边、蹬开，落地后移开鼠标。</p>
 
 
@@ -178,7 +178,7 @@ body{font-size:11.5pt;line-height:1.62}
 <div class="steps">
 <div class="step"><span class="index">01</span><div><b>在自己的角色上点右键，勾选「随音乐起舞」。</b><p>想在地面跳舞，先让她站起来。在平常用的播放器放首歌。Mac 首次开启时，按系统提示允许录制系统音频。</p></div></div>
 <div class="step"><span class="index">02</span><div><b>关掉菜单，把指针移开。</b><p>让她恢复走动。听到节拍后，她会开始跳舞。再次右键可以看当前 BPM、音乐氛围和段落。</p></div></div>
-<div class="step"><span class="index">03</span><div><b>想看某个动作，右键打开「设置 → 舞步」。</b><p>试试「应援跳」「背身踏拍」或「月牙侧弧」。选回「自动编舞」，安静的乐句会轻轻摇头，高潮时有机会转身。暂停音乐，她会收势继续走。</p></div></div></div>
+<div class="step"><span class="index">03</span><div><b>想看某个动作，打开「设置 → 常规 → 舞步」。</b><p>试试「应援跳」「背身踏拍」或「月牙侧弧」。选回「自动编舞」，安静的乐句会轻轻摇头，高潮时有机会转身。暂停音乐，她会收势继续走。</p></div></div></div>
 <h3>已经放歌，角色还在走？</h3>
 <div class="data platforms"><div><b>macOS</b><span>在「系统设置 → 隐私与安全性」检查系统音频录制权限。若只是头顶按钮无响应，检查「辅助功能」里的桌宠开关。</span></div>
 <div><b>Windows</b><span>桌宠监听默认播放设备。确认播放器和系统选中了同一副耳机或音箱。</span></div>
@@ -190,9 +190,9 @@ body{font-size:11.5pt;line-height:1.62}
 <div class="title"><p class="eyebrow">多屏与多人</p><h2>走到另一块屏幕上</h2><p class="lead">接上扩展屏，她就能在几块屏幕之间走动。想去朋友的电脑，两台电脑都要开启局域网穿屏。</p></div>
 <div class="panel"><h3>一台电脑接了多个显示器</h3><p>在系统显示设置中选择扩展桌面。桌宠走到边缘会从下一块屏幕走进来，也可以用鼠标直接把她拎过去。镜像显示时，两块屏幕呈现同一桌面。</p></div>
 <div class="visit"><h3>让两台电脑互相串门</h3><div class="steps" style="margin:1.8mm 0">
-<div class="step"><span class="index">01</span><div>把两台电脑连到同一局域网。在<b>各自的桌宠</b>上右键，打开「设置 → 局域网穿屏」，勾选「开启局域网穿屏」。</div></div>
-<div class="step"><span class="index">02</span><div>到同一菜单查看「已发现 N 台电脑」。在「修改我的名字…」填入昵称。出门后，这个名字会显示在角色头顶，默认是电脑账号名。</div></div>
-<div class="step"><span class="index">03</span><div>让角色自由走动。走到本机整条屏幕路线的尽头时，有 <b>25%</b> 的机会随机走进一台开放串门且有空位的电脑。</div></div></div></div>
+<div class="step"><span class="index">01</span><div>把两台电脑连到同一局域网。在<b>各自的桌宠</b>上右键，打开「设置 → 局域网与互信」，再打开「开启局域网穿屏」。</div></div>
+<div class="step"><span class="index">02</span><div>在同一页查看已发现的电脑数，并在「我的名字」填入昵称。出门后，这个名字会显示在角色头顶，默认是电脑账号名。</div></div>
+<div class="step"><span class="index">03</span><div>让角色自由走动。走到本机整条屏幕路线的尽头时，有 <b>25%</b> 的机会随机去一台开启局域网穿屏的电脑串门。</div></div></div></div>
 <div class="duet"><img src="images/duet.webp" alt="缪尔赛思与阿米娅面对面跳舞"><div><h3>访客来了，可以一起做什么？</h3><p>接待方开启「随音乐起舞」，自己和一位走动中的访客会靠近、面对面跟同一拍跳。休息时一张凳子能背靠背坐两人。访客会坐 1–5 分钟。</p></div></div>
 <p class="note"><b>单机随机串门</b>　默认关闭。右键打开「设置 → 常规 → 单机随机串门」后，本机访客会随机出现，头顶显示角色名。文件拖给访客暂存后，访客会原地等候，取走后再走。主人开启「随音乐起舞」后，也能和本机访客一起跳。「设置 → 常规 → 桌面人数上限」可选 3–10 人，默认 5 人，包含自己的桌宠。局域网访客和送件干员优先到场，超额时会请单机访客走离。</p>
 <div class="help"><h3>找回自己的桌宠</h3><p>右键 Mac 菜单栏或 Windows / Linux 托盘里的桌宠图标，选「召回我的桌宠」，她会出现在鼠标所在的屏幕。Linux 桌面没有托盘时，点召回窗口里的按钮也能带她回家。在朋友的电脑上，可以右键访客，选「送回主人身边」。</p><p class="caption"><b>一直显示 0 台？</b>　确认双方都已开启串门。Mac 允许访问本地网络，Windows 防火墙允许桌宠在当前专用网络通信。访客 Wi-Fi 的设备隔离也可能阻止互相发现。</p></div>
@@ -203,7 +203,7 @@ body{font-size:11.5pt;line-height:1.62}
 <header><span>明日方舟桌宠　/　使用指南</span><span>暂存与发送</span></header>
 
 <div class="title"><p class="eyebrow">文件投递</p><h2>先信任电脑，再交给桌宠</h2><p class="lead">双方都需要支持「文件传输信任」的版本。两台电脑都开启局域网穿屏，由其中一台发起申请。</p></div>
-<div class="pairing"><figure><img src="images/device-trust.webp" alt="申请方设置中的在线电脑和申请互信按钮"><figcaption><b>申请方</b>　右键打开「设置 → 文件传输信任」，选中在线电脑，点击「申请互信」。</figcaption></figure><figure><img src="images/trust-request.webp" alt="对方桌宠收到申请，显示双方名称和设备 ID，提供拒绝与同意互信按钮"><figcaption><b>接收方</b>　申请窗口会显示双方的名称和设备 ID。确认是预期的申请后点「同意互信」。两端都会保存这段关系。</figcaption></figure></div>
+<div class="pairing"><figure><img src="images/device-trust.webp" alt="在线电脑和申请互信按钮示意"><figcaption><b>申请方</b>　打开「设置 → 局域网与互信」，选中在线电脑，点击「申请互信」。</figcaption></figure><figure><img src="images/trust-request.webp" alt="对方桌宠收到申请，显示双方名称和设备 ID，提供拒绝与同意互信按钮"><figcaption><b>接收方</b>　申请窗口会显示双方的名称和设备 ID。确认是预期的申请后点「同意互信」。两端都会保存这段关系。</figcaption></figure></div>
 <h3>拖入文件后，选择投递方式</h3>
 <div class="data">
 <div><b>本机暂存</b><span>没有互信设备也可以把文件拖到桌宠身上，之后从头顶或手中拖出。拖入右上角红色区域可清空暂存标记，原文件仍在。</span></div>
@@ -226,8 +226,8 @@ body{font-size:11.5pt;line-height:1.62}
 
 <div class="step"><span class="index">03</span><div><b>在下载目录找回文件。</b><p>接收的文件可在「下载／明日方舟桌宠」找到。暂存文件也可右键选「保存到下载」。</p></div></div>
 </div>
-<div class="panel soft recovery"><h3>传到一半断线了？</h3><p>网络恢复后会尝试续传。如果停在等待状态，发送方可右键头顶文件名，选「继续发送」。重启程序后，重新投递同一批未改动的文件，双方信任仍有效时可复用已传的部分。</p><p>连续 7 天没有成功收发文件，信任会自动到期。要提前撤回，可在「设置 → 文件传输信任」中操作。</p></div>
+<div class="panel soft recovery"><h3>传到一半断线了？</h3><p>网络恢复后会尝试续传。如果停在等待状态，发送方可右键头顶文件名，选「继续发送」。重启程序后，重新投递同一批未改动的文件，双方信任仍有效时可复用已传的部分。</p><p>连续 7 天没有成功收发文件，信任会自动到期。要提前撤回，可在「设置 → 局域网与互信」中操作。</p></div>
 
 
-<footer><span><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.2.0">下载 v2.2.0 正式版 ↗</a></span><span class="pg">07 / 07</span></footer></section>
+<footer><span><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest">下载最新正式版 ↗</a></span><span class="pg">07 / 07</span></footer></section>
 </body></html>
