@@ -5,6 +5,7 @@
 | 接口 | 用途 |
 | --- | --- |
 | [`world_anchor`](#world_anchor) | 读取当前姿势中一个锚点的桌面位置。 |
+| [`Rig.grip_point`、`Amiya.pick_grip`](#grip-points) | 读取骨骼局部抓点，或把鼠标点击解析为抓取类型。 |
 | [`reach_hand`](#reach_hand) | 用一侧手臂的 IK 对准桌面目标，并测量剩余误差。 |
 | [`Attachment.solve`](#attachment-solve) | 按两个锚点之间的偏差平移跟随者。 |
 
@@ -29,6 +30,17 @@ world_anchor(pet, kind, side=0) -> QPointF
 | `hip` | 两侧大腿根部在当前姿势中的中点。 | 忽略 |
 
 **返回值**为角色当前姿势中的桌面点。读取本身不修改姿势或窗口。未知 `kind` 会抛出 `ValueError`。调用方须传入角色支持的侧索引。
+
+## 骨骼抓点与鼠标命中 { #grip-points }
+
+| 接口 | 参数 | 返回值 |
+| --- | --- | --- |
+| `Rig.grip_point(grip, side)` | `grip` 为 `HAND`、`CHEST` 或 `LEG`。`side` 指定手或腿的骨骼侧索引，胸口抓点与侧别无关。 | 骨骼局部的 `QPointF`，使用角色缩放后的 Qt 逻辑像素，包含当前可用的转身投影。 |
+| `Rig.palm(side)`、`Rig.shoulder(side)` | `side` 使用 `ROSTER[rig.name].hand_sides` 中的值。 | 当前掌心或肩关节转轴在骨骼局部的位置。 |
+| `Rig.hip()` | 无参数。 | 髋部在骨骼局部的锚点。 |
+| `Amiya.pick_grip(local)` | `local` 是窗体局部的 `QPointF`，通常传入鼠标事件的 `position()`。 | `(grip, side)` 或 `None`。点击可见头部时可得到 `CHEST`，贴近实际手掌或鞋子的点击优先匹配该部位。 |
+
+需要直接以桌面位置建立约束时，使用 [`world_anchor`](#world_anchor)。[骨骼源码](../../../deskpet/animation/rig.py) · [点击判定源码](../../../pet.py)
 
 ## `reach_hand` { #reach_hand }
 

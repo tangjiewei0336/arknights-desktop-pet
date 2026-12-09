@@ -12,6 +12,8 @@ from deskpet.animation.roster import ROSTER
 
 
 class Drag(TransportAction):
+    """将发起者手掌约束到搭档的脚踝，维持搭档贴地拖行的姿势。"""
+
     action = "drag"
     passenger_tilt = math.radians(88.)
     release_spacing = .28

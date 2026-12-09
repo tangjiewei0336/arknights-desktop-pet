@@ -64,6 +64,7 @@ nav:
               - carry · 肩扛: api/actions/carry.md
               - pickup · 拾取: api/actions/pickup.md
       - 策略执行（Python）: api/python.md
+      - 类与继承（Python）: api/classes.md
       - 底层动画（Python）:
           - api/rig/index.md
           - 骨骼姿势: api/rig/pose.md

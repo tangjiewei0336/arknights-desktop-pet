@@ -11,6 +11,8 @@ from deskpet.animation.rig import CHEST
 
 
 class Carry(TransportAction):
+    """将搭档的髋部约束到发起者肩部，并处理扛起时的图层遮挡。"""
+
     action = "carry"
     passenger_tilt = 1.33
     release_spacing = .55

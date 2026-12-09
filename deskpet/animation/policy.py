@@ -80,7 +80,10 @@ def _expanded_nodes(node):
 
 
 def validate_policy(program):
-    """校验策略操作、参数和复杂度，返回补齐默认值的独立执行树。"""
+    """校验根节点字典 program，返回补齐默认值的独立执行树。
+
+    节点包含超限的参数、未知操作或非法结构时抛出 ValueError。
+    """
     count = 0
 
     def read_op(node, depth):
@@ -158,6 +161,11 @@ def validate_policy(program):
 
 @dataclass
 class ActionReceipt:
+    """保存 action 和可选的执行者 actor，让策略通过 status 查询动作进度。
+
+    status 初始为 running，宿主更新为 completed 或 interrupted 后可结束等待。
+    """
+
     action: object
     status: str = "running"
     actor: object = None
@@ -168,8 +176,15 @@ class ActionReceipt:
 
 
 class PolicyRunner:
+    """管理有序的策略步骤、等待时间与动作回执，由宿主提供运行时能力。"""
+
     def __init__(self, program, roles, start, check):
-        """绑定参与者和启动回调，建立按条件惰性展开的策略步骤。"""
+        """绑定已校验的 program 与名字到角色对象的映射 roles。
+
+        start(node, roles) 启动动作，返回回执或 None。
+        check(condition, roles) 根据宿主当前状态判定原子条件。
+        roles 包含 self 和 program 用到的别名，所绑定的对象可哈希。
+        """
         self.roles = roles
         self.participants = {roles[name] for name in ("self", *self._actor_names(program)) if roles[name] is not None}
         self.start = start
@@ -220,7 +235,7 @@ class PolicyRunner:
             yield node
 
     def advance(self, dt):
-        """推进等待计时和动作回执，再启动下一条可以执行的策略步骤。"""
+        """用 dt 秒推进策略等待时间，当前回执结束后执行下一步。"""
         if self.status != "running":
             return
         if self.receipt:

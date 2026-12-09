@@ -109,8 +109,13 @@ def load_library():
 
 
 class Rig:
+    """封装角色的原生 Spine 模型、局部姿势操作和像素帧缓冲。"""
+
     def __init__(self, name="阿米娅", factor=1.):
-        """加载选定角色的骨骼、图集和配置，准备骨骼句柄与绘制缓冲。"""
+        """按 ROSTER 中的名称 name 加载骨架和贴图。
+
+        factor 是相对角色标准体型的倍率，桌宠的小档使用 0.6。
+        """
         self.name = name
         profile = ROSTER[name]
         asset = ROOT / "assets" / (profile.motion_asset or profile.asset)
@@ -169,7 +174,7 @@ class Rig:
         self.set_render_density(1.)
 
     def set_render_density(self, device_ratio):
-        """依据设备像素比调整高分辨率帧缓冲，返回是否需要重绘。"""
+        """用窗体的设备像素比 device_ratio 更新缓冲，返回是否需要重绘。"""
         # Keep the source denser than the physical display. At a 1:1 ratio
         # Qt snaps the image to a whole pixel instead of filtering subpixel motion.
         density = max(DENSITY, device_ratio)
@@ -189,7 +194,7 @@ class Rig:
         return True
 
     def set_scale(self, factor):
-        """设定角色的相对体型，并更新站立高度、坐姿范围和走路速度。"""
+        """按标准体型倍率 factor 更新高度、坐姿范围和走路速度。"""
         self.scale = self.full_scale * factor
         self.standing_height = self.standing_reach * self.scale / DENSITY
         if self.turn_view:
@@ -201,7 +206,16 @@ class Rig:
     def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, redraw=True):
         """推进骨骼一帧，叠加抓取、举手、持物或舞蹈姿态。
 
-        dt 以秒计，redraw 为假时保留骨骼结果供其他约束调整后统一绘制。返回舞步造成的逻辑像素抬升量。
+        dt 以秒计，side 为骨骼侧别，weight 为抓取权重，tilt 使用弧度。
+        air、lag、impact 控制悬垂、滞后与着地缓冲。face 选择表情。
+        flip 为躯干、大腿、小腿、上臂、前臂角度和手臂权重组成的六元组。
+        hands 为举手权重，grip 为抓取类型，seat_swing 为坐姿摆脚幅度。
+
+        dance 依次接受拍数、总混合、脚步、重拍、应援跳与挥手的六项数据。
+        tracks、footwork、soft、stage 为参考舞步、步法、轻柔与舞台动作权重。
+        quiet 为摇头权重，turn 为转身相位，rear_pose 为背身动作名、循环和转身相位。
+
+        redraw 为假时可继续修改骨骼再统一绘制。返回舞步抬升的逻辑像素数。
         """
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face,
@@ -348,7 +362,10 @@ class Rig:
         return self.api.model_arm_span(self.handle, side) * self.scale / DENSITY
 
     def aim_hand(self, side, target, weight=1., *, redraw=True):
-        """按权重将手掌朝向骨骼局部目标，并限制在手臂可达范围内。"""
+        """以 side 指定的一侧手臂做 IK，使手掌伸向 target。
+
+        target 为骨骼局部的逻辑像素。weight 控制混合比例，redraw 控制立即绘制。
+        """
         if weight <= 0.:
             return
         if self.turn_projection:
@@ -362,14 +379,20 @@ class Rig:
             self.draw()
 
     def crouch(self, depth=0., *, redraw=True):
-        """将髋部按指定逻辑像素深度压低，并保持双脚接地。"""
+        """将髋部压低 depth 个逻辑像素并尽量保持脚底位置。
+
+        redraw 为假时可在重绘之前继续读取新的肩部或髋部位置。
+        """
         if depth > 0.:
             self.api.model_crouch(self.handle, depth * DENSITY / self.scale)
             if redraw:
                 self.draw()
 
     def rotate_joint(self, joint, degrees, weight=1., *, redraw=True):
-        """按给定的角度和权重顺时针旋转指定语义关节。"""
+        """将语义关节 joint 顺时针旋转 degrees 度并按 weight 混合。
+
+        joint 可用 head、chest、waist、tail。redraw 控制是否立即绘制。
+        """
         index = ("head", "chest", "waist", "tail").index(joint)
         if degrees and weight > 0.:
             self.api.model_rotate_joint(self.handle, index, -degrees*min(1., weight))
@@ -377,7 +400,10 @@ class Rig:
                 self.draw()
 
     def rotate_leg(self, side, thigh, shin, shoe, weight=1., *, redraw=True):
-        """按权重旋转指定一侧的大腿、小腿和鞋子。"""
+        """旋转 side 一侧的大腿 thigh、小腿 shin 及鞋子 shoe。
+
+        三个角度都以度计。weight 为混合比例，redraw 控制是否立即绘制。
+        """
         if weight > 0.:
             self.api.model_rotate_leg(self.handle, side, -thigh, -shin, -shoe, min(1., weight))
             if redraw:
@@ -438,7 +464,10 @@ class Rig:
         return target
 
     def grip_point(self, grip, side):
-        """返回当前姿态中指定抓取类型与侧别的骨骼局部坐标。"""
+        """返回抓点的骨骼局部逻辑像素坐标。
+
+        grip 取 HAND、CHEST 或 LEG。side 是手或腿的侧别索引。
+        """
         xy = (ct.c_float * 2)()
         self.api.model_grip(self.handle, grip, side, xy)
         point = QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)

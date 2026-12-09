@@ -8,6 +8,8 @@ from deskpet.animation.roster import ROSTER
 
 
 class HighFive(PairAction):
+    """为两名角色安排相对站位，并将两只手掌伸向同一接触点。"""
+
     action = "high_five"
     windup_time = .42
     contact_start = .56

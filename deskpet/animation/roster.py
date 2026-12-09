@@ -4,6 +4,8 @@ from typing import NamedTuple
 
 
 class Sole(NamedTuple):
+    """标定一只脚在承重相位的横向位置、局部接触点和着地角度。"""
+
     midstance_x: float
     local_x: float
     local_y: float
@@ -11,6 +13,8 @@ class Sole(NamedTuple):
 
 
 class Gait(NamedTuple):
+    """保存走路周期、步幅、支撑相位及双脚接地所需的标定数据。"""
+
     cycles: int
     left_midstance: float
     stride: float
@@ -21,6 +25,8 @@ class Gait(NamedTuple):
 
 
 class DanceStyle(NamedTuple):
+    """描述一个角色的站距、肢体活动幅度及舞蹈表情强度。"""
+
     # Distances use Amiya's model units so visible amplitudes scale equally
     # across the differently sized source rigs. arm_open is in degrees.
     stance: float = 18.
@@ -36,6 +42,8 @@ class DanceStyle(NamedTuple):
 
 @dataclass(frozen=True)
 class Character:
+    """将角色的资源、Spine 轨道和关节名称映射到通用动画接口。"""
+
     asset: str
     gait: Gait
     # Per side: wrist bone, palm slot, shoe slot, thigh bone, shin bone.

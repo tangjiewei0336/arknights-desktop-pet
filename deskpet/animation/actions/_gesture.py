@@ -17,6 +17,8 @@ def _target_available(actor, target):
 
 
 class GestureAction(PolicyAction):
+    """管理单人手势的基准姿势和收势，由子类在 pose 中修正局部骨骼。"""
+
     @classmethod
     def prepare(cls, desktop, node, actor, target):
         """校验参与角色并返回启动手势的回调，条件不满足时返回 None。"""
@@ -30,7 +32,11 @@ class GestureAction(PolicyAction):
         return actor.mode in ("walk", "hover") and _can_animate(actor) and _target_available(actor, target)
 
     def __init__(self, actor, *, duration: float, intensity: float, target=None):
-        """记录手势时长、强度与目标，并保留进入手势前的角色状态。"""
+        """记录手势参数和进入手势前的角色状态。
+
+        actor 是执行者，duration 以秒计，intensity 为零到一的幅度权重。
+        target 可选，指定时用其位置确定执行者的初始朝向。
+        """
         self.actor, self.target = actor, target
         self.duration, self.intensity = duration, intensity
         self.rig = actor.rig
@@ -72,7 +78,7 @@ class GestureAction(PolicyAction):
         """将子类的手势叠加到当前基准姿态上，供后续绘制使用。"""
 
     def advance(self, dt: float) -> bool:
-        """推进手势进度并绘制当前姿态，完成时结束动作。"""
+        """按 dt 秒推进手势并绘制姿态，返回动作是否还在进行。"""
         self.elapsed = min(self.duration, self.elapsed+dt)
         self._step_base(dt)
         if self.elapsed < self.duration:
@@ -82,7 +88,10 @@ class GestureAction(PolicyAction):
         return self.elapsed < self.duration
 
     def release(self, *, interrupted=False, preserve_pose=False):
-        """结束手势并恢复角色状态，可在中断时保留当前姿态。"""
+        """结束手势并恢复原有模式和步态。
+
+        interrupted 标记中断，preserve_pose 为真时把当前姿态留给鼠标交互。
+        """
         pet = self.actor
         if pet.mode != "gesture":
             return

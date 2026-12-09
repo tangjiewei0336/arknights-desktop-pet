@@ -15,8 +15,10 @@ PICKUP_LIFT = .26
 
 
 class PickupReceipt(ActionReceipt):
+    """根据同一件掉落物的实际拾起状态给策略返回结果。"""
+
     def __init__(self, courier, actor, packet):
-        """记录拾取动作所跟踪的文件和执行角色。"""
+        """绑定文件管理器 courier、执行角色 actor 和待拾起的 packet。"""
         super().__init__(packet, actor=actor)
         self.courier = courier
 
@@ -29,6 +31,8 @@ class PickupReceipt(ActionReceipt):
 
 
 class Pickup(PolicyAction):
+    """接入文件管理器的拾取帧循环，向策略提供真实的拾取回执。"""
+
     action = "pickup"
 
     @classmethod
@@ -42,7 +46,10 @@ class Pickup(PolicyAction):
 
     @staticmethod
     def advance(courier, pet, dt, area):
-        """让角色走近地上的文件，进入够取范围后开始拾取。"""
+        """推进走近、伸手和拾取，返回本帧是否已接管角色。
+
+        courier 查找 pet 对应的掉落物，dt 为秒数，area 为屏幕工作区。
+        """
         packet = courier.fallen_packets.get(pet)
         if packet is None:
             return False

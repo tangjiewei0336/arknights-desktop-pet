@@ -239,6 +239,8 @@ class EdgeView(QWidget):
 
 
 class Amiya(QWidget):
+    """封装单个桌宠窗体的移动、输入和动作状态，使用 Rig 采样角色骨骼。"""
+
     # Keep space around the skeleton origin for ears and swinging arms.
     window_anchor = QPointF(240, 298)
 
@@ -248,7 +250,11 @@ class Amiya(QWidget):
     interactionStarted = Signal()
 
     def __init__(self, role=None, size=None, owner=""):
-        """载入桌宠设置与角色骨骼，创建透明窗体并启动动画帧循环。"""
+        """按角色 role、体型 size 和访客标签 owner 建立桌宠窗体。
+
+        role 默认为已保存的本机角色或阿米娅。size 接受 100、80、60。
+        owner 为访客显示名称，本机角色使用空串。
+        """
         super().__init__(None, pet_window_flags())
         self.settings = QSettings("ArknightsDesktopPet", "ArknightsDesktopPet")
         self._window_seating_enabled = self.settings.value("windowSeatingEnabled", True, type=bool)
@@ -460,7 +466,7 @@ class Amiya(QWidget):
             yield kind, side, center, round(radius*factor)
 
     def pick_grip(self, local):
-        """从鼠标位置判断抓住的部位，将有效的头部点击视为抓胸口。"""
+        """将窗体局部坐标 local 解析为抓取类型和侧别，未命中返回 None。"""
         candidates = []
         for kind, side, center, radius in self.grip_targets():
             delta = local-center

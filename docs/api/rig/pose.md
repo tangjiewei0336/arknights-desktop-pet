@@ -26,6 +26,7 @@ Rig.rotate_joint(joint, degrees, weight=1.0, *, redraw=True)
 | `joint` | `head`、`chest`、`waist` 或 `tail`。无尾部绑定时，`tail` 不会修改骨架。 |
 | `degrees` | 当前姿势的旋转增量，以度计。在骨架局部画面中正值为顺时针，负值为逆时针。 |
 | `weight` | 混合权重，取 `0`–`1`，默认 `1.0`。`0` 跳过修正，`1` 应用全部角度。 |
+| `redraw` | 仅限命名参数，默认 `True`。传 `False` 时把本次修正留给帧末统一绘制。 |
 
 ## `rotate_leg` { #rotate_leg }
 
@@ -40,6 +41,7 @@ Rig.rotate_leg(side, thigh, shin, shoe, weight=1.0, *, redraw=True)
 | `side` | 骨架腿侧索引，必须为 `0` 或 `1`。 |
 | `thigh`、`shin`、`shoe` | 大腿、小腿和鞋各自的旋转增量，以度计，正值为顺时针。 |
 | `weight` | 混合权重，取 `0`–`1`，默认 `1.0`。统一缩放三个角度。 |
+| `redraw` | 仅限命名参数，默认 `True`。同时修正双腿时可先用 `False`，再调用 `rig.draw()`。 |
 
 拖行动作会对被抓的腿和空闲腿分别调用它，前者调整脚踝高度，后者塑造自然屈曲。[拖行源码](../../../deskpet/animation/actions/drag.py)
 
@@ -56,6 +58,7 @@ Rig.aim_hand(side, target, weight=1.0, *, redraw=True)
 | `side` | 骨架手侧索引。双手角色使用 `0` 或 `1`，单手角色使用 `0`。可用侧由 `ROSTER[rig.name].hand_sides` 提供。 |
 | `target` | `QPointF`，以骨架原点为基准的 Qt 逻辑像素坐标，向右为 `x` 正方向，向下为 `y` 正方向。已有桌面坐标时先转换到骨架局部坐标。 |
 | `weight` | 混合权重，取 `0`–`1`，默认 `1.0`。`0` 跳过修正。 |
+| `redraw` | 仅限命名参数，默认 `True`。传 `False` 可继续求解其他关节或接触点。 |
 
 ## `crouch` { #crouch }
 
@@ -68,6 +71,7 @@ Rig.crouch(depth=0.0, *, redraw=True)
 | 参数 | 说明 |
 | --- | --- |
 | `depth` | 希望下移的深度，使用当前角色缩放后的 Qt 逻辑像素，默认 `0.0`。小于或等于零时跳过修正，过大的深度受当前腿部姿势限制。 |
+| `redraw` | 仅限命名参数，默认 `True`。先下蹲再伸手时可以合并绘制。 |
 
 ## `arm_span` { #arm_span }
 

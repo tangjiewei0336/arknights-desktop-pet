@@ -11,7 +11,12 @@ from deskpet.animation.roster import ROSTER
 
 
 def step_grounded(pet, x, dt, moving, floor, *, redraw=True):
-    """移动角色并采样步态，通过支撑脚位置让双脚保持在地面上。"""
+    """移动角色并按脚底支撑调整根节点高度。
+
+    pet 为移动的角色，x 和 floor 为桌面逻辑像素。
+    moving 为真时按位移采样步态，待机时按 dt 秒采样。
+    redraw 控制本次修改是否立即绘制到骨骼帧。
+    """
     travel = abs(x-pet.root.x())
     pet.root.setX(x)
     pet.rig.walk(moving)
@@ -21,6 +26,8 @@ def step_grounded(pet, x, dt, moving, floor, *, redraw=True):
 
 
 class PairAction(PolicyAction):
+    """记录双人动作的参与者与屏幕约束，提供准备和释放流程。"""
+
     @classmethod
     def prepare(cls, desktop, node, actor, target):
         """准备双人接触动作并返回启动回调，无法编排时返回 None。"""
@@ -28,7 +35,7 @@ class PairAction(PolicyAction):
         return partial(desktop._begin_pair_contact, pair) if pair is not None else None
 
     def __init__(self, actor, passenger):
-        """记录两名参与者、初始朝向和所在屏幕的可用范围。"""
+        """记录发起者 actor、参与者 passenger 和两人所在屏幕的几何信息。"""
         self.actor, self.passenger = actor, passenger
         self.pets = (actor, passenger)
         self.screen = actor.display
@@ -55,13 +62,19 @@ class PairAction(PolicyAction):
             pet.redraw()
 
     def release(self, interruptor=None, *, interrupted=False):
-        """释放双人动作仍控制的角色，将中断原因交给各角色处理。"""
+        """释放仍处于双人动作模式的参与者。
+
+        interruptor 是由鼠标接手且需保留姿态的角色，可省略。
+        interrupted 为真时使用中断流程恢复其余参与者。
+        """
         for pet in self.pets:
             if pet.mode == "pair":
                 self._release_pet(pet, interruptor, interrupted)
 
 
 class TransportAction(PairAction):
+    """推进靠近、搬运与放下的时间轴，由子类负责乘员姿态和接触。"""
+
     lift_time = .68
     lower_time = .70
 
@@ -119,14 +132,17 @@ class TransportAction(PairAction):
 
     @abstractmethod
     def pose_passenger(self, dt, weight):
-        """推进乘员的骨骼采样并应用接触求解前的姿态。"""
+        """按 dt 秒采样乘员骨骼，并用接触权重 weight 混合姿态。"""
 
     @abstractmethod
     def apply_contact(self, dt, weight, base):
-        """放置乘员并根据当前权重求解双方的接触姿态。"""
+        """在 dt 秒的更新中，按接触权重 weight 求解双方的接触。
+
+        base 为乘员的桌面参考点，在起始位置和释放位置之间过渡。
+        """
 
     def after_draw(self, weight):
-        """在两名角色绘制完成后更新依赖最新姿态的覆盖层。"""
+        """在双方重绘后按当前接触权重 weight 更新覆盖层。"""
 
     def advance(self, dt):
         """从同一桌面帧推进靠近、搬运和放下，并同步更新两名角色。"""

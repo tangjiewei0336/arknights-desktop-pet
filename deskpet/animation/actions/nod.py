@@ -4,6 +4,8 @@ from deskpet.animation.actions._gesture import GestureAction
 
 
 class Nod(GestureAction):
+    """沿用单人手势时间轴，通过旋转头部实现点头。"""
+
     action = "nod"
 
     def pose(self):

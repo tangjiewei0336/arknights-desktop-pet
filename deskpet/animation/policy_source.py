@@ -10,7 +10,9 @@ _MAX_AST_DEPTH = 32
 def load_policy_source(payload: str | bytes) -> dict:
     """将 UTF-8 策略文本解析为通过校验的动作树。
 
-    语法只接受已登记的动作、条件及有限循环，解析阶段不执行传入的文本。格式错误、嵌套过深或超过大小限制时抛出 ValueError。
+    payload 可传 str 或 UTF-8 bytes，编码后上限为 16 KiB。
+    仅解析已登记的动作、条件及有限循环，返回补齐动作参数的字典。
+    语法、编码或复杂度不合法时抛出 ValueError。
     """
     if len(payload) > MAX_POLICY_BYTES:
         raise ValueError("动作策略超过 16 KiB")

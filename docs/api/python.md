@@ -1,6 +1,6 @@
 # Python 策略接口
 
-这些接口用于在桌宠源码内加载、测试和执行动作策略。解析与执行器只依赖 Python 标准库。要在实际桌面上运行策略，由 Qt 主线程调用 `RoamingDesktop.run_policy`。逐帧控制骨骼和位置的函数见[底层动画](rig/index.md)。
+这些接口用于在桌宠源码内加载、测试和执行动作策略。解析与执行器只依赖 Python 标准库。要在实际桌面上运行策略，由 Qt 主线程调用 `RoamingDesktop.run_policy`。[类职责与继承](classes.md) · [骨骼与坐标接口](rig/index.md)
 
 | 接口 | 用途 |
 | --- | --- |
@@ -51,12 +51,22 @@ runner.advance(dt)
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `program` | `dict` | 由 `load_policy_source` 或 `validate_policy` 返回的根节点。 |
-| `roles` | 角色别名到宿主对象的映射 | 包含 `self` 和策略引用的别名。已绑定对象需要可哈希，未绑定的 `partner` 可用 `None` 表示。 |
-| `start` | `(node, roles) -> ActionReceipt` 或 `None` | 收到补全参数后的动作节点，启动动作并返回回执。返回 `None` 表示当前无法开始。 |
+| `roles` | 角色别名到宿主对象的映射 | 包含 `self` 和策略树里引用的所有别名，包括条件或备用分支。已绑定对象需要可哈希，未绑定的 `partner` 可用 `None` 表示。 |
+| `start` | 可调用对象 | 签名为 `start(node, roles)`。收到补全参数后的动作节点，启动动作并返回 `ActionReceipt`。返回 `None` 表示当前无法开始。 |
 | `check` | `(condition, roles) -> bool` | 读取宿主状态并返回条件结果。`and`、`or`、`not` 由执行器处理，回调只收到 `can_start` 和 `has_fallen_item`。 |
-| `dt` | 秒数 | 自上次推进以来的非负时间增量。等待节点由它计时。动画本身由宿主推进。 |
 
-`advance` 返回 `None`。新创建的执行器状态为 `running`。宿主开始动作后，执行器等待回执完成再继续。策略走完后，状态变成 `completed`。必须执行的动作被拒绝启动时是 `rejected`，动作中断时是 `interrupted`。`attempt` 专门处理主动作无法启动的情形。进入终态后再次调用 `advance` 不会推进策略。 [控制流程](flow.md#attempt)
+### `advance(dt)` { #policy-advance }
+
+`dt` 是距上次推进的非负秒数，用于消耗策略的等待时间。动画本身由宿主推进。`advance()` 返回 `None`，通过 `runner.status` 读取结果。
+
+| 状态 | 含义 |
+| --- | --- |
+| `running` | 执行器正在选择动作、等待回执或计时。 |
+| `completed` | 所有待执行步骤已经走完。 |
+| `rejected` | 必须执行的动作在当前状态无法启动。 |
+| `interrupted` | 已启动的动作被中断，执行器结束随后的步骤。 |
+
+宿主开始动作后，执行器等待回执完成再继续。`attempt` 的备用动作只在主动作无法启动时尝试。进入终态后再次调用 `advance()` 会直接返回。[控制流程](flow.md#attempt)
 
 `participants` 集合包含所有被引用且已绑定的角色，始终包含已绑定的 `self`。宿主可以用它判断鼠标输入是否影响当前策略。
 
@@ -105,7 +115,15 @@ assert runner.status == "completed"
 prepare(cls, desktop, node, actor, target) -> Callable[[], ActionReceipt] | None
 ```
 
-双人接触、手势与拾取都实现这个类方法。`node` 是校验后的动作节点，`actor` 和 `target` 是已经解析的角色引用，无目标时 `target` 为 `None`。`prepare` 根据桌面现态返回可启动的函数，动作不可用时返回 `None`。可用性检查只调用 `prepare`，真正执行时会立即调用返回的函数并取得 `ActionReceipt`。每个动作的实现和注册都在同一个包里。 [动作实现目录](../../deskpet/animation/actions) · [抽象接口](../../deskpet/animation/actions/_base.py)
+| 参数 | 类型 | 含义 |
+| --- | --- | --- |
+| `cls` | `PolicyAction` 的具体子类 | 由 Python 绑定到类方法。分派时用动作名找到对应子类。 |
+| `desktop` | `RoamingDesktop` | 提供实时参与者、站位、当前手势和掉落物，供类方法检查启动条件。 |
+| `node` | `dict` | 已校验并补齐默认值的单个动作节点。例如 `nod` 节点提供 `duration_s` 和 `intensity`。 |
+| `actor` | `Amiya` | 根据 `node["actor"]` 解析出来的执行者。 |
+| `target` | `Amiya` 或 `None` | 根据 `node["target"]` 解析出来的目标。动作省略该字段时为 `None`。 |
+
+**返回值**是一个可无参数调用的启动函数，动作不可用时为 `None`。检查阶段只准备启动函数。宿主实际执行时调用它，获得 `ActionReceipt`，随后用回执跟踪动作的完成或中断。[动作基类与子类](classes.md#policyaction) · [抽象接口源码](../../deskpet/animation/actions/_base.py)
 
 ## `RoamingDesktop.run_policy` { #run_policy }
 
@@ -117,7 +135,7 @@ desktop.run_policy(program, actor, partner=None)
 | --- | --- | --- |
 | `program` | `str`、`bytes` 或 `dict` | `.policy` 源码，或一个内部动作树的根节点。源码会先由 `load_policy_source` 解析。 |
 | `actor` | `Amiya` | 当前桌面控制器管理的可见角色，绑定为 `self`。 |
-| `partner` | `Amiya` 或 `None` | 明确指定搭档。省略时，从附近同屏角色中自动选择。 |
+| `partner` | `Amiya` 或 `None` | 默认为 `None`。由宿主在附近同屏角色中选择可用搭档，或绑定调用方指定的角色。该绑定在这次策略中保持固定。 |
 
 **返回值**为 `bool`。`True` 表示已接受并开始推进，或策略已同步完成。`False` 表示已有策略正在运行、执行者不可见，或策略在首次推进时被拒绝。启动后可从 `desktop.policy_status` 查看运行结果，鼠标输入也可中断策略。策略无效时会抛出 `ValueError`。
 

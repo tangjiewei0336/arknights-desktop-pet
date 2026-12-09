@@ -8,7 +8,11 @@ from deskpet.animation.rig import CHEST, LEG
 
 
 def world_anchor(pet, kind, side=0):
-    """将手、肩、髋、胸口或腿部锚点转换成桌面坐标。"""
+    """返回 pet 的指定锚点在全局桌面上的逻辑像素坐标。
+
+    kind 可用 hand、shoulder、hip、chest 或 leg。
+    side 选择手、肩或腿的骨骼侧别，未知 kind 会抛出 ValueError。
+    """
     rig = pet.rig
     if kind == "hand":
         local = rig.palm(side)
@@ -24,7 +28,11 @@ def world_anchor(pet, kind, side=0):
 
 
 def reach_hand(pet, side, target, weight=1., *, redraw=True):
-    """将指定手臂伸向桌面上的目标，返回掌心剩余误差的曼哈顿距离。"""
+    """让 pet 的 side 一侧手臂伸向全局桌面 target。
+
+    target 使用 Qt 逻辑像素，weight 控制 IK 混合幅度，redraw 控制立即绘制。
+    返回当前掌心到 target 的曼哈顿距离，单位为逻辑像素。
+    """
     inverse, _ = pet.basis().inverted()
     pet.rig.aim_hand(side, inverse.map(target-pet.root), weight, redraw=redraw)
     return (world_anchor(pet, "hand", side)-target).manhattanLength()
@@ -32,12 +40,18 @@ def reach_hand(pet, side, target, weight=1., *, redraw=True):
 
 @dataclass(frozen=True)
 class Attachment:
+    """用两个桌面锚点保持跟随者与驱动者的平移约束。
+
+    driver 和 follower_anchor 逐帧返回各自的全局锚点。
+    translate 将求得的位移应用到角色或物件。
+    """
+
     driver: Callable[[], QPointF]
     follower_anchor: Callable[[], QPointF]
     translate: Callable[[QPointF], None]
 
     def solve(self, weight=1.):
-        """按权重将跟随者平移到驱动锚点，并返回所用的位移。"""
+        """按 weight 缩放两锚点间的位移，应用到跟随者后返回该位移。"""
         delta = (self.driver()-self.follower_anchor())*weight
         self.translate(delta)
         return delta

@@ -23,6 +23,8 @@ def _free_hands(rig):
 
 
 class Wave(GestureAction):
+    """沿用单人手势时间轴，只控制一侧可用手臂。"""
+
     action = "wave"
 
     @classmethod

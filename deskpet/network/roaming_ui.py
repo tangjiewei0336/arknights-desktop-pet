@@ -36,8 +36,13 @@ class RecallButton(QPushButton):
 
 
 class RoamingDesktop:
+    """协调本机与访客角色的动作、穿屏和文件投递，向策略提供桌面状态。"""
+
     def __init__(self, home, *, identity_directory=None):
-        """连接本机桌宠、访客、文件投递和社交动作管理，并初始化系统托盘。"""
+        """将管理器挂到本机角色 home 并初始化访客和交互功能。
+
+        identity_directory 可指定文件传输身份存放目录，默认用系统应用数据目录。
+        """
         self.home = home
         self.settings = home.settings
         try:
@@ -384,7 +389,11 @@ class RoamingDesktop:
         return self.policy_runner is not None and pet in self.policy_runner.participants
 
     def run_policy(self, program, actor, partner=None):
-        """验证策略文本或内部动作树，并在桌面线程启动执行。"""
+        """校验并启动策略，返回是否成功接受。
+
+        program 为脚本文本、UTF-8 字节或动作树。actor 绑定 self。
+        partner 为可选搭档，省略时由当前同屏角色和站位决定。
+        """
         tree = load_policy_source(program) if isinstance(program, (str, bytes)) else validate_policy(program)
         if self.policy_runner is not None or not actor.isVisible():
             return False
