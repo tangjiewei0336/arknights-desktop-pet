@@ -109,6 +109,17 @@ def grab(desktop, pet, floor, lift, tolerance):
     raise AssertionError(f"The mouse could not lift the pet from the desktop at y={floor}")
 
 
+def silhouette_bounds(desktop, pet, stride):
+    """Use the visible input shape to track a seat even when its viewport is clamped."""
+    rect = desktop.rect(pet)
+    bounds = QRect()
+    for y in range(rect.top(), rect.bottom()+1, stride):
+        for x in range(rect.left(), rect.right()+1, stride):
+            if desktop.hit(pet, x, y):
+                bounds = bounds.united(QRect(x, y, 1, 1))
+    return bounds
+
+
 def check(pid, *, role=None, gpu=False):
     app = QApplication([])
     assert app.platformName() == "windows", "The window seat check needs a Windows desktop"
@@ -173,6 +184,9 @@ def check(pid, *, role=None, gpu=False):
         assert seat.top() < floor - lift, "The pet fell back to the desktop after release"
         if gpu:
             wait_for(gpu_follows_pet, "The GPU viewport did not follow the pet into the seat")
+        stride = round(8 * scale)
+        seated_body = silhouette_bounds(desktop, pet, stride)
+        assert not seated_body.isEmpty(), "The pet did not have a visible seated shape"
 
         host.move(host.pos().x() + 44, host.pos().y() + 60)
         QTest.qWait(50)
@@ -181,8 +195,11 @@ def check(pid, *, role=None, gpu=False):
         assert delta.y() > tolerance, "The test host did not move"
 
         def follows_host():
-            offset = desktop.rect(pet).topLeft() - seat.topLeft() - delta
-            return pet in desktop.windows(pid) and offset.manhattanLength() <= tolerance
+            if pet not in desktop.windows(pid):
+                return False
+            body = silhouette_bounds(desktop, pet, stride)
+            offset = body.center() - seated_body.center() - delta
+            return not body.isEmpty() and offset.manhattanLength() <= tolerance + 2*stride
 
         wait_for(follows_host, "The seated pet did not follow the host window")
         if gpu:

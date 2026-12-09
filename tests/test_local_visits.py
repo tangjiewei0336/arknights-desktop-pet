@@ -259,7 +259,7 @@ class LocalVisitsTest(unittest.TestCase):
         self.desk.set_local_visits(True)
         with patch("pet.QSettings", return_value=self.settings):
             guest = self.spawn()
-        area = self.home.rest_area()
+        area = self.use_wide_display(self.home, guest)
         guest.facing = self.home.facing = 1
         guest.root.setX(self.home.root.x())
         self.home.start_rest()
@@ -268,6 +268,7 @@ class LocalVisitsTest(unittest.TestCase):
         original = first.rect.getRect()
         self.home.start_rise()
         guest.start_rest()
+        self.assertIsNotNone(guest.bench)
         self.assertIsNot(guest.bench, first)
         guest.advance_rest(.3, area)
         for size in (60, 100, 80):

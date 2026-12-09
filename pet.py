@@ -726,6 +726,9 @@ class Amiya(QWidget):
         if self.native_shape:
             set_visible_shape(self, visible_region(self.frame, self.size(), self._painted_bounds) | media_region)
             self.update()
+        elif self.gpu_display is not None:
+            self.gpu_display.update_input(previous_bounds.united(self._painted_bounds), corner, QCursor.pos(),
+                                          immediate=refresh_hover_area)
         else:
             self.update(previous_bounds.united(self._painted_bounds))
 

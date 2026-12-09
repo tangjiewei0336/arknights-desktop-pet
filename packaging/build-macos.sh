@@ -9,15 +9,17 @@ cc -O2 -std=c99 -dynamiclib -arch arm64 -arch x86_64 -mmacosx-version-min=14.4 \
     -Ivendor/spine-c/include native/amiya.c native/media.m native/audio_mac.m -framework CoreAudio -framework QuartzCore -framework AppKit -framework ApplicationServices vendor/spine-c/src/spine/*.c -o "$stage/libamiya.dylib"
 "$python" - <<'PY'
 from pathlib import Path
-from PySide6.QtCore import Qt, QRectF
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
 from deskpet.animation.rig import Rig
 rig = Rig()
 rig.step(.2, 0, 0, 0)
+sprite = rig.frame.copy(rig.paint_region).scaled(470, 470, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+assert not sprite.isNull() and any(sprite.constBits()[3::4])
 icon = QImage(512, 512, QImage.Format_ARGB32_Premultiplied)
 icon.fill(Qt.transparent)
 painter = QPainter(icon)
-painter.drawImage(QRectF(0, 0, 512, 512), rig.frame, QRectF(108, 5, 300, 300))
+painter.drawImage((512-sprite.width())//2, (512-sprite.height())//2, sprite)
 painter.end()
 rig.close()
 for size in (16, 32, 128, 256, 512):
@@ -35,5 +37,13 @@ image=$(mktemp -d "$stage/image.XXXXXX")
 trap 'rm -rf "$image"' EXIT
 ditto "$bundle" "$image/Arknights Desktop Pet.app"
 ln -sfn /Applications "$image/Applications"
-hdiutil create -ov -format UDZO -fs HFS+ -volname "Arknights Desktop Pet" \
-    -srcfolder "$image" "dist/Arknights-Desktop-Pet-$version-macOS-universal.dmg"
+for attempt in 1 2 3; do
+    if hdiutil create -ov -format UDZO -fs HFS+ -volname "Arknights Desktop Pet" \
+        -srcfolder "$image" "dist/Arknights-Desktop-Pet-$version-macOS-universal.dmg"; then
+        exit 0
+    fi
+    if [ "$attempt" -lt 3 ]; then
+        sleep "$((attempt * 5))"
+    fi
+done
+exit 1

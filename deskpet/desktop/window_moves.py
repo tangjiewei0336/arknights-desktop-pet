@@ -42,7 +42,7 @@ def move_input_windows(placements):
     for hwnd, x, y in moves:
         if not batch:
             return  # QWidget.move completes any move that was not applied.
-        # NOSIZE | NOZORDER | NOACTIVATE | NOOWNERZORDER | NOSENDCHANGING
-        batch = user.DeferWindowPos(batch, hwnd, None, x, y, 0, 0, 0x0615)
+        # NOSIZE | NOZORDER | NOACTIVATE | NOOWNERZORDER
+        batch = user.DeferWindowPos(batch, hwnd, None, x, y, 0, 0, 0x0215)
     if batch:
         user.EndDeferWindowPos(batch)

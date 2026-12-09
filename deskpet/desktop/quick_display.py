@@ -1,6 +1,7 @@
 """Present desktop-pet frames in an input-transparent Qt Quick window."""
 
 import os
+from time import perf_counter
 from weakref import WeakSet
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal, qInfo, qWarning
@@ -12,6 +13,8 @@ from deskpet.desktop.mesh_display import MeshItem
 
 
 _INPUT_OPACITY = 1 / 255
+_INPUT_REFRESH = 1 / 20
+_INPUT_MARGIN = 96
 
 
 def enable_gpu_display(app):
@@ -118,6 +121,9 @@ class PetFrameDisplay(QObject):
         self._badge_key = None
         self._mesh_failed = False
         self._canvas = None
+        self._input_dirty = QRect()
+        self._input_deadline = 0.
+        self._input_phase = 0.
         self._controls = ()
         self._sync_timer = QTimer(self)
         self._sync_timer.setSingleShot(True)
@@ -183,6 +189,23 @@ class PetFrameDisplay(QObject):
             self.badge_item.setOpacity(value)
         else:
             self.widget.setWindowOpacity(value)
+
+    def update_input(self, dirty, corner, pointer, *, immediate=False):
+        """Pace distant walking masks and refresh them on every frame near the pointer."""
+        self._input_dirty = self._input_dirty.united(dirty)
+        now = perf_counter()
+        if self._canvas and not immediate:
+            margin = _INPUT_MARGIN
+            nearby = self._input_dirty.translated(corner).adjusted(-margin, -margin, margin, margin).contains(pointer)
+            if not nearby and now < self._input_deadline:
+                return
+            if nearby or not self._input_deadline:
+                self._input_deadline = now + _INPUT_REFRESH + self._input_phase
+            else:
+                # Keep neighboring pets' input repaints spread across frames.
+                self._input_deadline = max(now, self._input_deadline) + _INPUT_REFRESH
+        self.widget.update(self._input_dirty)
+        self._input_dirty = QRect()
 
     def eventFilter(self, watched, event):
         kind = event.type()
@@ -268,6 +291,7 @@ class PetFrameDisplay(QObject):
         old_window.sceneGraphInvalidated.disconnect(self.mesh_item.release_resources)
         self.mesh_item.release_resources()
         self._canvas = canvas
+        self._input_deadline = 0.
         window = self.view_window
         self.content.setParentItem(window.contentItem())
         self.content.setClip(canvas is not None)
@@ -281,6 +305,7 @@ class PetFrameDisplay(QObject):
         else:
             old_window.hide()
         if canvas:
+            self._input_phase = (len(canvas.pets) % 3) * _INPUT_REFRESH / 3
             canvas.pets.add(self)
         else:
             self.content.setPosition(QPoint())
