@@ -720,22 +720,28 @@ class Amiya(QWidget):
             for button in self.buttons:
                 button.hide()
             return region
-        # Anchor to the head as it was on hover entry. Moving ears and raised
-        # hands then cannot shift the controls while the pointer approaches.
-        body = self.hover_area.boundingRect()
+        # Clear the full silhouette, including ears and raised hands. Extra
+        # clearance at hover entry absorbs small idle motions.
+        body = self.body_region.boundingRect()
+        entry = self.hover_area.boundingRect()
+        bottom = body.top()-3
+        if not entry.isEmpty():
+            bottom = min(bottom, entry.top()-7)
+        if not self.effects.target.isEmpty():
+            bottom = min(bottom, self.effects.target.toAlignedRect().top()-5)
         size = MEDIA_BUTTON_SIZE
         width = size*len(self.buttons)
         left = round(clamp(self.origin.x()-width/2, area.left(), area.right()+1-width))
-        crown = body.top()+.10*body.height()-4
-        if not self.effects.target.isEmpty():
-            crown = max(crown, self.effects.target.bottom()+size/2+3)
-        top = round(clamp(crown-size/2, area.top()+(26 if self.owner else 0), area.bottom()+1-size))
+        top = bottom-size
+        row = QRect(left, top, width, size)
+        fits = not body.isEmpty() and area.contains(row.adjusted(0, -26 if self.owner else 0, 0, 0))
         # This corridor only keeps the row open. Desktop clicks between the
         # character and the buttons still pass through transparent pixels.
-        bridge_bottom = max(top+size, body.top()+round(body.height()*.48))
-        self.media_hover_bridge = QRect(left, top, width, bridge_bottom-top)
+        if fits:
+            bridge_bottom = body.top()+round(body.height()*.48)
+            self.media_hover_bridge = QRect(left, top, width, bridge_bottom-top)
         for i, button in enumerate(self.buttons):
-            t = clamp((self.hover_time - .28 - .075*i)/.19, 0., 1.)
+            t = clamp((self.hover_time - .28 - .075*i)/.19, 0., 1.) if fits else 0.
             if t == 0.:
                 button.hide()
                 continue
