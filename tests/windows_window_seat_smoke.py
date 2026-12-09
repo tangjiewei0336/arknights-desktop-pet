@@ -180,7 +180,7 @@ def check(pid):
         x = desktop.rect(pet).x()
         wait_for(lambda: abs(desktop.rect(pet).x() - x) > tolerance,
                  "The pet did not resume walking after landing")
-        print(f"{role}: drag, edge highlight, seating, host movement, and return to walking passed.")
+        print("Drag, edge highlight, seating, host movement, and return to walking passed.")
     finally:
         desktop.button(False)
         desktop.move(cursor.x, cursor.y)
