@@ -26,8 +26,12 @@ def check(archive):
         runtime.mkdir(mode=0o700)
         subprocess.run(["tar", "-xzf", archive, "-C", root], check=True)
         program = root / "ArknightsDesktopPet" / "ArknightsDesktopPet"
+        settings = root / "settings" / "ArknightsDesktopPet"
+        settings.mkdir(parents=True)
+        # The headless seat can start inside the full-size pet and trigger hover.
+        (settings / "ArknightsDesktopPet.conf").write_text("[General]\nmousePassthrough=true\n", encoding="utf-8")
         env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), XDG_SESSION_TYPE="wayland",
-                   XDG_CONFIG_HOME=str(root / "settings"))
+                   XDG_CONFIG_HOME=str(settings.parent))
         for key in ("DISPLAY", "WAYLAND_SOCKET", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM"):
             env.pop(key, None)
         socket_dir = Path("/tmp/.X11-unix")
