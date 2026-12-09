@@ -1,0 +1,3 @@
+for _ in range(2):
+    nod(duration_s=0.6, intensity=0.55)
+    wait(seconds=0.3)

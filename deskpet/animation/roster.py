@@ -51,6 +51,7 @@ class Character:
     waist: str = ""
     elbows: tuple[str, str] = ("", "")
     ankles: tuple[str, str] = ("", "")
+    drag_tail_turn: float = -65.
 
     @property
     def hand_sides(self):
@@ -252,6 +253,110 @@ ROSTER = {
         waist="F_Hip",
         foreground_dance_arm=True,
         dance=DanceStyle(stance=30., sway=.85, dip=.95, jump=.92, arm_open=2.),
+    ),
+    "丰川祥子": Character(
+        "build_char_4182_oblvns",
+        Gait(2, .8333, 108., .25,
+             Sole(-10.75, 26.79, -4.31, -68.37), Sole(-5., 22.11, -11.09, -56.84)),
+        limb("L", palm="Hand_Deco", shoe="Shoe"),
+        limb("R", wrist="Hand_Deco", palm="Hand_Deco", shoe="Shoe"),
+        elbows=("F_L_Forearm", "F_R_Forearm"),
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=27., sway=.8, dip=.96, jump=.92, arm_open=-4.),
+    ),
+    "刻俄柏": Character(
+        "build_char_2013_cerber",
+        Gait(1, .24, 269., 8.75,
+             Sole(17.3, 26.6, -20.4, -39.64), Sole(-7.2, 25.25, -19.06, -39.17)),
+        limb("L", wrist="FingerA"),
+        limb("R"),
+        elbows=("F_L_Forearm", "F_R_Forerm"),
+        waist="F_Hip",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=32., sway=.91, dip=.92, jump=1., arm_open=3., smile=.84),
+    ),
+    "赫拉格": Character(
+        "build_char_188_helage",
+        # The leading and trailing steps in Move cover different distances.
+        Gait(1, .73, 230., 6.25,
+             Sole(5., 34.5, 17., -90.), Sole(38.5, 34.5, 17., -89.9)),
+        limb("L", thigh="Thigh"),
+        limb("R", palm="Palm", thigh="Thigh"),
+        waist="F_Hip",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=33., sway=.77, dip=.94, jump=.82, arm_open=-5., smile=.65, ready_dip=8.5),
+    ),
+    "予愿安洁莉娜": Character(
+        "build_char_1015_aglna2",
+        # The authored Move is a low glide, with neither foot planted.
+        Gait(1, .5, 110., 9.,
+             Sole(-30.15, 37.45, 13.24, -117.61), Sole(18.22, 40.18, 16.47, -61.44),
+             keep_authored_pose=True),
+        ("F_L_C_Hand_A", "F_R_C_Hand_B", "F_L_Leg_C", "F_L_Leg_B", "F_L_Leg_D"),
+        ("F_R_C_Hand_B", "F_L_O_Hand_E2", "F_R_Leg_B", "F_R_Leg_A", "F_R_Leg_C"),
+        head="F_Head_A",
+        waist="F_Hip",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=30., sway=.88, dip=.92, jump=1.04, arm_open=5.),
+    ),
+    "莫菲丝": Character(
+        "build_char_4152_morphs",
+        Gait(1, .75, 229., .5,
+             Sole(3.77, 18.45, -14.33, -35.54), Sole(12.64, 21.72, -14.10, -31.09)),
+        ("F_Hand_L", "F_L_Hand", "F_L_Foot", "F_Leg_L", "F_Calf_L"),
+        ("F_Hand_R", "F_R_Hand_B", "F_R_Foot", "F_Leg_R", "F_Calf_R"),
+        waist="F_Body",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=30., sway=.83, dip=.95, jump=.94, arm_open=-3.),
+    ),
+    "水灯心": Character(
+        "build_char_4177_brigid",
+        Gait(1, .75, 165., .75,
+             Sole(-14.839, 20.516, -11.556, -24.051), Sole(27.951, 24.016, -9.362, -22.72)),
+        ("F_L_HanHold", "F_L_HanHold", "F_L_Foot", "F_L_Leg_1", "F_L_Leg_3"),
+        ("F_R_HandHold", "F_R_HandHold", "F_R_Foot", "F_R_Leg_1", "F_R_Leg_3"),
+        head="F_Face", waist="F_Hip",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=32., sway=.87, dip=.91, jump=.92, arm_open=2., smile=.86, ready_dip=5.),
+    ),
+    "余": Character(
+        "build_char_2026_yu",
+        Gait(2, .75, 258., 1.25,
+             Sole(-12.41, 8.99, -9.96, 0.), Sole(12.59, 20.255, -13.56, 0.)),
+        ("F_Hand_L", "F_Hand_L_Close", "F_Shoes_L", "F_Leg_L", "F_Calf_L"),
+        ("F_Hand_R", "F_Hand_R_Close_1", "F_Shoes_R", "F_Leg_R", "F_Calf_R"),
+        foreground_dance_arm=True,
+        drag_tail_turn=90.,  # Follow the opposite curl on the long segmented tail.
+        dance=DanceStyle(stance=33., sway=.83, dip=.95, jump=.86, arm_open=-4., smile=.74, ready_dip=5.),
+    ),
+    "提丰": Character(
+        "build_char_2012_typhon",
+        Gait(2, .75, 132., 2.,
+             Sole(-3.002, 31.011, 10.89, -90.058), Sole(24.462, 33.603, 22.758, -91.218)),
+        ("F_L_C_Hand_01", "F_L_C_Hand_01", "F_L_Foot_01", "F_L_Leg_01", "F_L_Calf_01"),
+        ("F_R_C_Hand_1", "C_C_Hand_01", "F_R_Foot_01", "F_R_Leg_01", "F_R_Calf_01"),
+        head="F_Head_02", waist="F_Waist_01",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=34., sway=.85, dip=.92, jump=.90, arm_open=2., smile=.78),
+    ),
+    "莫斯提马": Character(
+        "build_char_213_mostma",
+        Gait(1, .2667, 260., 4.5,
+             Sole(12.902, 33.084, -11.947, -28.947), Sole(-3.225, 26.482, -15.745, -41.03)),
+        limb("L", palm="HandSP"),
+        limb("R"),
+        waist="F_Hip",
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=30., sway=.84, dip=.93, jump=.92, arm_open=-2., smile=.76),
+    ),
+    "星极": Character(
+        "build_char_274_astesi",
+        Gait(1, .3292, 175., 2.5,
+             Sole(1.973, 28.718, 6.41, -78.339), Sole(-2.342, 29.13, 25.125, -86.892)),
+        limb("L"),
+        limb("R", palm="Hand_B"),
+        foreground_dance_arm=True,
+        dance=DanceStyle(stance=29., sway=.88, dip=.92, jump=.94, arm_open=2., smile=.82),
     ),
 }
 

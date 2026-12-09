@@ -154,6 +154,9 @@ class CourierDeliveryTest(unittest.TestCase):
         self.assertEqual(pet.mode, "fall")
         pet.root.setX(packet.anchor.x()-120)
         previous_distance = abs(packet.anchor.x()-pet.root.x())
+        floor_anchor = QPointF(packet.anchor)
+        floor_grip = packet.grip_position()
+        reached = attached = lifted = False
         seen = set()
         for _ in range(220):
             pet.last_time -= .035
@@ -161,7 +164,18 @@ class CourierDeliveryTest(unittest.TestCase):
             seen.add(pet.mode)
             if pet not in desk.files.fallen_packets:
                 break
+            if packet.attachment is None:
+                reached |= packet.reach_time > 0.
+                self.assertEqual(packet.anchor, floor_anchor)
+                continue
+            palm = pet.root + pet.basis().map(pet.rig.palm(packet.side))
+            self.assertLess((packet.grip_position()-palm).manhattanLength(), .01)
+            if not attached:
+                self.assertLess((packet.grip_position()-floor_grip).manhattanLength(), .51)
+            attached = True
+            lifted |= packet.anchor.y() < floor_anchor.y()-2.
         self.assertTrue({"fall", "land", "walk"} <= seen)
+        self.assertTrue(reached and attached and lifted)
         self.assertEqual(pet.rig.carrying, source is not None)
         self.assertFalse(pet.rig.clipboard_dropped)
         self.assertEqual(desk.files.position_timer.isActive(), source is not None)
@@ -321,6 +335,44 @@ class CourierDeliveryTest(unittest.TestCase):
                 desk.files.take_from_hand(desk.home)
             self.assertEqual(item in desk.files.parcels, result == Qt.IgnoreAction)
             self.assertEqual(desk.home.rig.carrying, result == Qt.IgnoreAction)
+        self.assertEqual(path.read_bytes(), b"notes")
+
+    def test_native_drag_can_take_the_packet_during_pickup(self):
+        desk = self.desk("本机")
+        pet = desk.home
+        path = self.root / "资料"
+        path.write_bytes(b"notes")
+        self.drop(pet, [path])
+        item, = desk.files.parcels
+        desk.files.drop_from_hand(pet)
+        packet = desk.files.fallen_packets[pet]
+        for _ in range(30):
+            packet.advance(.04)
+        self.assertTrue(packet.on_floor)
+        desk.files.position()
+        self.assertTrue(item.shelf.isVisible())
+        area = pet.display.availableGeometry()
+        pet.root.setX(packet.grip_position().x()-40.)
+        for _ in range(40):
+            desk.files.recover_packet(pet, .035, area)
+            if packet.attachment:
+                break
+        self.assertIsNotNone(packet.attachment)
+        grip = packet.grip_position()
+
+        def native_drag(*args):
+            self.assertTrue(item.shelf.dragging)
+            self.assertTrue(desk.files.recover_packet(pet, .035, area))
+            self.assertEqual(packet.reach_time, 0.)
+            self.assertIsNone(packet.attachment)
+            self.assertEqual(packet.grip_position(), grip)
+            return Qt.CopyAction
+
+        with patch.object(QDrag, "exec", native_drag):
+            item.shelf.start_drag()
+        self.assertFalse(desk.files.parcels)
+        self.assertNotIn(pet, desk.files.fallen_packets)
+        self.assertFalse(pet.rig.carrying)
         self.assertEqual(path.read_bytes(), b"notes")
 
     def test_save_batch_retries_remaining_files_without_overwriting_downloads(self):

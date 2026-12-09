@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QImage, QPainter, QTransform
 
 from deskpet import ROOT
@@ -78,12 +78,21 @@ def load_library():
         ("model_seat_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_seat_swing", None, [ptr, f]),
         ("model_hip", None, [ptr, ct.POINTER(f)]),
+        ("model_leg_pivot", None, [ptr, i, ct.POINTER(f)]),
         ("model_flip_center", None, [ptr, ct.POINTER(f)]),
         ("model_support", None, [ptr, f, ct.POINTER(f)]),
         ("model_grip", None, [ptr, i, i, ct.POINTER(f)]),
+        ("model_shoulder", None, [ptr, i, ct.POINTER(f)]),
+        ("model_arm_span", f, [ptr, i]),
+        ("model_aim_hand", None, [ptr, i, f, f, f]),
+        ("model_crouch", None, [ptr, f]),
+        ("model_rotate_joint", None, [ptr, i, f]),
+        ("model_rotate_leg", None, [ptr, i, f, f, f, f]),
+        ("model_arm_bounds", i, [ptr, i, ct.POINTER(f)]),
         ("model_carry", None, [ptr, i, f]),
         ("model_draw", None, [ptr, ptr, i, ptr, i, i, f, f, f]),
         ("model_draw_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f]),
+        ("model_draw_arm_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f, i]),
     ]:
         fn = getattr(api, name)
         fn.restype, fn.argtypes = result, args
@@ -184,7 +193,7 @@ class Rig:
         self.seat_bounds = tuple(v * self.scale / DENSITY for v in self.seat_extents)
         self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None):
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, redraw=True):
         pose = (ct.c_float * 6)(*flip) if flip is not None else None
         self.api.model_step(self.handle, dt, side, weight, tilt, air, lag, impact, face,
                             pose, hands, grip, self.costume is not None, self.clipboard_dropped)
@@ -202,7 +211,10 @@ class Rig:
             stage_weights = (ct.c_float * 5)(*stage) if any(stage) else None
             lift = self.api.model_dance_stage(self.handle, *dance, weights, tuck, quiet,
                                               *footwork, *soft, stage_weights) * self.scale/DENSITY
-        self.draw()
+        if redraw:
+            self.draw()
+        elif self.turn_phase is None and self.rear_pose is None:
+            self.turn_projection = None
         return lift
 
     def head_bounds(self):
@@ -304,6 +316,105 @@ class Rig:
     def palm(self, side):
         return self.grip_point(HAND, side)
 
+    def shoulder(self, side):
+        """Return the current shoulder pivot in the rig's logical coordinates."""
+        xy = (ct.c_float * 2)()
+        self.api.model_shoulder(self.handle, side, xy)
+        point = QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
+        return self.turn_projection.map(point) if self.turn_projection else point
+
+    def arm_span(self, side):
+        return self.api.model_arm_span(self.handle, side) * self.scale / DENSITY
+
+    def aim_hand(self, side, target, weight=1., *, redraw=True):
+        """Aim the palm toward a rig-local point, within the arm's reach."""
+        if weight <= 0.:
+            return
+        if self.turn_projection:
+            inverse, valid = self.turn_projection.inverted()
+            if not valid:
+                return
+            target = inverse.map(target)
+        factor = DENSITY / self.scale
+        self.api.model_aim_hand(self.handle, side, target.x()*factor, -target.y()*factor, min(1., weight))
+        if redraw:
+            self.draw()
+
+    def crouch(self, depth=0., *, redraw=True):
+        """Lower the hips by up to depth logical pixels and keep both feet planted."""
+        if depth > 0.:
+            self.api.model_crouch(self.handle, depth * DENSITY / self.scale)
+            if redraw:
+                self.draw()
+
+    def rotate_joint(self, joint, degrees, weight=1., *, redraw=True):
+        """Turn a semantic joint clockwise in the rig's logical coordinates."""
+        index = ("head", "chest", "waist", "tail").index(joint)
+        if degrees and weight > 0.:
+            self.api.model_rotate_joint(self.handle, index, -degrees*min(1., weight))
+            if redraw:
+                self.draw()
+
+    def rotate_leg(self, side, thigh, shin, shoe, weight=1., *, redraw=True):
+        """Turn the three segments of one leg in logical coordinates."""
+        if weight > 0.:
+            self.api.model_rotate_leg(self.handle, side, -thigh, -shin, -shoe, min(1., weight))
+            if redraw:
+                self.draw()
+
+    def _arm_tile(self, side):
+        points = (ct.c_float * 4)()
+        if not self.api.model_arm_bounds(self.handle, side, points):
+            return QRect(), QRectF()
+        left, top, right, bottom = points
+        multiplier = self.frame.width() / self.size
+        origin = self.base * multiplier
+        scale = self.scale * multiplier
+        bounds = QRectF(origin.x()+left*scale, origin.y()-top*scale,
+                        (right-left)*scale, (top-bottom)*scale)
+        tile = bounds.toAlignedRect().adjusted(-2, -2, 2, 2)
+        unit = 1. / (DENSITY * multiplier)
+        target = QRectF((tile.x()-origin.x())*unit, (tile.y()-origin.y())*unit,
+                        tile.width()*unit, tile.height()*unit)
+        return tile, target
+
+    def arm_bounds(self, side):
+        """Return the selected arm's paint bounds in logical rig coordinates."""
+        if self.costume:
+            rect = self.costume.arm_bounds(side)
+            factor = self.scale / DENSITY
+            rect = QRectF(rect.topLeft()*factor, rect.bottomRight()*factor).adjusted(-1., -1., 1., 1.)
+        else:
+            _, rect = self._arm_tile(side)
+        return self.turn_projection.mapRect(rect) if self.turn_projection else rect
+
+    def paint_arm(self, painter, side):
+        """Paint the selected arm over another sprite using the rig's paint transform."""
+        painter.save()
+        if self.turn_projection:
+            painter.setTransform(self.turn_projection, True)
+        if self.costume:
+            factor = self.scale / DENSITY
+            painter.scale(factor, factor)
+            self.costume.paint_arm(painter, side)
+            target = self.arm_bounds(side)
+        else:
+            rect, target = self._arm_tile(side)
+            if not rect.isEmpty():
+                tile = QImage(rect.size(), QImage.Format_RGBA8888_Premultiplied)
+                tile.fill(Qt.transparent)
+                multiplier = self.frame.width() / self.size
+                origin = self.base * multiplier
+                self.api.model_draw_arm_tile(self.handle, ct.addressof(ct.c_ubyte.from_buffer(tile.bits())),
+                                             tile.width(), tile.height(), tile.bytesPerLine()//4, self.texture,
+                                             self.width, self.height, self.scale*multiplier,
+                                             origin.x()-rect.x(), origin.y()-rect.y(), side)
+                painter.drawImage(target, tile)
+            if self.turn_projection:
+                target = self.turn_projection.mapRect(target)
+        painter.restore()
+        return target
+
     def grip_point(self, grip, side):
         xy = (ct.c_float * 2)()
         self.api.model_grip(self.handle, grip, side, xy)
@@ -313,6 +424,11 @@ class Rig:
     def hip(self):
         xy = (ct.c_float * 2)()
         self.api.model_hip(self.handle, xy)
+        return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
+
+    def leg_pivot(self, side):
+        xy = (ct.c_float * 2)()
+        self.api.model_leg_pivot(self.handle, side, xy)
         return QPointF(xy[0], -xy[1]) * (self.scale / DENSITY)
 
     def sit(self, arrival_duration=0.):

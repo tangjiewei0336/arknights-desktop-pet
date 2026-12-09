@@ -66,7 +66,7 @@ static void palm_center(Model *m, spSlot *palm, float *x, float *y) {
 
 // Two-link solve uses the visible palm, rather than the often offset wrist origin.
 int hang_arm(Model *m, const char *armName, const char *elbowName, const char *palmName,
-             float side, float progress, float *pos, int measure) {
+             float side, float spread, float progress, float *pos, int measure) {
     spBone *arm=spSkeleton_findBone(m->s,armName), *elbow=spSkeleton_findBone(m->s,elbowName);
     spSlot *palm=spSkeleton_findSlot(m->s,palmName);
     if (!arm || !elbow || !palm || !palm->attachment) return 0;
@@ -77,7 +77,7 @@ int hang_arm(Model *m, const char *armName, const char *elbowName, const char *p
     float fx=px-elbow->worldX, fy=py-elbow->worldY;
     float upper=hypotf(ux,uy), lower=hypotf(fx,fy), len=upper+lower;
     if (measure) {
-        pos[0]=ax+side*.63f*len;
+        pos[0]=ax+side*spread*len;
         pos[1]=ay+len*(-.36f+1.12f*progress);
         return 1;
     }
@@ -116,11 +116,14 @@ int hang_leg(Model *m, const char *hipName, const char *kneeName, const char *an
 
 void hang_draw(Model *m, unsigned char *out, int dim, const unsigned char *tex, int tw, int th,
                float scale, int feetOnly, const char *hand1, const char *hand2,
-               const char *graspRoot1, const char *graspRoot2) {
+               const char *graspRoot1, const char *graspRoot2,
+               const char *footSlot1, const char *footSlot2) {
     memset(out,0,(size_t)dim*dim*4);
     EyeLine eyes={0,1,{0,0}};
     spBone *grasp1=graspRoot1 ? spSkeleton_findBone(m->s,graspRoot1) : NULL;
     spBone *grasp2=graspRoot2 ? spSkeleton_findBone(m->s,graspRoot2) : NULL;
+    spSlot *boot1=footSlot1 ? spSkeleton_findSlot(m->s,footSlot1) : NULL;
+    spSlot *boot2=footSlot2 ? spSkeleton_findSlot(m->s,footSlot2) : NULL;
     for (int pass=0; pass<(feetOnly||!hand1 ? 1:2); ++pass) {
       for(int j=0;j<m->s->slotsCount;++j) {
         spSlot *s=m->s->drawOrder[j];spAttachment *a=s->attachment;
@@ -130,7 +133,8 @@ void hang_draw(Model *m, unsigned char *out, int dim, const unsigned char *tex, 
                               (hand2 && !strcmp(s->data->name,hand2)) ||
                               descendant(s->bone,grasp1) || descendant(s->bone,grasp2));
         if (!feetOnly && ((pass == 1) != grasp)) continue;
-        if (feetOnly && !strstr(s->data->name,"Foot") && !strstr(s->data->name,"Shoes")) continue;
+        if (feetOnly && (footSlot1 ? s != boot1 && s != boot2 :
+                         !strstr(s->data->name,"Foot") && !strstr(s->data->name,"Shoes"))) continue;
         if (s->bone->active && a) {
             if (a->type==SP_ATTACHMENT_CLIPPING) spSkeletonClipping_clipStart(m->clipper,s,(spClippingAttachment*)a);
             else draw_slot(m,s,&eyes,1.f,out,dim,dim,dim,tex,tw,th,scale,dim*.5f,dim*.72f);

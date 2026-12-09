@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, QStandardPaths, Qt, QThreadPool, QTimer, Sig
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QToolTip
 
-from deskpet.desktop.displays import display_distance
+from deskpet.animation.actions.pickup import Pickup
 from deskpet.network.file_hand import FallenPacket
 from deskpet.network.file_transfer import FileTransfer, MAX_FILES, MAX_FILE_SIZE, publish_file
 from deskpet.network.device_pairing import DevicePairing
@@ -171,44 +171,7 @@ class FileCourier(QObject):
             self.position_timer.stop()
 
     def recover_packet(self, pet, dt, area):
-        packet = self.fallen_packets.get(pet)
-        if packet is None:
-            return False
-        if pet.menu_open or pet.file_drag_over:
-            return False
-        if any(item.pet is pet and item.shelf.dragging for item in self.parcels):
-            return True
-        if packet.display != pet.display:
-            hops = display_distance(pet.display, packet.display)
-            if hops is None or hops == 0:
-                self.clear_fallen_packet(pet)
-                self.update_hand(pet)
-                return False
-            pet.facing = 1 if hops > 0 else -1
-            pet.walk_across_displays(area, pet.rig.walk_speed*dt)
-        else:
-            distance = packet.anchor.x() - pet.root.x()
-            if abs(distance) > 16.:
-                packet.reach_time = 0.
-                pet.facing = 1 if distance > 0 else -1
-                pet.root.setX(pet.root.x() + pet.facing*min(abs(distance)-16., pet.rig.walk_speed*dt))
-            elif packet.on_floor:
-                packet.reach_time += dt
-                if packet.reach_time >= .44:
-                    self.clear_fallen_packet(pet)
-                    self.update_hand(pet)
-        bending = packet.reach_time > 0. and pet in self.fallen_packets
-        dip = min(1., packet.reach_time/.16, max(0., (.44-packet.reach_time)/.15)) if bending else 0.
-        pet.rig.walk(not bending)
-        face = pet.face_override if pet.face_override is not None else 0
-        pet.rig.step(dt, pet.side, 0., 0., face=face,
-                     flip=(38.*dip, 25.*dip, -27.*dip, 27., 18., .85*dip) if bending else None)
-        pet.root.setY(area.bottom()-6+pet.ground_offset())
-        if bending:
-            blend = max(0., (packet.reach_time-.20)/.24)
-            packet.lift_to(pet, pet.rig.carry_side, blend*blend*(3.-2.*blend))
-        pet.redraw()
-        return True
+        return Pickup.advance(self, pet, dt, area)
 
     def refresh(self, item):
         state = item.state
@@ -255,9 +218,7 @@ class FileCourier(QObject):
                 self.update_hand(pet)
             else:
                 if packet.reach_time and pet.mode != "walk":
-                    packet.reach_time = 0.
-                    packet.angle = packet.resting_angle
-                    packet.place(packet.anchor)
+                    packet.interrupt()
                 packet.advance(dt)
         for item in self.parcels:
             pet, shelf = item.pet, item.shelf
@@ -270,8 +231,8 @@ class FileCourier(QObject):
                     continue
                 offset = above.get(packet, 0)
                 area = packet.display.availableGeometry()
-                x = max(area.left(), min(round(packet.anchor.x()-shelf.width()/2), area.right()+1-shelf.width()))
-                y = max(area.top(), round(packet.anchor.y()-packet.packet_size.height()/2)-shelf.height()-4-offset)
+                x = max(area.left(), min(round(packet.floor_anchor.x()-shelf.width()/2), area.right()+1-shelf.width()))
+                y = max(area.top(), round(packet.floor_anchor.y()-packet.packet_size.height()/2)-shelf.height()-4-offset)
                 shelf.move(x, y)
                 above[packet] = offset + shelf.height()+4
                 if not shelf.isVisible():

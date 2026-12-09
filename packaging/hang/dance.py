@@ -23,12 +23,15 @@ TORSO = {
     "4031_liesel": "B_Body_E", "249_mlyss": "B_Breast", "4247_oxi": "B_Breast",
     "4037_demetr": "B_Chest3", "4133_logos": "B_Chest3", "4179_monstr": "B_Chest5",
     "472_pasngr": "B_Chest_b", "1035_wisdel": "B_Chest_3",
-    "4195_radian": "B_Chest_I4",
+    "4195_radian": "B_Chest_I4", "1015_aglna2": "B_Body_D", "4152_morphs": "B_Breast",
+    "4177_brigid": "B_Chest2", "2026_yu": "B_Breast", "2012_typhon": "B_Chest_04",
 }
 HEAD = {
     "4031_liesel": "B_Head_B", "4037_demetr": "B_Head4", "1028_texas2": "B_Hand",
     "4179_monstr": "B_Head13", "1035_wisdel": "B_Head_3",
     "4121_zuole": "F_Face2", "4195_radian": "B_Head_I2", "1016_agoat2": "B_Face",
+    "4182_oblvns": "B_Neck", "1015_aglna2": "B_Head_A", "4177_brigid": "B_Face2",
+    "2012_typhon": "B_Head_04",
 }
 
 

@@ -1,0 +1,8 @@
+# 先招呼，再试着和身边的搭档击掌。
+if not has_fallen_item():
+    attempt(wave(duration_s=1.2, intensity=0.85), otherwise=nod())
+else:
+    nod()
+
+wait(seconds=0.2)
+attempt(high_five(), otherwise=nod(intensity=0.55))

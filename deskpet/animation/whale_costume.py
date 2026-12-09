@@ -49,16 +49,28 @@ def parts():
     return images
 
 
-def segment(p, image, start, end, width):
+def segment_geometry(start, end, width):
     direction = end-start
     length = math.hypot(direction.x(), direction.y())
     if length < .01:
         return
+    transform = QTransform()
+    transform.translate(start.x(), start.y())
+    transform.rotate(math.degrees(math.atan2(-direction.x(), direction.y())))
+    return transform, QRectF(-width/2, -2., width, length+4.)
+
+
+def paint_segment(p, image, transform, rect):
     p.save()
-    p.translate(start)
-    p.rotate(math.degrees(math.atan2(-direction.x(), direction.y())))
-    p.drawImage(QRectF(-width/2, -2., width, length+4.), image)
+    p.setTransform(transform, True)
+    p.drawImage(rect, image)
     p.restore()
+
+
+def segment(p, image, start, end, width):
+    geometry = segment_geometry(start, end, width)
+    if geometry:
+        paint_segment(p, image, *geometry)
 
 
 class WhaleCostume:
@@ -68,6 +80,31 @@ class WhaleCostume:
         self.images = parts()
         rig.api.model_costume_pose(rig.handle, self.pose)
         self.head_rest = self.pose[34]
+
+    def arm_segments(self, side):
+        values = self.pose[6+6*side:12+6*side]
+        shoulder, elbow, hand = (QPointF(x, y) for x, y in zip(values[::2], values[1::2]))
+        # The right-facing drawing places the near shoulder on image left.
+        shoulder += QPointF(-8, 2) if side else QPointF(5, -3)
+        elbow += QPointF(-3, 0) if side else QPointF(2, 0)
+        depth = 1. if side else .87
+        wrist = .28*elbow + .72*hand
+        for name, start, end, width in (("upper_arm", shoulder, elbow, 48),
+                                        ("sleeve", elbow, wrist, 39),
+                                        ("hand", wrist, hand, 25)):
+            geometry = segment_geometry(start, end, width*depth)
+            if geometry:
+                yield self.images[name], *geometry
+
+    def arm_bounds(self, side):
+        bounds = QRectF()
+        for _, transform, rect in self.arm_segments(side):
+            bounds = bounds.united(transform.mapRect(rect))
+        return bounds
+
+    def paint_arm(self, painter, side):
+        for image, transform, rect in self.arm_segments(side):
+            paint_segment(painter, image, transform, rect)
 
     def draw(self, rig, multiplier):
         rig.api.model_costume_pose(rig.handle, self.pose)
@@ -138,20 +175,7 @@ class WhaleCostume:
             segment(p, self.images["sock"], knee, join, 37*depth)
         p.restore()
 
-        def arm(side):
-            shoulder, elbow, hand = joints[3+3*side:6+3*side]
-            # The right-facing drawing shows the shoulder on image left in
-            # front. Bring its sleeve out while keeping the IK palm fixed.
-            near = side == 1
-            shoulder += QPointF(-8 if near else 5, 2 if near else -3)
-            elbow += QPointF(-3 if near else 2, 0)
-            depth = 1. if near else .87
-            wrist = .28*elbow + .72*hand
-            segment(p, self.images["upper_arm"], shoulder, elbow, 48*depth)
-            segment(p, self.images["sleeve"], elbow, wrist, 39*depth)
-            segment(p, self.images["hand"], wrist, hand, 25*depth)
-
-        arm(0)
+        self.paint_arm(p, 0)
         neckline = 20-torso_length-40
         # Attach the upper edge to the jaw and tuck the lower edge behind
         # the ruff. These anchors follow different bones during a lift.
@@ -178,7 +202,7 @@ class WhaleCostume:
         p.setTransform(skirt, True)
         p.drawImage(QRectF(-73, -4, 147, hem+4), self.images["skirt"])
         p.restore()
-        arm(1)
+        self.paint_arm(p, 1)
         p.save()
         p.setTransform(head_transform, True)
         rect = QRectF(-99, -148, 189, 175)

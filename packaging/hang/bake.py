@@ -81,14 +81,50 @@ MODELS = {
     "4232_hbound": ([("B_L_Arm", "B_L_Forearm", "B_L_Hand_1"),
                      ("B_R_Arm", "B_R_Forearm", "B_R_Hand")],
                     LEGS, ("F_Weapon", "F_Spine", "F_Ball"), -1),
+    "4182_oblvns": (ARMS, sides("B_{s}_Leg B_{s}_Calf B_{s}_Shoe"),
+                    ("B_W_HCQ", "F_W_DG"), -1),
+    "2013_cerber": ([("B_L_Arm", "B_L_Forerm", "B_L_Hand"), ARMS[1]], LEGS,
+                    ("B_Staff", "B_Axe", "B_Sword", "B_Scabbard", "B_Knife",
+                     "B_WeaponBox", "B_BoxBelt_Yellow", "B_Lance"), -1),
+    "188_helage": ([ARMS[0], ("B_R_Arm", "B_R_Forearm", "B_R_Palm")],
+                   sides("B_{s}_Thigh B_{s}_Calf B_{s}_Foot"), ("B_Katana", "B_Scabbard"), -1),
+    "1015_aglna2": ([("B_Body_Db", "B_L_Arm_B", "B_L_O_Hand_F4"),
+                     ("B_R_Arm_E", "B_R_Arm_F", "F_L_C_Hand_B2")],
+                    [("B_L_Leg_Bc", "B_L_Leg_D", "B_L_Leg_C"),
+                     ("B_R_Leg_Ac", "B_R_Leg_C", "B_R_Leg_B")],
+                    ("F_Wepaon", "F_W_Light"), 1),
+    "4152_morphs": ([("B_Arm_L", "B_Forearm_L", "B_R_Hand2"),
+                     ("B_Arm_R", "B_Forearm_R", "B_R_Hand")],
+                    sides("B_Leg_{s} B_Calf_{s} B_Shoes_{s}"), ("C_Weapon",), -1),
+    "4177_brigid": ([("B_L_Arm_2", "B_L_Arm_4", "B_L_HandHold"),
+                     ("B_R_Arm_3", "B_R_Arm_4", "B_R_HandHold")],
+                    sides("B_{s}_Leg_2 B_{s}_Leg_4 B_{s}_Foot2"), ("B_Knife", "B_Weapon"), -1),
+    "2026_yu": ([("B_Arm_L", "B_Forearm_L", "B_Hand_L_Close_1"),
+                 ("B_Am_R", "B_Forearm_R", "B_Hand_R_Open_1")],
+                SUFFIX_LEGS, ("F_Weapon", "B_Dun_", "F_Dun_"), -1),
+    "2012_typhon": ([("B_L_Arm_01", "B_L_Forearm_01", "B_D_Hand_01"),
+                     ("B_R_Arm_01", "B_R_Forearm_01", "B_R_C_Hand_01")],
+                    sides("B_{s}_Leg_01 B_{s}_Calf_01 B_{s}_Foot_01"), ("B_Weapon",), -1),
+    "213_mostma": (ARMS, LEGS, ("B_Wand", "B_Weapon"), -1),
+    # The rear hand slots have the opposite side names from their bones.
+    "274_astesi": ([("B_L_Arm", "B_L_Forearm", "B_R_Hand"),
+                    ("B_R_Arm", "B_R_Forearm", "B_L_Hand")],
+                   LEGS, ("B_Sword", "B_Ball", "C_Ball", "B_Stand"), 1),
 }
 DIM, SCALE, COUNT, COLS = 1000, 1.3, 25, 5
 # These base atlases contain all regions referenced by the battle Back skeleton
 # at twice the battle atlas's texel density, including the trimmed offsets.
 HD_REAR_ATLASES = {"1041_angel2", "4247_oxi", "1028_texas2"}
-# The palms come forward over the ledge, but Logos's sleeves and forearms
-# share an authored overlap. Moving only the forearms would expose their ends.
-GRASP_ROOTS = {"4133_logos": ("B_L_Hand", "B_R_Hand")}
+# The palms come forward over the ledge. Preserve Logos's sleeve seams
+# and Sakiko's hair over the forearms by drawing only their hands last.
+GRASP_ROOTS = {"4133_logos": ("B_L_Hand", "B_R_Hand"),
+               "4182_oblvns": ("B_L_Hand", "B_R_Hand")}
+# Spread the grip to keep it visible beside wide hair and overlapping shoulders.
+GRASP_SPREAD = {"188_helage": .82, "2012_typhon": .78, "213_mostma": .78, "274_astesi": .78}
+# These foot attachments are not named Foot or Shoes. Sakiko's shoe bows
+# have the Shoes prefix but sit well above the soles.
+FOOT_SLOTS = {"1015_aglna2": ("B_L_Leg_C", "B_R_Leg_B"),
+              "4182_oblvns": ("B_L_Shoe", "B_R_Shoe")}
 
 
 def library(path):
@@ -97,8 +133,8 @@ def library(path):
     for name, result, args in (
         ("hang_open", p, [s, i, s, i]), ("hang_reset", None, [p, f]),
         ("hang_hide", None, [p, s]), ("hang_leg", i, [p, s, s, s, f, f]),
-        ("hang_arm", i, [p, s, s, s, f, f, ct.POINTER(f), i]),
-        ("hang_draw", None, [p, p, i, p, i, i, f, i, s, s, s, s]),
+        ("hang_arm", i, [p, s, s, s, f, f, f, ct.POINTER(f), i]),
+        ("hang_draw", None, [p, p, i, p, i, i, f, i, s, s, s, s, s, s]),
         ("model_close", None, [p]), ("model_prepare_atlas", None, [p, i]),
     ):
         fun = getattr(api, name)
@@ -176,6 +212,7 @@ def load_model(api, source, key, dim=DIM, scale=SCALE):
         raise ValueError(f"Cannot load {key}")
 
     roots = GRASP_ROOTS.get(key, tuple(elbow for _, elbow, _ in arms))
+    feet_slots = tuple(name.encode() for name in FOOT_SLOTS[key]) if key in FOOT_SLOTS else (None, None)
 
     def draw(feet=False, grasp=False):
         img = QImage(dim, dim, QImage.Format_RGBA8888_Premultiplied)
@@ -183,7 +220,7 @@ def load_model(api, source, key, dim=DIM, scale=SCALE):
                       tw, th, scale, int(feet), arms[0][-1].encode() if grasp else None,
                       arms[1][-1].encode() if grasp and len(arms)>1 else None,
                       roots[0].encode() if grasp else None,
-                      roots[1].encode() if grasp and len(roots)>1 else None)
+                      roots[1].encode() if grasp and len(roots)>1 else None, *feet_slots)
         straight = img.convertToFormat(QImage.Format_RGBA8888)
         return Image.frombytes("RGBA", (dim, dim), bytes(straight.constBits()))
 
@@ -223,6 +260,7 @@ def bake_turn(reset, draw, key, target):
 
 def bake(api, source, key, target, turn_target):
     arms, legs, _, first_side = MODELS[key]
+    spread = GRASP_SPREAD.get(key, .63)
     model, reset, draw = load_model(api, source, key)
     try:
         bake_turn(reset, draw, key, turn_target)
@@ -242,7 +280,7 @@ def bake(api, source, key, target, turn_target):
             for j, names in enumerate(arms):
                 coords = (ct.c_float*2)()
                 side = first_side * (1-2*j)
-                args = [model, *(n.encode() for n in names), side, extension, coords]
+                args = [model, *(n.encode() for n in names), side, spread, extension, coords]
                 if not api.hang_arm(*args, 1):
                     raise ValueError(f"Missing hand binding {key} {names}")
                 hands.append((args,coords))

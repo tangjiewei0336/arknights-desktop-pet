@@ -80,4 +80,9 @@
     max-width: 23rem;
     margin-inline: auto;
   }
+
+  .md-typeset #parameters + :is(table, .md-typeset__scrollwrap) :is(th, td) {
+    min-width: 0;
+    padding: .65em .6em;
+  }
 }

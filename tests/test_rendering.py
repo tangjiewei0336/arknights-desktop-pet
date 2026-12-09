@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
@@ -130,6 +130,32 @@ class RenderingTest(unittest.TestCase):
                         visible_glove += (min(color.red(), color.green(), color.blue()) > 165
                                           and abs(color.red() - color.blue()) < 60)
                 self.assertGreater(visible_glove, 120)
+
+    def test_texas_far_sleeve_stays_behind_the_chest_when_walking_either_way(self):
+        pet = Amiya("缄默德克萨斯", size=100)
+        pet.timer.stop()
+        self.addCleanup(pet.rig.close)
+        self.addCleanup(pet.close)
+        # The blue brooch marks the chest panel that must cover the far sleeve.
+        unit = pet.rig.scale / DENSITY
+        brooch = QRectF(-4*unit, -230*unit, 24*unit, 36*unit)
+        for phase in (0., .125, .25, .375, .5, .625, .75, .875):
+            pet.rig.set_walk_phase(phase)
+            pet.rig.step(0., 0, 0., 0.)
+            for facing in (-1, 1):
+                with self.subTest(phase=phase, facing=facing):
+                    pet.facing = facing
+                    pet.redraw()
+                    rect = pet.basis().mapRect(brooch).translated(pet.origin)
+                    ratio = pet.frame.devicePixelRatio()
+                    rect = QRectF(rect.topLeft()*ratio, rect.size()*ratio).toAlignedRect()
+                    blue_pixels = 0
+                    for y in range(rect.top(), rect.bottom()+1):
+                        for x in range(rect.left(), rect.right()+1):
+                            color = pet.frame.pixelColor(x, y)
+                            blue_pixels += (color.blue() > 120 and color.blue() > color.red()+35
+                                            and color.blue() > color.green()+20)
+                    self.assertGreater(blue_pixels, 15*ratio**2)
 
     def test_retina_mask_includes_faint_subpixels_without_adding_neighbours(self):
         image = QImage(6, 4, QImage.Format_ARGB32_Premultiplied)

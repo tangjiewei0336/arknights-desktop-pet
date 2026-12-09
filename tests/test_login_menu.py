@@ -58,8 +58,10 @@ class LoginMenuTest(unittest.TestCase):
         roles = picker.roles
         self.assertEqual(roles.count(), len(ROSTER))
         self.assertEqual(roles.currentItem().text(), "阿米娅")
+        for row in range(roles.count()):
+            item = roles.item(row)
+            self.assertFalse(item.data(Qt.DecorationRole).isNull(), item.text())
         choice = roles.findItems("万顷", Qt.MatchExactly)[0]
-        self.assertFalse(choice.data(Qt.DecorationRole).isNull())
         roles.scrollToItem(choice)
         QTest.mouseClick(roles.viewport(), Qt.LeftButton, pos=roles.visualItemRect(choice).center())
         self.assertIsNone(home.role_picker)
@@ -134,6 +136,8 @@ class LoginMenuTest(unittest.TestCase):
             action.trigger()
         home.desktop = host
         host.add_recall_action = host.add_network_settings = host.add_local_visits_action = Mock()
+        host.nearby_contact_partner = Mock(return_value=None)
+        host.gesture_available = Mock(return_value=False)
         visitor.mode = "perch"
         with (patch.object(home, "clear_window_highlight") as home_clear,
               patch.object(visitor, "clear_window_highlight") as guest_clear,

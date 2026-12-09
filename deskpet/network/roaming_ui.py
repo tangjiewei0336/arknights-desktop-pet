@@ -6,12 +6,15 @@ from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths, QTimer
 from PySide6.QtGui import QCursor, QIcon
-from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox, QPushButton, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLineEdit, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QToolTip
 
 from deskpet import ROOT
-from deskpet.desktop.displays import display_distance, display_neighbor
+from deskpet.animation.actions import ACTION_HANDLERS
 from deskpet.animation.duet import Duet
+from deskpet.animation.policy import ActionReceipt, GESTURES, MAX_POLICY_BYTES, PAIR_ACTIONS, PolicyRunner, validate_policy
+from deskpet.animation.policy_source import load_policy_source
 from deskpet.animation.roster import ROSTER
+from deskpet.desktop.displays import display_distance, display_neighbor
 from deskpet.network.file_courier import FileCourier
 from deskpet.network.lan import Roaming, clean_name
 
@@ -53,6 +56,13 @@ class RoamingDesktop:
         self.next_local_visit = 0.
         self.duet = None
         self.duet_traveller = None
+        self.pair_contact = None
+        self.gesture_action = None
+        self.policy_runner = None
+        self.policy_status = "idle"
+        self.policy_timer = QTimer(home)
+        self.policy_timer.setInterval(16)
+        self.policy_timer.timeout.connect(self.advance_policy)
         self.net.awayChanged.connect(self.away_changed)
         self.net.courierReturning.connect(self.courier_returning)
         self.net.visitorArrived.connect(self.arrive)
@@ -64,6 +74,7 @@ class RoamingDesktop:
         self.leaving = set()
         home.interactionStarted.connect(self.cancel_departure)
         home.interactionStarted.connect(lambda: self.drop_duet(home))
+        home.interactionStarted.connect(lambda: self.interrupt_actions(home))
         home.desktop = self
         self.files = FileCourier(self)
         if self.settings.value("localVisitsEnabled", False, type=bool):
@@ -112,6 +123,7 @@ class RoamingDesktop:
         return recall
 
     def recall_home(self):
+        self.interrupt_actions(self.home)
         if self.net.active:
             self.net.recall()
             return
@@ -174,11 +186,13 @@ class RoamingDesktop:
         self.local_guests[guest] = now + random.uniform(90., 180.)
         guest.sendHome.connect(lambda: self.end_local_visit(guest))
         guest.interactionStarted.connect(lambda: self.drop_duet(guest))
+        guest.interactionStarted.connect(lambda: self.interrupt_actions(guest))
         guest.enter_screen(random.choice((-1, 1)), screen=self.home.display)
 
     def end_local_visit(self, guest):
         if guest not in self.local_guests or guest.mode == "exit" or guest.exit_after_rise is not None:
             return
+        self.interrupt_actions(guest)
         self.drop_duet(guest)
         guest.setAcceptDrops(False)
         self.files.guest_left(guest)
@@ -237,10 +251,175 @@ class RoamingDesktop:
         if pet in (self.home, self.duet_traveller):
             self.duet_traveller = None
 
+    def contact_available(self, pet):
+        return (self.available_for_duet(pet, modes=("walk", "hover"))
+                and pet.portal is None and pet.file_press is None and pet.window_seat is None)
+
+    def nearby_contact_partner(self, actor, passenger=None):
+        if self.pair_contact is not None or not self.contact_available(actor):
+            return None
+        def distance(pet):
+            return abs(pet.root.x()-actor.root.x())
+        return min((pet for pet in (self.home, *self.visitor_pets)
+                    if (passenger is None or pet is passenger) and pet is not actor
+                    and pet.display == actor.display and self.contact_available(pet)
+                    and distance(pet) < 2.6*max(actor.rig.standing_height, pet.rig.standing_height)),
+                   key=distance, default=None)
+
+    def start_pair_contact(self, actor, action, passenger=None):
+        pair = self._prepare_pair_contact(actor, action, passenger)
+        if pair is None:
+            return False
+        self._begin_pair_contact(pair)
+        return True
+
+    def _prepare_pair_contact(self, actor, action, passenger):
+        passenger = self.nearby_contact_partner(actor, passenger)
+        if passenger is None or action not in PAIR_ACTIONS:
+            return None
+        pair = ACTION_HANDLERS[action](actor, passenger)
+        return pair if pair.can_start else None
+
+    def _begin_pair_contact(self, pair):
+        for pet in (pair.actor, pair.passenger):
+            self.drop_duet(pet)
+            pet.cancel_pointer_interaction()
+            pet.mode = "pair"
+            pet.rig.walk(False)
+        self.cancel_departure()
+        self.pair_contact = pair
+        return ActionReceipt(pair)
+
+    def end_pair_contact(self, pet=None, *, interrupted=True, preserve_pose=False):
+        pair = self.pair_contact
+        if pair and (pet is None or pet in (pair.actor, pair.passenger)):
+            self.pair_contact = None
+            pair.release(pet if preserve_pose else None, interrupted=interrupted)
+            self.finish_policy_action(pair, interrupted)
+
+    def advance_pair_contact(self, pet, dt):
+        pair = self.pair_contact
+        if pair is None:
+            return
+        if not pair.still_available():
+            self.end_pair_contact()
+        elif pet is pair.actor and not pair.advance(dt):
+            self.end_pair_contact(interrupted=False)
+
+    def gesture_available(self, actor, action, target=None):
+        packet = self.files.fallen_packets.get(actor)
+        return (action in GESTURES and self.gesture_action is None and not (packet and packet.reach_time > 0.)
+                and ACTION_HANDLERS[action].can_start(actor, target))
+
+    def _begin_gesture(self, gesture_type, actor, duration, intensity, target):
+        gesture = gesture_type(actor, duration=duration, intensity=intensity, target=target)
+        self.drop_duet(actor)
+        actor.mode = "gesture"
+        self.gesture_action = gesture
+        return ActionReceipt(gesture)
+
+    def end_gesture(self, pet=None, *, interrupted=True, preserve_pose=False):
+        gesture = self.gesture_action
+        if gesture is not None and (pet is None or pet in (gesture.actor, gesture.target)):
+            self.gesture_action = None
+            gesture.release(interrupted=interrupted, preserve_pose=preserve_pose and pet is gesture.actor)
+            self.finish_policy_action(gesture, interrupted)
+
+    def advance_gesture(self, pet, dt):
+        gesture = self.gesture_action
+        if gesture is not None and pet is gesture.actor:
+            if not gesture.still_available():
+                self.end_gesture(pet)
+            elif not gesture.advance(dt):
+                self.end_gesture(pet, interrupted=False)
+
+    def interrupt_actions(self, pet, *, preserve_pose=False):
+        self.end_pair_contact(pet, preserve_pose=preserve_pose)
+        self.end_gesture(pet, preserve_pose=preserve_pose)
+        if self.policy_controls(pet):
+            receipt = self.policy_runner.receipt
+            if receipt is not None:
+                if receipt.action is self.pair_contact:
+                    self.end_pair_contact()
+                if receipt.action is self.gesture_action:
+                    self.end_gesture()
+            self.policy_status = "interrupted"
+            self.policy_runner = None
+            self.policy_timer.stop()
+
+    def policy_controls(self, pet):
+        return self.policy_runner is not None and pet in self.policy_runner.participants
+
+    def run_policy(self, program, actor, partner=None):
+        """Run policy source or an internal action tree from the desktop thread."""
+        tree = load_policy_source(program) if isinstance(program, (str, bytes)) else validate_policy(program)
+        if self.policy_runner is not None or not actor.isVisible():
+            return False
+        if partner is None:
+            partner = self.nearby_contact_partner(actor)
+        roles = {"self": actor, "home": self.home, "partner": partner}
+        self.policy_runner = PolicyRunner(tree, roles, self.launch_policy_action, self.check_policy_condition)
+        for pet in self.policy_runner.participants:
+            self.drop_duet(pet)
+        self.policy_status = "running"
+        self.policy_clock = time.monotonic()
+        self.advance_policy()
+        if self.policy_runner is None:
+            return self.policy_status == "completed"
+        self.policy_timer.start()
+        return True
+
+    def open_policy(self, actor, partner):
+        path, _ = QFileDialog.getOpenFileName(actor, "执行动作策略", "", "动作策略 (*.policy)")
+        if not path:
+            return
+        try:
+            with open(path, "rb") as file:
+                source = file.read(MAX_POLICY_BYTES+1)
+            if not self.run_policy(source, actor, partner):
+                raise ValueError("当前角色无法开始该动作策略")
+        except (OSError, ValueError, RecursionError) as error:
+            QToolTip.showText(QCursor.pos(), str(error), actor)
+
+    def check_policy_condition(self, node, roles):
+        if node["op"] == "can_start":
+            return self._prepare_policy_action(node["action"], roles) is not None
+        actor = roles[node["actor"]]
+        return actor is not None and actor.isVisible() and actor in self.files.fallen_packets
+
+    def _prepare_policy_action(self, node, roles):
+        """Resolve a valid action without changing either pet's state."""
+        actor = roles[node["actor"]]
+        target = roles.get(node.get("target"))
+        if actor is None or not actor.isVisible() or ("target" in node and target is None):
+            return None
+        return ACTION_HANDLERS[node["op"]].prepare(self, node, actor, target)
+
+    def launch_policy_action(self, node, roles):
+        prepared = self._prepare_policy_action(node, roles)
+        return prepared() if prepared is not None else None
+
+    def finish_policy_action(self, action, interrupted):
+        receipt = self.policy_runner.receipt if self.policy_runner is not None else None
+        if receipt is not None and receipt.action is action:
+            receipt.status = "interrupted" if interrupted else "completed"
+
+    def advance_policy(self):
+        runner = self.policy_runner
+        if runner is None:
+            return
+        now = time.monotonic()
+        dt, self.policy_clock = now-self.policy_clock, now
+        runner.advance(dt)
+        if runner.status != "running":
+            self.policy_status = runner.status
+            self.policy_runner = None
+            self.policy_timer.stop()
+
     @staticmethod
-    def available_for_duet(pet):
+    def available_for_duet(pet, modes=("walk", "dance")):
         link = getattr(pet, "visit_link", None)
-        return (pet.mode in ("walk", "dance") and not pet.rig.carrying and not pet.file_drag_over
+        return (pet.mode in modes and not pet.rig.carrying and not pet.file_drag_over
                 and not (pet.desktop and pet in pet.desktop.files.fallen_packets)
                 and not (link and (link.wait_for_handoff or link.closed))
                 and not pet.isHidden() and not pet.menu_open)
@@ -252,14 +431,14 @@ class RoamingDesktop:
             self.drop_duet(home)
             return False
         state = source.state
-        if (now-state.audible >= .85 or self.net.active or self.net.pending
+        if (now-state.audible >= .85 or self.net.active or self.net.pending or self.policy_controls(home)
                 or not self.available_for_duet(home)):
             self.drop_duet(home)
             return False
 
         if self.duet:
             guest = self.duet.guest
-            if (not self.available_for_duet(guest)
+            if (self.policy_controls(guest) or not self.available_for_duet(guest)
                     or display_distance(guest.display, home.display) != 0
                     or home.display != self.duet.screen or home.display.availableGeometry().getRect() != self.duet.area
                     or self.duet.sizes != (home.size_percent, guest.size_percent)):
@@ -282,6 +461,8 @@ class RoamingDesktop:
         home = self.home
         candidates = []
         for guest in self.visitor_pets:
+            if self.policy_controls(guest):
+                continue
             link = getattr(guest, "visit_link", None)
             if link and (link.wait_for_handoff or link.closed):
                 continue
@@ -334,6 +515,7 @@ class RoamingDesktop:
                 self.tray_watch.stop()
             self.sync_recall_button()
         if away:
+            self.interrupt_actions(self.home)
             self.drop_duet(self.home)
             self.home.stop_music()
             offer = self.net.active.offer
@@ -407,6 +589,7 @@ class RoamingDesktop:
         guest.wallHit.connect(visit_wall)
         guest.sendHome.connect(link.close)
         guest.interactionStarted.connect(lambda: self.drop_duet(guest))
+        guest.interactionStarted.connect(lambda: self.interrupt_actions(guest))
         screen = self.files.arrival(data["delivery"], link, guest) if data.get("delivery") else None
         if screen is not None:
             guest.start_portal_entry(data["direction"], phase=data.get("phase", 0.), screen=screen,
@@ -414,12 +597,20 @@ class RoamingDesktop:
         else:
             guest.enter_screen(data["direction"], **self.net.pose(data))
 
+    def benches_on(self, screen):
+        benches = []
+        for other in (self.home, *self.visitor_pets):
+            if other.bench is None or other.bench in benches or other.isHidden():
+                continue
+            if other.display == screen or other.display.availableGeometry() == screen.availableGeometry():
+                benches.append(other.bench)
+        return benches
+
     def nearest_seat(self, pet, area):
         best = None
         nearest = float("inf")
-        for other in (self.home, *self.visitor_pets):
-            bench = other.bench
-            if bench is None or other is pet or other.isHidden():
+        for bench in self.benches_on(pet.display):
+            if bench is pet.bench:
                 continue
             side = bench.vacancy()
             if side is None or not area.contains(bench.rect.center().toPoint()):
@@ -437,6 +628,7 @@ class RoamingDesktop:
     def depart(self, link):
         guest = self.guests.pop(link, None)
         if guest:
+            self.interrupt_actions(guest)
             self.files.guest_left(guest)
             self.drop_duet(guest)
             portal_exit = link.offer and link.offer.get("delivery") and guest.mode in ("walk", "hover")
@@ -474,6 +666,10 @@ class RoamingDesktop:
 
     def close(self):
         self.local_visit_timer.stop()
+        self.policy_timer.stop()
+        self.policy_runner = None
+        self.end_pair_contact(interrupted=False)
+        self.end_gesture(interrupted=False)
         if self.tray_watch:
             self.tray_watch.stop()
             self.recall_button.hide()

@@ -12,6 +12,7 @@ hide:
 让干员在桌面上散步、串门、随音乐起舞。查看安装与使用方法，或了解这些动作是怎么做出来的。
 
 [阅读使用手册](manual/guide.html){ .md-button .md-button--primary }
+[查阅 API](api/index.md){ .md-button }
 [下载安装包](https://github.com/tangjiewei0336/arknights-desktop-pet/releases){ .md-button }
 
 </div>
@@ -22,21 +23,21 @@ hide:
 </div>
 </div>
 
-## 开发文档
+## 开发
 
 <div class="grid cards docs-cards" markdown="1">
 
--   **[桌宠状态机](状态机.md)**
+-   **[开发指南](development/index.md)**
 
-    从抓取、落地和休息，到跨屏、串门与文件投递。
+    从状态机和 Spine 骨骼绑定了解桌宠怎样移动、互动和跳舞。
 
--   **[动作轨道与骨骼绑定](动作轨道与骨骼绑定.md)**
+-   **[动作脚本（.policy）](api/policy/index.md)**
 
-    查看 20 位角色的骨骼名、Spine 舞蹈解算和 `Interact` 复用。
+    查完整动作的参数，编写带分支与循环的脚本。
 
--   **[大肥鱼的素材与动画实现](大肥鱼素材与动画实现.md)**
+-   **[底层动画（Python）](api/rig/index.md)**
 
-    正面部件、骨骼复用、服装遮挡与背身图集。
+    查用于制作动作的骨骼、步态和接触函数。
 
 </div>
 

@@ -4,7 +4,7 @@
 
 这是免费的非官方同人桌宠。《明日方舟》的角色名称、美术、纹理、骨骼和预制动作归上海鹰角网络有限公司及相应权利人。基建模型来源 Ark-Models 注明仅限非商业用途。战斗背面模型来源 ArknightsResource 将其项目用途说明为学习和研究。使用角色内容渲染出的 `assets/back`、`assets/back-dance`、`assets/hang` 图像、设备列表头像（`assets/portraits`）、应用图标（含 `packaging/Amiya.ico`）、教程截图和演示中的角色画面同样涉及原素材权利。[基建素材版权声明](https://github.com/isHarryh/Ark-Models#版权声明) · [战斗素材来源声明](https://github.com/fexli/ArknightsResource/blob/53d2ac251329a54d714dec3b0b6fbdbedef1df17/README.md#0x00-legal-notice)
 
-贝洛内（德米特里）、逻各斯、缄默德克萨斯、Mon3tr、异客、维什戴尔、左乐、电弧、纯烬艾雅法拉和旅骨的默认服装基建模型来自 Ark-Models 的固定提交。[模型目录](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models)
+贝洛内（德米特里）、逻各斯、缄默德克萨斯、Mon3tr、异客、维什戴尔、左乐、电弧、纯烬艾雅法拉、旅骨、丰川祥子、刻俄柏、赫拉格、予愿安洁莉娜、莫菲丝、水灯心、余、提丰、莫斯提马和星极的默认服装基建模型来自 Ark-Models 的固定提交。[模型目录](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models)
 
 Spine C Runtime 3.8 版权所有 Esoteric Software LLC。集成和分发适用随附的 2019 年版 Spine Runtimes License Agreement。如未按 Spine Editor License Agreement 第 2 节取得集成授权，则每位产品用户须取得自己的 Spine Editor 许可证。完整条款在仓库的 `vendor/spine-c/LICENSE` 及发行包的 Licenses/Spine 目录中。[Spine 运行时许可证](https://github.com/EsotericSoftware/spine-runtimes/blob/3.8/LICENSE)
 
@@ -30,7 +30,7 @@ Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库�
 
 `assets/back` 中的透明帧图使用阿米娅、淬羽赫默、新约能天使、塞雷娅、缪尔赛思、霍尔海雅、万顷、塔露拉（友方）和复奏默认服装的战斗背面骨骼与原版 Idle 动作渲染。渲染时隐藏了战斗武器及其特效。新约能天使和塔露拉（友方）的基建图集还收录了同一服装的高分辨率背面部件，转身、背身舞步和扒窗动作均使用这些部件。角色美术、纹理和动作的权利归原权利人所有。[战斗背面素材来源](https://github.com/fexli/ArknightsResource/tree/53d2ac251329a54d714dec3b0b6fbdbedef1df17/spine) · [基建素材来源](https://github.com/isHarryh/Ark-Models)
 
-贝洛内（德米特里）、逻各斯、缄默德克萨斯、Mon3tr、异客、维什戴尔、左乐、电弧、纯烬艾雅法拉和旅骨同样使用默认服装的战斗背面骨骼。缄默德克萨斯的背面帧搭配基建模型里的高清图集渲染。[新增角色背面素材来源](https://github.com/fexli/ArknightsResource/tree/344f8aea8fe5054168352c5b41032df73a2bb736/spine)
+贝洛内（德米特里）、逻各斯、缄默德克萨斯、Mon3tr、异客、维什戴尔、左乐、电弧、纯烬艾雅法拉、旅骨、丰川祥子、刻俄柏、赫拉格、予愿安洁莉娜、莫菲丝、水灯心、余、提丰、莫斯提马和星极同样使用默认服装的战斗背面骨骼。缄默德克萨斯的背面帧搭配基建模型里的高清图集渲染。[新增角色背面素材来源](https://github.com/fexli/ArknightsResource/tree/344f8aea8fe5054168352c5b41032df73a2bb736/spine)
 
 ## 大肥鱼与塔露拉火雨
 

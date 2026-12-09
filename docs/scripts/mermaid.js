@@ -1,4 +1,4 @@
-const sources = document.querySelectorAll("pre > code.language-mermaid");
+const sources = document.querySelectorAll("pre.language-mermaid > code, pre > code.language-mermaid");
 if (sources.length) {
   const loaded = await new Promise((resolve) => {
     const script = document.createElement("script");

@@ -161,15 +161,42 @@ SIZE_OPTIONS = {"大": 100, "中": 80, "小": 60}
 
 
 class Bench:
+    gap = 12.
+
     def __init__(self, pet, area):
         factor = pet.size_percent/100
         height = max(18.*factor, pet.rig.seated_height-6.*factor)/.90
         width = max(height*bench_image().width()/bench_image().height(), 150.*factor)
         self.occupants = {}
+        self.area = QRect(area)
         half = width/2
         margin = max(half, 62 + .21*width)
         cx = clamp(pet.root.x()-pet.facing*.21*width, area.left()+margin, area.right()-margin)
         self.rect = QRectF(cx-half, area.bottom()-6-height, width, height)
+
+    def fit(self, pet, area):
+        """Find the nearest gap on this floor, keeping existing benches still."""
+        others = pet.desktop.benches_on(pet.display) if pet.desktop else ()
+        occupied = sorted((b.rect for b in others if b is not pet.bench), key=QRectF.left)
+        width = self.rect.width()
+        margin = max(width/2, 62 + .21*width)
+        left, right = area.left()+margin, area.right()+1-margin
+        preferred = self.rect.center().x()
+        choices = []
+        for rect in occupied:
+            end = min(right, rect.left()-self.gap-width/2)
+            if left <= end:
+                choices.append(clamp(preferred, left, end))
+            left = max(left, rect.right()+self.gap+width/2)
+        if left <= right:
+            choices.append(clamp(preferred, left, right))
+        if not choices:
+            return False
+        center = min(choices, key=lambda x: abs(x-preferred))
+        self.rect.moveLeft(center-width/2)
+        self.rect.moveBottom(area.bottom()-6)
+        self.area = QRect(area)
+        return True
 
     def seat_x(self, facing):
         return self.rect.center().x() + facing*.21*self.rect.width()
@@ -543,6 +570,9 @@ class Amiya(QWidget):
             corner += self.basis().map(center) - QPointF(self.facing*center.x(), center.y())
         if self.mode in ("rest", "rise"):
             corner.setY(self.rest_floor - self.window_anchor.y())
+            # A nearby occupied bench can shift the new seat away from the
+            # starting pose. Keep the full seat in view during the transition.
+            corner.setX(clamp(corner.x(), self.bench_rect.right()-self.width(), self.bench_rect.left()))
         if self.mode in ("walk", "hover", "perch", "unperch"):
             area = self.display.availableGeometry()
             corner.setX(clamp(corner.x(), area.left(), area.right()+1-self.width()))
@@ -567,9 +597,14 @@ class Amiya(QWidget):
             self.paint_front(painter)
             painter.restore()
         elif self.descent is None:
+            pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
+            drag_clip = self.rect()
+            if pair is not None and pair.action == "drag" and pair.passenger is self:
+                drag_clip.setBottom(min(drag_clip.bottom(), pair.area.bottom()-corner.y()))
+                painter.setClipRect(drag_clip)
             front = self.paint_front(painter)
             if not self.bench:
-                body_bounds = front
+                body_bounds = front.intersected(drag_clip)
         else:
             self.descent.paint(painter, self, corner)
         painter.end()
@@ -624,6 +659,8 @@ class Amiya(QWidget):
     def carry_files(self, carrying):
         if self.rig.carrying == carrying:
             return
+        if carrying and self.mode in ("pair", "gesture"):
+            self.desktop.interrupt_actions(self)
         self.rig.carrying = carrying
         if carrying:
             self.rig.carry_side = max(ROSTER[self.rig.name].hand_sides, key=lambda i: self.rig.palm(i).x())
@@ -790,6 +827,8 @@ class Amiya(QWidget):
         target = self.pick_grip(event.position())
         if target is None:
             return
+        if self.mode in ("pair", "gesture"):
+            self.desktop.interrupt_actions(self, preserve_pose=True)
         self.interactionStarted.emit()
         self.grip, self.side = target
         if self.window_seating_enabled:
@@ -978,12 +1017,29 @@ class Amiya(QWidget):
         if self.mode == "dance":
             self.mode = "hover"
             self.dance_blend = 0.
+        partner = self.desktop.nearby_contact_partner(self) if self.desktop else None
+        gestures = [(label, command) for label, command in (("点头", "nod"), ("单手招呼", "wave"))
+                    if self.desktop and self.desktop.gesture_available(self, command)]
         self._menu_open = True
         menu = QMenu(self)
         rest = menu.addAction("坐下休息")
         flip = menu.addAction("后空翻")
         for action in (rest, flip):
             action.setEnabled(self.mode in ("walk", "hover"))
+        policy_actions = {}
+        if partner is not None:
+            for label, command in ((f"拉着{partner.rig.name}走", "drag"),
+                                   (f"把{partner.rig.name}扛上肩", "carry"),
+                                   (f"和{partner.rig.name}击掌", "high_five")):
+                policy_actions[menu.addAction(label)] = {"op": command, "target": "partner"}
+        load_policy_action = None
+        if self.desktop:
+            for label, command in gestures:
+                policy = {"op": command}
+                if partner is not None:
+                    policy["target"] = "partner"
+                policy_actions[menu.addAction(label)] = policy
+            load_policy_action = menu.addAction("执行动作策略…")
         send_home = None
         if self.owner:
             send_home = menu.addAction("请访客离开" if self.local_guest else "送回主人身边")
@@ -1000,6 +1056,11 @@ class Amiya(QWidget):
             self.start_rest()
         elif selected == flip:
             self.start_flip()
+        elif selected in policy_actions:
+            if not self.desktop.run_policy(policy_actions[selected], self, partner):
+                QToolTip.showText(event.globalPos(), "当前站位或状态无法执行这个动作", self)
+        elif load_policy_action is not None and selected == load_policy_action:
+            self.desktop.open_policy(self, partner)
         elif send_home is not None and selected == send_home:
             self.sendHome.emit()
         menu.deleteLater()
@@ -1258,8 +1319,12 @@ class Amiya(QWidget):
 
     def leave_bench(self):
         if self.bench:
-            del self.bench.occupants[self.facing]
+            bench = self.bench
+            del bench.occupants[self.facing]
             self.bench = None
+            if bench.occupants:
+                # The remaining sitter takes over the bench in the same frame.
+                next(iter(bench.occupants.values())).redraw()
         self.rest_until = None
 
     def seat_margins(self):
@@ -1511,20 +1576,47 @@ class Amiya(QWidget):
                 return False
         if now >= self.next_rest:
             self.start_rest(automatic=True)
-            return True
+            return self.mode == "rest"
         return False
+
+    def choose_rest_bench(self, area, automatic):
+        bench = Bench(self, area)
+        preferred = bench.rect.left()
+        if not bench.fit(self, area):
+            if automatic:
+                self.next_rest = time.monotonic()+5.
+            elif self.desktop:
+                vacancy = self.desktop.nearest_seat(self, area)
+                if vacancy:
+                    return vacancy[0]
+            return None
+        shift = abs(bench.rect.left()-preferred)
+        if automatic and shift > .25*bench.rect.width():
+            # Walk clear of the occupied seat instead of sliding across it to sit.
+            self.next_rest = time.monotonic()+1.
+            return None
+        if shift > .01:
+            self.facing = 1 if self.root.x() >= bench.rect.center().x() else -1
+        return bench
 
     def start_rest(self, bench=None, automatic=False):
         if self.mode not in ("walk", "hover"):
             return
         area = self.display.availableGeometry()
         if bench is None:
-            bench = Bench(self, area)
-        else:
+            bench = self.choose_rest_bench(area, automatic)
+            if bench is None:
+                return
+        elif not bench.occupants:
+            return
+        if bench.occupants:
             side = bench.vacancy()
             if side is None:
                 return
             self.facing = side
+            # The first sitter paints the bench. Stack both sitters together,
+            # so a passing window can only be above or below the entire group.
+            next(iter(bench.occupants.values())).raise_()
             self.raise_()
         self.bench = bench
         bench.occupants[self.facing] = self
@@ -1547,19 +1639,24 @@ class Amiya(QWidget):
 
     def refit_solo_bench(self):
         if len(self.bench.occupants) == 1:
-            replacement = Bench(self, self.rest_area())
-            self.bench.rect = replacement.rect
-            self.rest_x = self.bench.seat_x(self.facing)
+            area = self.rest_area()
+            replacement = Bench(self, area)
+            if replacement.fit(self, area):
+                self.bench.rect = replacement.rect
+                self.bench.area = replacement.area
 
     def place_on_bench(self, area):
+        if self.bench.area != area and not self.bench.fit(self, area):
+            # A smaller work area may no longer have room for this seat.
+            self.start_rise()
+            self.rest_progress = 0.
+            self.sit_start_x = clamp(self.root.x(), area.left()+60, area.right()-60)
         floor = self.rest_floor = area.bottom()-6
         factor = self.size_percent/100
         # The seat contacts the underside of the pelvis; its centre is about
         # a tenth of the way down the transparent sprite.
         self.bench_rect = self.bench.rect
-        self.bench_rect.moveLeft(clamp(self.bench_rect.left(), area.left(), area.right()+1-self.bench_rect.width()))
         self.rest_x = self.bench.seat_x(self.facing)
-        self.bench_rect.moveBottom(floor)
         seat_height = .90*self.bench_rect.height()
         blend = smooth(self.rest_progress)
         hip = self.rig.hip()
@@ -1944,6 +2041,8 @@ class Amiya(QWidget):
 
     def display_removed(self, removed):
         self.clear_window_highlight()
+        if self.display == removed and self.desktop and self.mode in ("pair", "gesture"):
+            self.desktop.interrupt_actions(self)
         if self.cross_target == removed:
             self.clear_crossing()
             self.facing *= -1
@@ -2000,6 +2099,12 @@ class Amiya(QWidget):
         now = time.monotonic()
         dt = clamp(now - self.last_time, .001, .04)
         self.last_time = now
+        if self.mode == "pair":
+            self.desktop.advance_pair_contact(self, dt)
+            return
+        if self.mode == "gesture":
+            self.desktop.advance_gesture(self, dt)
+            return
         if self.portal:
             self.advance_portal(dt)
             return
@@ -2041,13 +2146,14 @@ class Amiya(QWidget):
         if self.mode == "dance" and self.input_contains(self.mapFromGlobal(cursor.toPoint())):
             self.mode = "walk"
         self.update_hover(cursor, dt)
-        if self.desktop and self.desktop.duet_tick(self, dt, now, area):
+        policy_active = self.desktop and self.desktop.policy_controls(self)
+        if not policy_active and self.desktop and self.desktop.duet_tick(self, dt, now, area):
             return
         if self.waiting_for_duet:
             self.waiting_for_duet = False
             if self.mode == "walk":
                 self.rig.walk(True)
-        if self.dance_tick(dt, now, area.bottom()-6):
+        if not policy_active and self.dance_tick(dt, now, area.bottom()-6):
             return
         floor = area.bottom() - 6
         held = self.mode == "held"
@@ -2107,7 +2213,7 @@ class Amiya(QWidget):
             self.root.setY(ground_y)
             stride = self.rig.walk_speed * dt
             if not holding_local_file and not self.file_drag_over and self.file_press is None:
-                if not self.menu_open and self.walk_to_rest(now, area, stride):
+                if not policy_active and not self.menu_open and self.walk_to_rest(now, area, stride):
                     return
                 self.walk_across_displays(area, stride)
         if self.descent and not self.descent.airborne(self, dt):

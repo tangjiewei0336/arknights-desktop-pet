@@ -10,10 +10,13 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QPoint, QRect, QSettings
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QSettings, Qt
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QMenu
 
+from deskpet.animation.contacts import world_anchor
 from deskpet.animation.music import Rhythm
+from deskpet.animation.policy import validate_policy
 from deskpet.network.roaming_ui import RoamingDesktop
 from pet import Amiya, visible_region
 
@@ -137,6 +140,101 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertEqual(guest.mode, "exit")
         self.assertEqual(list(bench.occupants.values()), [self.home])
 
+    def test_adjacent_benches_keep_a_gap_during_resize_and_rise(self):
+        self.desk.set_local_visits(True)
+        with patch("pet.QSettings", return_value=self.settings):
+            guest = self.spawn()
+        area = self.home.rest_area()
+        guest.facing = self.home.facing = 1
+        guest.root.setX(self.home.root.x())
+        self.home.start_rest()
+        self.home.advance_rest(.3, area)
+        first = self.home.bench
+        original = first.rect.getRect()
+        self.home.start_rise()
+        guest.start_rest()
+        self.assertIsNot(guest.bench, first)
+        guest.advance_rest(.3, area)
+        for size in (60, 100, 80):
+            guest.set_character_size(size)
+            self.assertEqual(first.rect.getRect(), original)
+            left, right = sorted((guest.bench.rect, first.rect), key=lambda rect: rect.left())
+            self.assertGreaterEqual(right.left()-left.right(), first.gap-.01)
+            self.assertGreaterEqual(left.left(), area.left())
+            self.assertLessEqual(right.right(), area.right()+1)
+
+    def test_full_bench_does_not_stop_a_passing_automatic_rester(self):
+        self.desk.set_local_visits(True)
+        sitter, walker = self.spawn(), self.spawn()
+        area = self.home.rest_area()
+        self.home.start_rest()
+        sitter.start_rest(self.home.bench)
+        walker.root.setX(self.home.root.x())
+        walker.next_rest = 0.
+        now = time.monotonic()
+        self.assertFalse(walker.walk_to_rest(now, area, 2.))
+        self.assertIsNone(walker.bench)
+        self.assertGreater(walker.next_rest, now)
+        walker.root.setX(area.right()-64)
+        walker.facing = 1
+        self.assertTrue(walker.walk_to_rest(walker.next_rest+1., area, 2.))
+        self.assertFalse(walker.bench.rect.intersects(self.home.bench.rect))
+
+    def test_smaller_display_shares_or_defers_instead_of_stacking_benches(self):
+        self.desk.set_local_visits(True)
+        guest, walker = self.spawn(), self.spawn()
+        area = QRect(-800, 0, 800, 600)
+        display = SimpleNamespace(availableGeometry=lambda: area)
+        for pet in (self.home, guest, walker):
+            pet.display = display
+        for pet, x in ((self.home, -690), (guest, -170)):
+            pet.root.setX(x)
+            pet.start_rest()
+            pet.advance_rest(.3, area)
+
+        area.setWidth(235)
+        self.home.advance_rest(.04, area)
+        guest.advance_rest(.04, area)
+        self.assertIsNone(guest.bench)
+        self.assertEqual(guest.mode, "walk")
+        guest.start_rest()
+        self.assertIs(guest.bench, self.home.bench)
+        walker.next_rest = 0.
+        now = time.monotonic()
+        self.assertFalse(walker.walk_to_rest(now, area, 2.))
+        self.assertGreater(walker.next_rest, now)
+        self.assertEqual(self.desk.benches_on(display), [self.home.bench])
+
+    def test_shared_bench_stays_in_one_layer_and_passes_to_remaining_sitter(self):
+        self.desk.set_local_visits(True)
+        walker, guest = self.spawn(), self.spawn()
+        area = self.home.rest_area()
+        self.home.start_rest()
+        self.home.advance_rest(.3, area)
+        order = [self.home, walker, guest]
+
+        def raise_window(pet):
+            order.remove(pet)
+            order.append(pet)
+
+        with patch.object(Amiya, "raise_", raise_window):
+            guest.start_rest(self.home.bench)
+            guest.advance_rest(.3, area)
+            self.assertEqual(order, [walker, self.home, guest])
+            for front in (False, True):
+                if front:
+                    walker.raise_()
+                for sitter in (self.home, guest):
+                    walker.root.setX(sitter.root.x())
+                    walker.redraw()
+                    self.assertEqual(order.index(walker), 2 if front else 0)
+        guest.redraw()
+        before = guest.frame.copy()
+        self.home.start_rise()
+        self.home.advance_rest(.3, area)
+        self.assertEqual(list(guest.bench.occupants.values()), [guest])
+        self.assertNotEqual(guest.frame, before)
+
     def test_dismissed_sitter_stands_and_walks_to_edge_without_being_clipped(self):
         self.desk.set_local_visits(True)
         guest = self.spawn()
@@ -192,3 +290,242 @@ class LocalVisitsTest(unittest.TestCase):
         other.carry_files(True)
         self.assertEqual(other.mode, "walk")
         self.assertFalse(self.desk.duet_tick(other, .04, now, area))
+
+    def pair_on_desktop(self, role="缄默德克萨斯"):
+        self.desk.set_local_visits(True)
+        with patch("deskpet.network.roaming_ui.random.choice", side_effect=lambda values: role
+                   if isinstance(values[0], str) else 1):
+            guest = self.spawn()
+        area = self.home.display.availableGeometry()
+        self.home.root.setX(area.center().x()-40.)
+        guest.root.setX(area.center().x()+45.)
+        self.home.redraw()
+        guest.redraw()
+        return guest
+
+    def test_pair_actions_maintain_contact_and_return_to_walk(self):
+        guest = self.pair_on_desktop()
+        for mode in ("drag", "carry"):
+            with self.subTest(mode=mode):
+                self.assertTrue(self.desk.start_pair_contact(self.home, mode, guest))
+                pair = self.desk.pair_contact
+                checked = 0
+                for _ in range(190):
+                    self.desk.advance_pair_contact(guest, .04)
+                    self.desk.advance_pair_contact(self.home, .04)
+                    if self.desk.pair_contact is None:
+                        break
+                    if pair.elapsed is None or not pair.lift_time <= pair.elapsed < pair.lift_time+pair.travel_time:
+                        continue
+                    grip = pair.hand_driver() if mode == "drag" else pair.shoulder_driver()
+                    self.assertLess((grip-pair.passenger_anchor()).manhattanLength(), 5.)
+                    clearance = pair.ground_passenger(guest.angle)-guest.root.y()
+                    if mode == "drag":
+                        self.assertGreaterEqual(clearance, -.12*guest.rig.standing_height-1.)
+                    else:
+                        self.assertGreater(clearance, 10.)
+                    checked += 1
+                self.assertGreater(checked, 10)
+                self.assertIsNone(self.desk.pair_contact)
+                self.assertEqual((self.home.mode, guest.mode), ("walk", "walk"))
+
+    def test_mon3tr_drags_face_up_by_one_ankle_on_both_sides(self):
+        actor, guest = self.home, self.pair_on_desktop("Mon3tr")
+        center = actor.display.availableGeometry().center().x()
+        for direction in (1, -1):
+            with self.subTest(direction=direction):
+                actor.root.setX(center-direction*40.)
+                guest.root.setX(center+direction*45.)
+                guest.facing = direction
+                self.assertTrue(self.desk.start_pair_contact(actor, "drag", guest))
+                pair = self.desk.pair_contact
+                checked = 0
+                with patch.object(actor.rig, "crouch", wraps=actor.rig.crouch) as crouch:
+                    for _ in range(190):
+                        self.desk.advance_pair_contact(actor, .04)
+                        if self.desk.pair_contact is None:
+                            break
+                        if pair.elapsed is None or not pair.lift_time <= pair.elapsed < pair.lift_time+pair.travel_time:
+                            continue
+                        basis = guest.basis()
+                        self.assertLess(basis.map(QPointF(1., 0.)).y(), -.9)
+                        self.assertLessEqual(guest.y()+guest.body_region.boundingRect().bottom(), pair.area.bottom())
+                        trunk = pair.drag_trunk(guest.silhouette())
+                        torso_y = guest.root.y()+basis.map(trunk).boundingRect().bottom()
+                        self.assertLessEqual(torso_y, pair.floor+.1)
+                        hip = world_anchor(guest, "hip")
+                        self.assertLess(pair.floor-hip.y(), .32*guest.rig.standing_height)
+                        held = pair.passenger_anchor()
+                        self.assertGreater(direction*(hip.x()-held.x()), 0.)
+                        self.assertLess((held-pair.hand_driver()).manhattanLength(), 5.)
+                        free = world_anchor(guest, "leg", 1-pair.leg)
+                        self.assertGreater((free-held).manhattanLength(), .08*guest.rig.standing_height)
+                        checked += 1
+                self.assertLessEqual(max(call.args[0] for call in crouch.call_args_list), .09*pair.height)
+                self.assertGreater(checked, 10)
+                self.assertIsNone(self.desk.pair_contact)
+
+    def test_menu_starts_pair_and_mouse_grab_releases_other_pet(self):
+        guest = self.pair_on_desktop()
+        actor = self.home
+
+        class CarryMenu(QMenu):
+            def exec(self, pos):
+                return next(action for action in self.actions() if action.text() == "把缄默德克萨斯扛上肩")
+
+        with patch("pet.QMenu", CarryMenu):
+            actor.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(10, 10), QPoint(10, 10)))
+        pair = self.desk.pair_contact
+        self.assertIsNotNone(pair)
+        for _ in range(150):
+            self.desk.advance_pair_contact(actor, .04)
+            if pair.elapsed is not None and pair.elapsed >= pair.lift_time:
+                break
+        self.assertTrue(guest.mode == "pair" and abs(guest.angle) > 1.)
+        global_pos = world_anchor(actor, "chest")
+        local = global_pos-QPointF(actor.pos())
+        actor.mousePressEvent(QMouseEvent(QMouseEvent.MouseButtonPress, local, global_pos,
+                                         Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        self.assertIsNone(self.desk.pair_contact)
+        self.assertEqual((actor.mode, guest.mode), ("held", "fall"))
+        self.assertEqual(self.desk.policy_status, "interrupted")
+        self.assertFalse(pair.overlay.isVisible())
+        actor.cancel_pointer_interaction()
+
+    def test_carrying_mon3tr_resumes_both_pets_after_overlay_deletion(self):
+        actor, guest = self.home, self.pair_on_desktop("Mon3tr")
+
+        class CarryMenu(QMenu):
+            def exec(self, pos):
+                return next(action for action in self.actions() if action.text() == "把Mon3tr扛上肩")
+
+        with patch("pet.QMenu", CarryMenu):
+            actor.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(10, 10), QPoint(10, 10)))
+        pair = self.desk.pair_contact
+        for _ in range(190):
+            self.desk.advance_pair_contact(actor, .04)
+            if self.desk.pair_contact is None:
+                break
+        self.assertIsNone(self.desk.pair_contact)
+        self.assertIsNotNone(pair.overlay)
+        self.assertFalse(pair.overlay.frame.isNull())
+        QCoreApplication.sendPostedEvents(pair.overlay, QEvent.DeferredDelete)
+        self.desk.advance_policy()
+        self.assertEqual(self.desk.policy_status, "completed")
+        self.assertEqual((actor.mode, guest.mode), ("walk", "walk"))
+
+        with patch("pet.QCursor.pos", return_value=QPoint(-10000, -10000)):
+            for pet in (actor, guest):
+                start_x = pet.root.x()
+                pet.last_time -= .04
+                pet.tick()
+                self.assertNotEqual(pet.root.x(), start_x)
+
+    def test_policy_file_menu_runs_example_with_and_without_a_partner(self):
+        actor = self.home
+        path = Path(__file__).resolve().parents[1] / "docs/examples/interaction.policy"
+        for partner in (None, self.pair_on_desktop()):
+            with self.subTest(partner=bool(partner)):
+                if partner is None:
+                    # Hide the visitor in this branch, while keeping its fixture for the next run.
+                    guest, = self.desk.local_guests
+                    guest.hide()
+                else:
+                    partner.show()
+                with patch("deskpet.network.roaming_ui.QFileDialog.getOpenFileName", return_value=(str(path), "")) as dialog:
+                    self.desk.open_policy(actor, partner)
+                    self.assertIn("*.policy", dialog.call_args.args[-1])
+                actions = []
+                for _ in range(200):
+                    current = self.desk.gesture_action or self.desk.pair_contact
+                    if current is not None:
+                        if not actions or current is not actions[-1]:
+                            actions.append(current)
+                        if current is self.desk.gesture_action:
+                            self.desk.advance_gesture(actor, .04)
+                        else:
+                            self.desk.advance_pair_contact(actor, .04)
+                    if self.desk.policy_runner is None:
+                        break
+                    self.desk.policy_clock -= .04
+                    self.desk.advance_policy()
+                self.assertEqual(self.desk.policy_status, "completed")
+                self.assertEqual(actions[0].action, "wave")
+                self.assertEqual(len(actions), 2)
+                if partner is None:
+                    self.assertEqual(actions[1].action, "nod")
+                else:
+                    self.assertIs(actions[1].passenger, partner)
+
+    def test_can_start_checks_carry_space_without_starting_the_action(self):
+        actor, partner = self.home, self.pair_on_desktop()
+        roles = {"self": actor, "partner": partner}
+        program = validate_policy({
+            "op": "if", "condition": {"op": "can_start", "action": {"op": "carry"}},
+            "then": {"op": "carry"}, "else": {"op": "nod"},
+        })
+        condition = program["condition"]
+        self.assertTrue(self.desk.check_policy_condition(condition, roles))
+        self.assertIsNone(self.desk.pair_contact)
+        self.assertEqual((actor.mode, partner.mode), ("walk", "walk"))
+
+        edge = actor.display.availableGeometry().left()
+        height = actor.rig.standing_height
+        actor.root.setX(edge+.24*height)
+        partner.root.setX(edge+.58*height)
+        self.assertIs(self.desk.nearby_contact_partner(actor, partner), partner)
+        self.assertFalse(self.desk.check_policy_condition(condition, roles))
+        self.assertTrue(self.desk.run_policy(program, actor, partner))
+        self.assertIsNone(self.desk.pair_contact)
+        self.assertEqual(self.desk.gesture_action.action, "nod")
+
+    def test_attempt_checks_space_once_and_does_not_fall_back_after_a_grab(self):
+        actor, partner = self.home, self.pair_on_desktop()
+        program = "attempt(carry(), otherwise=nod())"
+        prepare = self.desk._prepare_pair_contact
+        with patch.object(self.desk, "_prepare_pair_contact", wraps=prepare) as called:
+            self.assertTrue(self.desk.run_policy(program, actor, partner))
+            called.assert_called_once_with(actor, "carry", partner)
+            self.assertIs(self.desk.pair_contact.passenger, partner)
+            self.desk.interrupt_actions(actor)
+            self.desk.advance_policy()
+            self.assertEqual(self.desk.policy_status, "interrupted")
+            self.assertIsNone(self.desk.gesture_action)
+
+            called.reset_mock()
+            edge = actor.display.availableGeometry().left()
+            height = actor.rig.standing_height
+            actor.root.setX(edge+.24*height)
+            partner.root.setX(edge+.58*height)
+            self.assertTrue(self.desk.run_policy(program, actor, partner))
+            called.assert_called_once_with(actor, "carry", partner)
+            self.assertIsNone(self.desk.pair_contact)
+            self.assertEqual(self.desk.gesture_action.action, "nod")
+
+    def test_pickup_policy_waits_for_the_actual_grasp(self):
+        actor = self.home
+        path = self.folder / "道具.txt"
+        path.write_text("held", encoding="utf-8")
+        files = self.desk.files
+        self.assertTrue(files.drop(actor, [path]))
+        files.drop_from_hand(actor)
+        packet = files.fallen_packets[actor]
+        roles = {"self": actor}
+        pickup_ready = {"op": "can_start", "action": {"op": "pickup", "actor": "self"}}
+        actor.mode = "hover"
+        self.assertTrue(self.desk.check_policy_condition({"op": "has_fallen_item", "actor": "self"}, roles))
+        self.assertFalse(self.desk.check_policy_condition(pickup_ready, roles))
+        actor.mode = "walk"
+        self.assertTrue(self.desk.check_policy_condition(pickup_ready, roles))
+        self.assertTrue(self.desk.run_policy({"op": "pickup"}, actor))
+        self.assertEqual(self.desk.policy_status, "running")
+        area = actor.display.availableGeometry()
+        for _ in range(240):
+            if actor not in files.fallen_packets:
+                break
+            packet.advance(.025)
+            files.recover_packet(actor, .025, area)
+            self.desk.advance_policy()
+        self.assertTrue(packet.picked_up)
+        self.assertTrue(actor.rig.carrying)
+        self.assertEqual(self.desk.policy_status, "completed")

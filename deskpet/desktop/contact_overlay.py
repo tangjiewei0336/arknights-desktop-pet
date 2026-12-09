@@ -1,0 +1,120 @@
+"""A click-through foreground arm for a shoulder carry."""
+import ctypes as ct
+from functools import lru_cache
+import sys
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QApplication, QWidget
+
+
+@lru_cache(maxsize=1)
+def _cocoa_window_api():
+    objc = ct.CDLL("/usr/lib/libobjc.A.dylib")
+    pointer = ct.c_void_p
+    objc.sel_registerName.argtypes = [ct.c_char_p]
+    objc.sel_registerName.restype = pointer
+    selectors = {name: objc.sel_registerName(name) for name in
+                 (b"window", b"parentWindow", b"addChildWindow:ordered:", b"removeChildWindow:")}
+    message = ("objc_msgSend", objc)
+    return (selectors, ct.CFUNCTYPE(pointer, pointer, pointer)(message),
+            ct.CFUNCTYPE(None, pointer, pointer, pointer, ct.c_long)(message),
+            ct.CFUNCTYPE(None, pointer, pointer, pointer)(message))
+
+
+def _set_cocoa_parent(overlay, passenger=None):
+    # Cocoa's native child relation keeps a non-key tool panel above its owner
+    # when the window server changes the ordering of newly registered windows.
+    selectors, get, add, remove = _cocoa_window_api()
+    child = get(int(overlay.winId()), selectors[b"window"])
+    parent = get(int(passenger.winId()), selectors[b"window"]) if passenger is not None else None
+    previous = get(child, selectors[b"parentWindow"])
+    if previous == parent:
+        return
+    if previous:
+        remove(previous, selectors[b"removeChildWindow:"], child)
+    if parent:
+        add(parent, selectors[b"addChildWindow:ordered:"], child, 1)  # NSWindowAbove
+
+
+class ContactOverlay(QWidget):
+    def __init__(self):
+        super().__init__(None)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        if sys.platform == "darwin":
+            self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+        self.frame = QImage()
+        self.target_screen = None
+
+    def refresh(self, carrier, passenger, side):
+        """Paint after both pets have redrawn and the passenger is in front."""
+        if not carrier.isVisible() or not passenger.isVisible():
+            self.hide()
+            return
+        basis = carrier.basis()
+        arm = basis.mapRect(carrier.rig.arm_bounds(side)).translated(carrier.root)
+        overlap = arm.toAlignedRect().adjusted(-1, -1, 1, 1).intersected(
+            passenger._body_bounds.translated(passenger.pos()))
+        if arm.isEmpty() or overlap.isEmpty():
+            self.hide()
+            return
+
+        if self.windowHandle() is None:
+            self.setWindowFlags(passenger.windowFlags() | Qt.WindowTransparentForInput
+                                | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint)
+        # PySide can invalidate the shared QScreen when a widget that called
+        # QWidget.screen() is deleted. Track the screen supplied by QApplication.
+        screen = QApplication.screenAt(overlap.center()) or passenger.display
+        screen_changed = self.target_screen is not screen
+        if screen_changed:
+            self.setScreen(screen)
+            self.target_screen = screen
+        if not self.isVisible() or not self.geometry().contains(overlap):
+            # A margin keeps small arm movements within the same native window.
+            self.setGeometry(overlap.adjusted(-6, -6, 6, 6))
+        self.winId()
+        window = self.windowHandle()
+        owner_changed = window.transientParent() != passenger.windowHandle()
+        if owner_changed:
+            window.setTransientParent(passenger.windowHandle())
+
+        ratio = self.devicePixelRatioF()
+        physical_size = self.size() * ratio
+        if self.frame.size() != physical_size or self.frame.devicePixelRatio() != ratio:
+            self.frame = QImage(physical_size, QImage.Format_ARGB32_Premultiplied)
+            self.frame.setDevicePixelRatio(ratio)
+        self.frame.fill(Qt.transparent)
+        painter = QPainter(self.frame)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.save()
+        painter.setClipRect(overlap.translated(-self.pos()))
+        painter.translate(carrier.root-QPointF(self.pos()))
+        painter.setTransform(basis, True)
+        carrier.rig.paint_arm(painter, side)
+        painter.restore()
+        # The arm already exists in the carrier's sprite. Draw a foreground
+        # copy only where the passenger's silhouette would cover it.
+        painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+        painter.drawImage(passenger.pos()-self.pos(), passenger.frame)
+        painter.end()
+
+        opening = not self.isVisible()
+        if opening:
+            self.show()
+            self.raise_()
+        if (opening or owner_changed or screen_changed) and QApplication.platformName() == "cocoa":
+            _set_cocoa_parent(self, passenger)
+        self.update()
+
+    def hideEvent(self, event):
+        if self.windowHandle() is not None and QApplication.platformName() == "cocoa":
+            _set_cocoa_parent(self)
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
+        painter.drawImage(0, 0, self.frame)
+        painter.end()

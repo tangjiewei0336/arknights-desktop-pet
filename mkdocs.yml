@@ -12,10 +12,15 @@ theme:
   icon:
     logo: material/paw
   features:
+    - navigation.tabs
+    - navigation.indexes
+    - navigation.path
     - navigation.sections
     - navigation.footer
     - navigation.top
     - search.highlight
+    - search.suggest
+    - toc.follow
     - content.code.copy
   palette:
     - scheme: default
@@ -34,13 +39,36 @@ theme:
 nav:
   - 首页: README.md
   - 使用手册: manual/guide.html
-  - 开发文档:
-      - 桌宠状态机: 状态机.md
-      - 动作轨道与骨骼绑定: 动作轨道与骨骼绑定.md
-      - 大肥鱼素材与动画: 大肥鱼素材与动画实现.md
-  - 来源与署名:
-      - 参考文献与动作来源: REFERENCES.md
-      - 第三方素材与署名: THIRD_PARTY.md
+  - 开发指南:
+      - development/index.md
+      - 动作系统:
+          - 桌宠状态机: 状态机.md
+          - 动作策略与骨骼层: 动作策略格式.md
+          - 动作轨道与骨骼绑定: 动作轨道与骨骼绑定.md
+          - 大肥鱼素材与动画: 大肥鱼素材与动画实现.md
+      - 来源与署名:
+          - 参考文献与动作来源: REFERENCES.md
+          - 第三方素材与署名: THIRD_PARTY.md
+  - API 参考:
+      - api/index.md
+      - 动作脚本（.policy）:
+          - api/policy/index.md
+          - 文件格式: api/format.md
+          - 控制流程: api/flow.md
+          - 判断条件: api/conditions.md
+          - 完整动作:
+              - nod · 点头: api/actions/nod.md
+              - wave · 单手招呼: api/actions/wave.md
+              - high_five · 击掌: api/actions/high_five.md
+              - drag · 拖行: api/actions/drag.md
+              - carry · 肩扛: api/actions/carry.md
+              - pickup · 拾取: api/actions/pickup.md
+      - 策略执行（Python）: api/python.md
+      - 底层动画（Python）:
+          - api/rig/index.md
+          - 骨骼姿势: api/rig/pose.md
+          - 步态与帧更新: api/rig/motion.md
+          - 锚点与接触: api/rig/contacts.md
 
 plugins:
   - search:
@@ -53,8 +81,15 @@ hooks:
 markdown_extensions:
   - attr_list
   - md_in_html
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: language-mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - toc:
       slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+      permalink: true
 
 extra_css:
   - styles/docs.css
