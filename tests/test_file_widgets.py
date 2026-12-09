@@ -142,10 +142,13 @@ class FileWidgetTest(unittest.TestCase):
         """验证操作提示位于浮条上方，按下后状态变化不会误触另一个操作。"""
         shelf = self.window(FileShelf())
         shelf.move(200, 200)
-        shelf.set_content(["demo.txt"], action_hint="点击发送")
-        shelf.show()
-        shelf.setAttribute(Qt.WA_UnderMouse, True)
-        shelf.update_hint()
+        with patch.object(shelf.send_hint, "adjustSize", wraps=shelf.send_hint.adjustSize) as adjust_size:
+            shelf.set_content(["demo.txt"], action_hint="点击发送")
+            adjust_size.assert_not_called()
+            shelf.show()
+            shelf.setAttribute(Qt.WA_UnderMouse, True)
+            shelf.update_hint()
+            adjust_size.assert_called_once()
         self.assertTrue(shelf.send_hint.isVisible())
         self.assertLess(shelf.send_hint.geometry().bottom(), shelf.geometry().top())
         clicked = []

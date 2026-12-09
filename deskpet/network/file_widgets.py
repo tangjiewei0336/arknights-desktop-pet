@@ -508,6 +508,7 @@ class FileShelf(QWidget):
         self.cancellable = False
         self._press = None
         self._pressed_hint = ""
+        self._hint_needs_layout = False
         self.dragging = False
         self._retired = False
         self.resume_action = self.addAction("继续发送")
@@ -522,7 +523,6 @@ class FileShelf(QWidget):
                                 Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
         self.send_hint.setAttribute(Qt.WA_ShowWithoutActivating)
         self.send_hint.setStyleSheet("background: #24363b; color: #eff6f8; border-radius: 5px; padding: 3px 8px;")
-        self.send_hint.adjustSize()
         self.send_hint.hide()
         self.setCursor(Qt.PointingHandCursor)
         self.cancel_button = QPushButton("×", self)
@@ -542,7 +542,7 @@ class FileShelf(QWidget):
         self.cancellable = cancellable
         if self.send_hint.text() != action_hint:
             self.send_hint.setText(action_hint)
-            self.send_hint.adjustSize()
+            self._hint_needs_layout = True
         self.save_action.setEnabled(bool(self.paths) and not saving)
         self.resume_action.setEnabled(can_resume)
         self.resume_action.setVisible(can_resume)
@@ -572,6 +572,9 @@ class FileShelf(QWidget):
         if not hint.text() or self.dragging or not self.isVisible() or not self.underMouse():
             hint.hide()
             return
+        if self._hint_needs_layout:
+            hint.adjustSize()
+            self._hint_needs_layout = False
         bounds = self.screen().availableGeometry()
         x = self.x() + (self.width() - hint.width()) // 2
         y = self.y() - hint.height() - 3
