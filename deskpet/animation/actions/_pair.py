@@ -73,6 +73,58 @@ class PairAction(PolicyAction):
                 self._release_pet(pet, interruptor, interrupted)
 
 
+class FaceToFaceAction(PairAction):
+    """两名干员按各自步速会合；子类只实现接触时的动作。"""
+
+    def __init__(self, actor, passenger):
+        super().__init__(actor, passenger)
+        self.heights = tuple(pet.rig.standing_height for pet in self.pets)
+        self.directions = (self.toward, -self.toward)
+        self.start = tuple(pet.root.x() for pet in self.pets)
+
+    def plan_meeting(self, gap):
+        """用根节点间距规划一个在当前屏幕内的面对面站位。"""
+        left, right = self.heights if self.toward > 0 else self.heights[::-1]
+        lo = self.area.left()+.42*left+gap/2
+        hi = self.area.right()-.42*right-gap/2
+        self.can_start = lo <= hi
+        speeds = tuple(max(1., pet.rig.walk_speed) for pet in self.pets)
+        distance = self.start[1]-self.start[0]-self.toward*gap
+        center = self.start[0]+self.toward*gap/2+distance*speeds[0]/sum(speeds)
+        center = max(lo, min(hi, center))
+        self.stage = (center-self.toward*gap/2, center+self.toward*gap/2)
+        travel_times = (abs(end-start)/speed for start, end, speed in zip(self.start, self.stage, speeds))
+        self.approach_time = max(.27, *travel_times)
+        self.elapsed = 0.
+
+    def approach(self, dt):
+        """让两名角色朝共同的互动站位靠近，抵达后开始手势。"""
+        progress = ease(self.elapsed/self.approach_time)
+        for pet, start, end, direction in zip(self.pets, self.start, self.stage, self.directions):
+            x = start+(end-start)*progress
+            moving = abs(end-start) > 1.
+            pet.facing = (1 if end > start else -1) if moving else direction
+            pet.angle = 0.
+            step_grounded(pet, x, dt, moving, self.floor, redraw=False)
+
+    @abstractmethod
+    def gesture(self, dt, elapsed):
+        """在相对站位或其附近完成动作，并在最后一帧松开接触。"""
+
+    def advance(self, dt):
+        """推进双人动作的靠近与接触阶段，完成后释放参与者。"""
+        self.elapsed += dt
+        elapsed = self.elapsed-self.approach_time
+        if elapsed < 0.:
+            self.approach(dt)
+        else:
+            self.gesture(min(dt, elapsed), elapsed)
+        for pet in self.pets:
+            pet.rig.draw()
+            pet.redraw()
+        return elapsed < self.end_time
+
+
 class TransportAction(PairAction):
     """推进靠近、搬运与放下的时间轴，由子类负责乘员姿态和接触。"""
 

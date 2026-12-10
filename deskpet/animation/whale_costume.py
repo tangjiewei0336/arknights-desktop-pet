@@ -4,7 +4,46 @@ import math
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QTransform
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QTransform
+
+from deskpet.animation.blink import eyelid_closure
+
+HEAD_RECT = QRectF(-99, -148, 189, 175)
+
+
+def paint_eyelids(painter, closure, image):
+    """Move the illustrated eyelids across the eyes in source-image coordinates."""
+    if closure <= .001:
+        return
+    painter.save()
+    painter.translate(HEAD_RECT.topLeft())
+    painter.scale(HEAD_RECT.width()/image.width(), HEAD_RECT.height()/image.height())
+    for left, right, upper, lower, drop in (
+        (QPointF(138, 250), QPointF(219, 253), (157, 232, 188, 220), (157, 297, 223, 309), 48.),
+        (QPointF(261, 251), QPointF(302, 237), (266, 228, 290, 222), (267, 291, 297, 301), 49.),
+    ):
+        mask = QPainterPath(left)
+        mask.cubicTo(*upper, right.x(), right.y())
+        mask.cubicTo(*lower[2:], *lower[:2], left.x(), left.y())
+        mask.closeSubpath()
+
+        lid = QPainterPath(left)
+        lid.cubicTo(upper[0], upper[1]+drop*closure,
+                    upper[2], upper[3]+drop*closure, right.x(), right.y())
+        cover = QPainterPath(lid)
+        cover.cubicTo(*upper[2:], *upper[:2], left.x(), left.y())
+        cover.closeSubpath()
+        skin = QLinearGradient(0., min(upper[1], upper[3]), 0., max(lower[1], lower[3]))
+        skin.setColorAt(0., QColor("#f8ddd4"))
+        skin.setColorAt(.55, QColor("#fde8e0"))
+        skin.setColorAt(1., QColor("#fbdacf"))
+        painter.save()
+        painter.setClipPath(mask)
+        painter.fillPath(mask if closure >= .96 else cover, skin)
+        painter.strokePath(lid, QPen(QColor("#493342"), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.restore()
+    painter.restore()
+MOUTH_PIXEL = QPointF(250, 305)
 
 @lru_cache(maxsize=1)
 def parts(root):
@@ -110,6 +149,23 @@ class WhaleCostume:
         for image, transform, rect in self.arm_segments(side):
             paint_segment(painter, image, transform, rect)
 
+    def _head_transform(self, head, torso_axis):
+        # Lift the illustrated jaw off the donor rig's collar along the torso.
+        head = head + torso_axis * (6 / max(1., math.hypot(torso_axis.x(), torso_axis.y())))
+        transform = QTransform()
+        transform.translate(head.x(), head.y())
+        transform.rotate(self.pose[34]-self.head_rest)
+        return transform
+
+    def mouth(self, rig):
+        """Read this frame's illustrated mouth, even before the next draw."""
+        rig.api.model_costume_pose(rig.handle, self.pose)
+        head, chest, hip = (QPointF(*self.pose[i:i+2]) for i in (0, 2, 4))
+        image = self.images["head"]
+        local = HEAD_RECT.topLeft() + QPointF(MOUTH_PIXEL.x()*HEAD_RECT.width()/image.width(),
+                                               MOUTH_PIXEL.y()*HEAD_RECT.height()/image.height())
+        return self._head_transform(head, chest-hip).map(local)
+
     def draw(self, rig, multiplier):
         """根据当前参考骨骼姿态分层合成大肥鱼的衣服、脸和四肢。"""
         rig.api.model_costume_pose(rig.handle, self.pose)
@@ -132,15 +188,10 @@ class WhaleCostume:
         torso = QTransform()
         torso.translate(waist.x(), waist.y())
         torso.rotate(math.degrees(math.atan2(torso_axis.x(), -torso_axis.y())))
-        # The donor skeleton places the jaw directly on the collar. Lift the
-        # illustrated head along the body's axis, including when held upside down.
-        head += torso_axis*(6/max(1., torso_length))
+        head_transform = self._head_transform(head, torso_axis)
         head_angle = self.pose[34]-self.head_rest
-        head_transform = QTransform()
-        head_transform.translate(head.x(), head.y())
-        head_transform.rotate(head_angle)
         p.save()
-        p.translate(head)
+        p.translate(head_transform.dx(), head_transform.dy())
         p.rotate(.45*head_angle + 2*math.sin(2*math.pi*rig.walk_phase()))
         p.drawImage(QRectF(-118, -130, 208, 263), self.images["hair"])
         p.restore()
@@ -210,11 +261,12 @@ class WhaleCostume:
         self.paint_arm(p, 1)
         p.save()
         p.setTransform(head_transform, True)
-        rect = QRectF(-99, -148, 189, 175)
-        self.head_bounds = head_transform.mapRect(rect)
-        p.drawImage(rect, self.images["head"])
+        self.head_bounds = head_transform.mapRect(HEAD_RECT)
+        p.drawImage(HEAD_RECT, self.images["head"])
         if self.pose[35] > .001:
             p.setOpacity(min(1., self.pose[35]*1.8))
-            p.drawImage(rect, self.images["smile"])
+            p.drawImage(HEAD_RECT, self.images["smile"])
+        p.setOpacity(1.)
+        paint_eyelids(p, eyelid_closure(rig.lid_phase), self.images["head"])
         p.restore()
         p.end()

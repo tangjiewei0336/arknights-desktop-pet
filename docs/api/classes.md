@@ -50,7 +50,11 @@ classDiagram
     PolicyAction <|-- Pickup
     GestureAction <|-- Nod
     GestureAction <|-- Wave
-    PairAction <|-- HighFive
+    GestureAction <|-- Bow
+    GestureAction <|-- UseItem
+    PairAction <|-- FaceToFaceAction
+    FaceToFaceAction <|-- HighFive
+    FaceToFaceAction <|-- Hug
     PairAction <|-- TransportAction
     TransportAction <|-- Drag
     TransportAction <|-- Carry
@@ -85,7 +89,7 @@ PairAction(actor, passenger)
 
 `actor` 是发起者，`passenger` 是配对的另一位 `Amiya`。基类记录双方与起始屏幕、工作区、体型和地面高度。`still_available()` 在动作进行中检查这些条件。具体动作的 `advance(dt)` 从发起者的帧循环更新两位角色，返回 `False` 表示动作结束。
 
-`release(interruptor=None, *, interrupted=False)` 释放仍由动作控制的角色。传入 `interruptor` 时，为将接手该角色的鼠标交互保留当前姿态。`HighFive` 直接继承这一层，计算双方的站位和同一个掌心接触点。[基类源码](../../deskpet/animation/actions/_pair.py) · [击掌](actions/high_five.md)
+`release(interruptor=None, *, interrupted=False)` 释放仍由动作控制的角色。传入 `interruptor` 时，为将接手该角色的鼠标交互保留当前姿态。击掌与拥抱通过 `FaceToFaceAction` 共用走近、朝向与站位计算。击掌瞄准共同掌心，拥抱瞄准对方上身和腰侧。[基类源码](../../deskpet/animation/actions/_pair.py) · [击掌](actions/high_five.md) · [拥抱](../../deskpet/animation/actions/hug.py)
 
 ### `TransportAction` { #transportaction }
 

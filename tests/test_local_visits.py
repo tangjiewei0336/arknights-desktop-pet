@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QSettings, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QRectF, QSettings, Qt
 from PySide6.QtGui import QContextMenuEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
@@ -817,6 +817,30 @@ class LocalVisitsTest(unittest.TestCase):
                     self.assertEqual(actions[1].action, "nod")
                 else:
                     self.assertIs(actions[1].passenger, partner)
+
+    def test_prop_menu_draws_the_held_sprite_and_removes_it_on_interrupt(self):
+        from deskpet.animation.interaction_props import INTERACTION_PROPS
+
+        actor = self.home
+        for key, prop in INTERACTION_PROPS.items():
+            with self.subTest(item=key):
+                class ItemMenu(QMenu):
+                    def exec(self, pos):
+                        return next(action for action in self.actions() if action.text() == prop.label)
+
+                with patch("pet.QMenu", ItemMenu):
+                    actor.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
+                action = self.desk.gesture_action
+                self.assertIs(action.prop, prop)
+                self.desk.advance_gesture(actor, action.duration*.54)
+                composed = actor.frame.copy()
+                with patch.object(action, "paint_item", return_value=QRectF()):
+                    actor.redraw()
+                self.assertNotEqual(composed, actor.frame)
+                self.desk.interrupt_actions(actor)
+                self.assertIsNone(self.desk.gesture_action)
+                self.assertEqual(self.desk.policy_status, "interrupted")
+                self.assertFalse(actor.rig.carrying)
 
     def test_can_start_checks_carry_space_without_starting_the_action(self):
         """验证判断扛起需要的空间时不会提前开始该动作。"""

@@ -380,9 +380,9 @@ class RoamingDesktop:
         return (action in GESTURES and self.gesture_action is None and not (packet and packet.reach_time > 0.)
                 and ACTION_HANDLERS[action].can_start(actor, target))
 
-    def _begin_gesture(self, gesture_type, actor, duration, intensity, target):
+    def _begin_gesture(self, gesture_type, actor, duration, intensity, target, **options):
         """中止角色冲突状态并启动指定持续时间和强度的手势。"""
-        gesture = gesture_type(actor, duration=duration, intensity=intensity, target=target)
+        gesture = gesture_type(actor, duration=duration, intensity=intensity, target=target, **options)
         self.drop_duet(actor)
         actor.mode = "gesture"
         self.gesture_action = gesture

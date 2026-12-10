@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include "dance_tracks.h"
 
-enum FacePart { FACE_NONE, EYE_LEFT, BROW, MOUTH, EYE_RIGHT };
+enum FacePart { FACE_NONE, EYELID, BROW, MOUTH };
 enum { DANCE_AUTO_FACE = 7 };
 
 typedef struct {
@@ -30,11 +30,13 @@ typedef struct {
     spBone *armDrape[2], *armTrim[2];
     spBone *greetingSleeve[2];
     int sleeveOnElbow;
-    spSlot *glove[2], *shoe[2], *amiyaMouth, *clipboard, *smileSlot, *napeFace;
+    spSlot *glove[2], *shoe[2], *amiyaMouth, *amiyaEyes, *clipboard, *smileSlot, *napeFace;
+    spAttachment *amiyaLids[2];
     spAttachment *smileMouth;
     spSlot *halo;
     int haloMode;
     spBone *waist, *lowerBack, *chest, *head, *tail;
+    float mouthRest[2];
     spSlot **greetingOrder;
     unsigned char *greetingLayer;
     spSlot **clipSource;
@@ -47,6 +49,10 @@ typedef struct {
     int greetingForward;
     float greetingTurn[2][3];
     spAnimation *walk, *idle, *sit;
+    const spTimeline **blinkTracks;
+    unsigned char *blinkBones;
+    int blinkTracksCount;
+    float blinkStart, blinkClosed, blinkEnd;
     int resting, raiseDanceArm, danceArmInFront;
     DanceStyle dance;
     float danceUnit, danceCenter, danceFloor[2], idleSoleX[2], danceSmile;
@@ -91,6 +97,8 @@ void model_close(Model *m) {
     free(m->coatArmOrder);
     free(m->legGroup);
     free(m->facePart);
+    free(m->blinkTracks);
+    free(m->blinkBones);
     free(m->vertices);
     free(m->danceProps);
     free(m);
@@ -131,17 +139,12 @@ static int bind_variant(Model *m, const char *const *names) {
             const char part = name[15];
             if (part == 'a') m->facePart[i] = MOUTH;
             else if (part == 'b' || part == 'c') m->facePart[i] = BROW;
-            else if (strchr("dehkm", part)) m->facePart[i] = EYE_LEFT;
-            else if (strchr("fgiln", part)) m->facePart[i] = EYE_RIGHT;
+            else if (strchr("defghiklmn", part)) m->facePart[i] = EYELID;
         }
         // A standalone White slot is a sclera. WhiteCoat and Bagwhite are
         // clothing and must never affect the eyes' deformation or anchors.
-        else if (strstr(name,"eye") || (suffix && !strcmp(suffix, "_white"))) {
-            const char *right = strstr(name, "_r");
-            // Mon3tr's F_EyeWhiteR has no separator before the side suffix.
-            int rightEye = (right && (right[2] == '_' || !right[2])) || !strcmp(name, "f_eyewhiter");
-            m->facePart[i] = rightEye ? EYE_RIGHT : EYE_LEFT;
-        }
+        else if (strstr(name,"eye") || (suffix && !strcmp(suffix, "_white")))
+            m->facePart[i] = EYELID;
     }
     return m->walk && m->idle;
 }
@@ -308,6 +311,100 @@ static void bind_greeting_sides(Model *m) {
     spSkeleton_setToSetupPose(m->s);
 }
 
+static void bind_mouth_rest(Model *m);
+
+static int blink_slot(const Model *m, int index) {
+    const char *name = m->s->slots[index]->data->name;
+    // Muelsyse's face-side meshes key the skin over the eyelid along with
+    // the eye layers. Preserve their matching deformation.
+    return m->facePart[index] == EYELID || !strcmp(name, "F_Face_L") || !strcmp(name, "F_Face_R");
+}
+
+static int blink_bone(const Model *m, int index) {
+    const spBone *bone = m->s->bones[index];
+    // Some rigs put part of the eye on a shared head ancestor.
+    if (descends_from(m->head, bone) || !strcmp(bone->data->name, "F_Head") ||
+        !strcmp(bone->data->name, "F_Face")) return 0;
+    // Passenger's rig uses these separate eyelid bones to cover the pupils.
+    if ((!strcmp(bone->data->name, "F_Head_a2") || !strcmp(bone->data->name, "F_Head_a3")) &&
+        spSkeleton_findSlot(m->s, "F_Face_Default_e")) return 1;
+    for (int i = 0; i < m->s->slotsCount; ++i)
+        if (m->s->slots[i]->bone == bone && blink_slot(m, i)) return 1;
+    char name[96];
+    snprintf(name, sizeof(name), "%s", bone->data->name);
+    for (char *c = name; *c; ++c) *c = (char)tolower((unsigned char)*c);
+    return (strstr(name, "eye") && !strstr(name, "brow") && !strstr(name, "eyebow")) || strstr(name, "pupil");
+}
+
+int model_bind_blink(Model *m, float start, float closed, float end) {
+    const spAnimation *clip = m->idle;
+    if (!m->variant || start < 0.f || start >= closed || closed >= end || end > clip->duration)
+        return 0;
+    const spTimeline **tracks = calloc(clip->timelinesCount, sizeof(*tracks));
+    if (!tracks) return 0;
+    unsigned char *bones = calloc(m->s->bonesCount, 1);
+    if (!bones) {
+        free(tracks);
+        return 0;
+    }
+    int count = 0;
+    for (int i = 0; i < clip->timelinesCount; ++i) {
+        const spTimeline *track = clip->timelines[i];
+        int slot = -1, bone = -1;
+        switch (track->type) {
+            case SP_TIMELINE_ATTACHMENT: slot = ((const spAttachmentTimeline*)track)->slotIndex; break;
+            case SP_TIMELINE_COLOR: slot = ((const spColorTimeline*)track)->slotIndex; break;
+            case SP_TIMELINE_TWOCOLOR: slot = ((const spTwoColorTimeline*)track)->slotIndex; break;
+            case SP_TIMELINE_DEFORM: slot = ((const spDeformTimeline*)track)->slotIndex; break;
+            case SP_TIMELINE_ROTATE:
+            case SP_TIMELINE_TRANSLATE:
+            case SP_TIMELINE_SCALE:
+            case SP_TIMELINE_SHEAR: bone = ((const spBaseTimeline*)track)->boneIndex; break;
+            default: break;
+        }
+        if (slot >= 0 && blink_slot(m, slot)) {
+            tracks[count++] = track;
+        } else if (bone >= 0 && blink_bone(m, bone)) {
+            tracks[count++] = track;
+            bones[bone] = 1;
+        }
+    }
+    for (int i = 0; i < m->s->bonesCount; ++i) {
+        const spBone *parent = m->s->bones[i]->parent;
+        if (parent && bones[parent->data->index]) bones[i] = 1;
+    }
+    free(m->blinkTracks);
+    free(m->blinkBones);
+    m->blinkTracks = tracks;
+    m->blinkBones = bones;
+    m->blinkTracksCount = count;
+    m->blinkStart = start;
+    m->blinkClosed = closed;
+    m->blinkEnd = end;
+    return count;
+}
+
+void model_blink(Model *m, float closure, int opening) {
+    if (closure <= 0.f) return;
+    if (m->amiyaEyes) {
+        // Amiya has one attachment for both eyes. The two seam-free steps
+        // are the half-open and closed poses in her own atlas.
+        spAttachment *lid = m->amiyaLids[closure >= .88f];
+        if (closure >= .32f && lid) spSlot_setAttachment(m->amiyaEyes, lid);
+        return;
+    }
+    if (!m->blinkTracksCount) return;
+    float edge = opening ? m->blinkEnd : m->blinkStart;
+    float time = edge + (m->blinkClosed-edge)*closure;
+    for (int i = 0; i < m->blinkTracksCount; ++i)
+        spTimeline_apply(m->blinkTracks[i], m->s, -1.f, time, NULL, NULL, 1.f,
+                         SP_MIX_BLEND_SETUP, SP_MIX_DIRECTION_IN);
+    // Mouth, limbs, and procedural contact matrices have already been posed.
+    // Refresh only the eye controllers changed by the eyelid clip.
+    for (int i = 0; i < m->s->bonesCount; ++i)
+        if (m->blinkBones[i] && m->s->bones[i]->active) spBone_updateWorldTransform(m->s->bones[i]);
+}
+
 Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel, int skelLength,
                   const char *const *bindings, const float *gait, int keepAuthoredPose, int raiseDanceArm) {
     Model *m = calloc(1, sizeof(Model));
@@ -346,6 +443,9 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
         if (!bind_variant(m, bindings)) goto failed;
     } else {
         m->amiyaMouth = spSkeleton_findSlot(m->s, "F_Mouth");
+        m->amiyaEyes = spSkeleton_findSlot(m->s, "F_Eye");
+        m->amiyaLids[0] = spSkeleton_getAttachmentForSlotName(m->s, "F_Eye", "F_Eye_2");
+        m->amiyaLids[1] = spSkeleton_getAttachmentForSlotName(m->s, "F_Eye", "F_Eye_3");
         m->waist = spSkeleton_findBone(m->s, "F_Waist");
         if (!m->waist) goto failed;
         for (int i = 0; i < 2; ++i) {
@@ -453,6 +553,7 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
     bind_arm_reflections(m, m->idle);
     bind_arm_reflections(m, m->sit);
     bind_greeting_sides(m);
+    bind_mouth_rest(m);
     spAnimationState_setAnimation(m->state, 0, m->walk, 1);
     return m;
 failed:
@@ -532,6 +633,44 @@ void model_head_bounds(Model *m, float *bounds) {
     bounds[1]=top==-FLT_MAX ? m->head->worldY : top;
     bounds[2]=right==-FLT_MAX ? m->head->worldX : right;
     bounds[3]=bottom==FLT_MAX ? m->head->worldY : bottom;
+}
+
+static int mouth_attachment_center(Model *m, float *point) {
+    // Follow the foremost visible mouth after animation attachment swaps.
+    for (int i=m->s->slotsCount-1; i>=0; --i) {
+        spSlot *slot = m->s->drawOrder[i];
+        if (slot != m->amiyaMouth && (!m->facePart || m->facePart[slot->data->index] != MOUTH)) continue;
+        if (!slot->bone->active || slot->color.a < .05f) continue;
+        const float *uv; const unsigned short *tri; int count;
+        int n = geometry(slot, m->vertices, &uv, &tri, &count);
+        if (!n) continue;
+        float x = 0.f, y = 0.f;
+        for (int j=0; j<n; j+=2) { x += m->vertices[j]; y += m->vertices[j+1]; }
+        point[0] = x/(n/2);
+        point[1] = y/(n/2);
+        return 1;
+    }
+    return 0;
+}
+
+static void bind_mouth_rest(Model *m) {
+    spSkeleton_updateWorldTransform(m->s);
+    float point[2];
+    if (!mouth_attachment_center(m, point)) {
+        // Whole-head artwork: calibrate on the upright head once, then let
+        // the head bone carry the point through leans and rotations.
+        float bounds[4];
+        model_head_bounds(m, bounds);
+        point[0] = bounds[0] + .62f*(bounds[2]-bounds[0]);
+        point[1] = bounds[3] + .17f*(bounds[1]-bounds[3]);
+    }
+    spBone_worldToLocal(m->head, point[0], point[1], &m->mouthRest[0], &m->mouthRest[1]);
+}
+
+int model_mouth(Model *m, float *point) {
+    if (mouth_attachment_center(m, point)) return 1;
+    spBone_localToWorld(m->head, m->mouthRest[0], m->mouthRest[1], &point[0], &point[1]);
+    return 0;
 }
 
 // Report the animated attachment bounds in model coordinates, even when unlit.
@@ -1091,57 +1230,31 @@ static void pose_variant(Model *m, int side, float weight, float air, float lag,
 }
 
 typedef struct {
-    float upX, upY, center[2];
-} EyeLine;
+    float upX, upY;
+} FaceAxis;
 
-// Use one line per eye for the full stack of white, pupil, glint, and lashes.
-static EyeLine eye_line(Model *m) {
-    EyeLine line = {0.f, 1.f, {0.f, 0.f}};
+static FaceAxis face_axis(const Model *m) {
+    FaceAxis line = {0.f, 1.f};
     if (!m->variant || !m->face) return line;
     float dx = m->head->worldX - m->chest->worldX, dy = m->head->worldY - m->chest->worldY;
     float length = hypotf(dx, dy);
     if (length > .001f) { line.upX = dx/length; line.upY = dy/length; }
-    float low[2] = {FLT_MAX, FLT_MAX}, high[2] = {-FLT_MAX, -FLT_MAX};
-    for (int i = 0; i < m->s->slotsCount; ++i) {
-        int part = m->facePart[i], side = part == EYE_RIGHT;
-        spSlot *slot = m->s->slots[i];
-        if ((part != EYE_LEFT && part != EYE_RIGHT) || !slot->bone->active || slot->color.a <= 0) continue;
-        const float *uv; const unsigned short *tri; int count;
-        int n = geometry(slot, m->vertices, &uv, &tri, &count);
-        for (int j = 0; j < n; j += 2) {
-            float projection = m->vertices[j]*line.upX + m->vertices[j+1]*line.upY;
-            low[side] = fminf(low[side], projection);
-            high[side] = fmaxf(high[side], projection);
-        }
-    }
-    for (int i = 0; i < 2; ++i) line.center[i] = (low[i]+high[i])*.5f;
     return line;
 }
 
-static void expression_vertices(float *v, int n, int part, const Model *m, const EyeLine *eyes) {
+static void expression_vertices(float *v, int n, int part, const Model *m, const FaceAxis *axes) {
     int face = m->face;
     float smile = m->danceSmile;
-    if (!face || !part || !n) return;
-    if (part == EYE_LEFT || part == EYE_RIGHT) {
-        float scale = face == DANCE_AUTO_FACE ? (1.f-.54f*smile)
-                     : face == 3 ? .075f : face == 2 ? 1.13f : face == 8 ? .69f : face == 9 ? 1.20f : .84f;
-        for (int j = 0; j < n; j += 2) {
-            float y = v[j]*eyes->upX + v[j+1]*eyes->upY;
-            float delta = (scale-1.f)*(y-eyes->center[part == EYE_RIGHT]);
-            v[j] += delta*eyes->upX;
-            v[j+1] += delta*eyes->upY;
-        }
-        return;
-    }
+    if (!face || face == 3 || !n || (part != BROW && part != MOUTH)) return;
     if (face == DANCE_AUTO_FACE) {
         float cx = 0.f, cy = 0.f;
         for (int k=0; k<n; k+=2) { cx += v[k]; cy += v[k+1]; }
         cx /= n/2; cy /= n/2;
         for (int k=0; k<n; k+=2) {
             float up = part == BROW ? 1.6f*smile : 0.f;
-            float widen = part == MOUTH ? .22f*smile*((v[k]-cx)*eyes->upY-(v[k+1]-cy)*eyes->upX) : 0.f;
-            v[k] += widen*eyes->upY + up*eyes->upX;
-            v[k+1] += -widen*eyes->upX + up*eyes->upY;
+            float widen = part == MOUTH ? .22f*smile*((v[k]-cx)*axes->upY-(v[k+1]-cy)*axes->upX) : 0.f;
+            v[k] += widen*axes->upY + up*axes->upX;
+            v[k+1] += -widen*axes->upX + up*axes->upY;
         }
         return;
     }
@@ -1163,27 +1276,26 @@ static void pose_face(Model *m, int face) {
         return;
     }
     // Amiya's automatic expressions share her relaxed brows and smile.
-    // Leave the eye slot to the Spine animation outside a glance or blink.
+    // The eyes retain their own Spine and blink tracks beneath the smile.
     if (face >= 4 && face <= 6) {
         spSkeleton_setAttachment(m->s, "F_Eyebrow", "F_Eyebrow_4");
         spSkeleton_setAttachment(m->s, "F_Mouth", "F_Mouth_4");
         if (face == 5) spSkeleton_setAttachment(m->s, "F_Eye", "F_Eye_4");
-        if (face == 6) spSkeleton_setAttachment(m->s, "F_Eye", "F_Eye_3");
         return;
     }
-    static const char *slots[] = {"F_Eye", "F_Eyebrow", "F_Mouth"};
-    static const char *expressions[][3] = {
-        {"F_Eye", "F_Eyebrow_4", "F_Mouth_4"},
-        {"F_Eye_4", "F_Eyebrow_3", "F_Mouth_2"},
-        {"F_Eye_3", "F_Eyebrow_2", "F_Mouth_3"}
+    static const char *slots[] = {"F_Eyebrow", "F_Mouth"};
+    static const char *expressions[][2] = {
+        {"F_Eyebrow_4", "F_Mouth_4"},
+        {"F_Eyebrow_3", "F_Mouth_2"},
     };
-    if (face < 1 || face > 3) return;
-    for (int i = 0; i < 3; i++)
+    if (face < 1 || face > 2) return;
+    for (int i = 0; i < 2; i++)
         spSkeleton_setAttachment(m->s, slots[i], expressions[face - 1][i]);
 }
 
 void model_action_face(Model *m, int face) {
     m->face = face;
+    m->danceSmile = face == 1 ? .75f : 0.f;
     if (!m->variant) pose_face(m, face);
 }
 
@@ -1439,7 +1551,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
         for (int j=m->weaponCount; j<m->propCount; ++j) spSlot_setAttachment(m->danceProps[j], NULL);
     spSkeleton_updateWorldTransform(m->s);
     m->autoDanceFace = face == DANCE_AUTO_FACE;
-    m->danceSmile = 0.f;
+    m->danceSmile = face == 1 ? .75f : 0.f;
     m->face = m->autoDanceFace ? 0 : face;
     m->danceArmInFront = 0;
     m->clipboardBehindHead = 0;
@@ -1867,7 +1979,7 @@ float model_dance_stage(Model *m, float beats, float blend, float steps, float a
         if (m->variant && m->danceSmile > .001f) m->face = DANCE_AUTO_FACE;
         if (m->smileMouth && m->danceSmile > .3f) spSlot_setAttachment(m->smileSlot, m->smileMouth);
         if (!m->variant && m->danceSmile > .18f) {
-            m->face = m->danceSmile > .92f ? 6 : 4;
+            m->face = 4;
             pose_face(m, m->face);
         }
     }
@@ -2128,6 +2240,15 @@ static void remember_authored_clips(Model *m) {
     }
 }
 
+static void apply_authored_clip(Model *m, spSlot **active, int index) {
+    spSlot *source = m->clipSource[index];
+    if (source == *active) return;
+    spSkeletonClipping_clipEnd2(m->clipper);
+    if (source)
+        spSkeletonClipping_clipStart(m->clipper, source, (spClippingAttachment*)source->attachment);
+    *active = source;
+}
+
 static spSlot **coat_arm_order(Model *m, spSlot **order) {
     int slots = m->s->slotsCount, write = 0;
     for (int i = 0; i < slots; ++i) {
@@ -2245,7 +2366,7 @@ static void mesh_vertex(MeshVertex *out, const float *v, const float *uv, int i,
 // Export the same clipped triangles and premultiplied tint used for the CPU hit image.
 static void mesh_slot(MeshOutput *out, const float *v, int n, const float *uv, const unsigned short *tri, int count,
                       float ox, float oy, AtlasBounds tile, const float *tint, float halo,
-                      const EyeLine *eyes, float curl, float mouthCenter, float mouthRadius) {
+                      const FaceAxis *axes, float curl, float mouthCenter, float mouthRadius) {
     int base = out->vertexCount, index = out->indexCount;
     out->vertexCount += curl > 0.f ? count : n/2;
     out->indexCount += count;
@@ -2263,14 +2384,14 @@ static void mesh_slot(MeshOutput *out, const float *v, int n, const float *uv, c
         float det=bx*cy-by*cx;
         float du=0.f, dv=0.f;
         if (fabsf(det) >= 1e-5f) {
-            float wu = (bx*eyes->upY+by*eyes->upX)*curl/det;
-            float wv = (cx*eyes->upY+cy*eyes->upX)*curl/det;
+            float wu = (bx*axes->upY+by*axes->upX)*curl/det;
+            float wv = (cx*axes->upY+cy*axes->upX)*curl/det;
             du = (uv[c]-uv[a])*wu - (uv[b]-uv[a])*wv;
             dv = (uv[c+1]-uv[a+1])*wu - (uv[b+1]-uv[a+1])*wv;
         }
         for (int k=0; k<3; ++k) {
             int i=2*tri[j+k];
-            float across = (v[i]*eyes->upY + v[i+1]*eyes->upX - mouthCenter)/mouthRadius;
+            float across = (v[i]*axes->upY + v[i+1]*axes->upX - mouthCenter)/mouthRadius;
             mesh_vertex(out->vertices+base+j+k, v, uv, i, ox, oy, tile, tint, across, halo, du, dv);
             out->indices[index+j+k] = base+j+k;
         }
@@ -2286,7 +2407,7 @@ static inline unsigned lerp_alpha(unsigned a, unsigned b, unsigned fraction) {
     return (a*(256-fraction) + b*fraction + 128) >> 8;
 }
 
-static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity,
+static void draw_slot(Model *m, spSlot *slot, const FaceAxis *axes, float opacity,
                       unsigned char *dst, int width, int height, int stride, const unsigned char *tex, int tw, int th,
                       float scale, float ox, float oy, MeshOutput *mesh) {
     if (slot->color.a <= 0.f || opacity <= 0.f) return;
@@ -2317,7 +2438,7 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
         count = m->clipper->clippedTriangles->size;
     }
     int part = m->variant ? m->facePart[slot->data->index] : FACE_NONE;
-    if (part) expression_vertices(v, n, part, m, eyes);
+    if (part) expression_vertices(v, n, part, m, axes);
     for (int j=0;j<n;j+=2) { v[j]=ox+v[j]*scale; v[j+1]=oy-v[j+1]*scale; }
     // Sample an upward curve into the original mouth art. Use the head's
     // local axes so rotated atlas regions and tilted heads behave alike.
@@ -2325,7 +2446,7 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
     if (part == MOUTH && m->danceSmile > 0.f && n) {
         float low = FLT_MAX, high = -FLT_MAX;
         for (int j=0; j<n; j+=2) {
-            float across = v[j]*eyes->upY + v[j+1]*eyes->upX;
+            float across = v[j]*axes->upY + v[j+1]*axes->upX;
             low = fminf(low, across); high = fmaxf(high, across);
         }
         mouthCenter = .5f*(low+high);
@@ -2337,7 +2458,7 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
     if (mesh) {
         const float tint[] = {red, green, blue, alpha};
         mesh_slot(mesh, v, n, uv, tri, count, ox, oy, tile, tint, slot == m->halo ? m->haloMode : 0,
-                  eyes, curl, mouthCenter, mouthRadius);
+                  axes, curl, mouthCenter, mouthRadius);
     }
     int untinted = alpha == 1.f && slot->color.r == 1.f && slot->color.g == 1.f && slot->color.b == 1.f;
     for (int j=0;j<count;j+=3) {
@@ -2400,10 +2521,10 @@ static void draw_slot(Model *m, spSlot *slot, const EyeLine *eyes, float opacity
                     float dx = ix+.5f-x;
                     float sampleU = rowU+dx*du, sampleV = rowV+dx*dv;
                     if (curl > 0.f) {
-                        float across = ((ix+.5f)*eyes->upY + row*eyes->upX - mouthCenter)/mouthRadius;
+                        float across = ((ix+.5f)*axes->upY + row*axes->upX - mouthCenter)/mouthRadius;
                         float shift = curl*(across*across-.28f);
-                        sampleU += shift*(duY*eyes->upY-du*eyes->upX);
-                        sampleV += shift*(dvY*eyes->upY-dv*eyes->upX);
+                        sampleU += shift*(duY*axes->upY-du*axes->upX);
+                        sampleV += shift*(dvY*axes->upY-dv*axes->upX);
                     }
                     if (!(sampleU > tile.left-1 && sampleU < tile.right &&
                           sampleV > tile.top-1 && sampleV < tile.bottom)) continue;
@@ -2470,20 +2591,15 @@ static void draw_greeting_tile(Model *m, unsigned char *dst, int width, int heig
     spSlot **order = raised_greeting_order(m);
     if (m->clipSource) remember_authored_clips(m);
     spSlot *activeClip = NULL;
-    EyeLine eyes = eye_line(m);
+    FaceAxis axes = face_axis(m);
     for (int i = 0; i < m->s->slotsCount; ++i) {
         spSlot *slot = order[i];
         int index = slot->data->index;
         if (!slot->bone->active || !slot->attachment || slot->color.a <= 0.f ||
             (onlyArm >= 0 && m->greetingLayer[index] != 1+onlyArm) ||
             slot->attachment->type == SP_ATTACHMENT_CLIPPING) continue;
-        spSlot *clip = m->clipSource ? m->clipSource[index] : NULL;
-        if (clip != activeClip) {
-            spSkeletonClipping_clipEnd2(m->clipper);
-            if (clip) spSkeletonClipping_clipStart(m->clipper, clip, (spClippingAttachment*)clip->attachment);
-            activeClip = clip;
-        }
-        draw_slot(m, slot, &eyes, 1.f, dst, width, height, stride, tex, tw, th, scale, ox, oy, mesh);
+        if (m->clipSource) apply_authored_clip(m, &activeClip, index);
+        draw_slot(m, slot, &axes, 1.f, dst, width, height, stride, tex, tw, th, scale, ox, oy, mesh);
     }
     spSkeletonClipping_clipEnd2(m->clipper);
 }
@@ -2536,25 +2652,30 @@ static void draw_tile(Model *m, unsigned char *dst, int width, int height, int s
         order = m->greetingOrder;
     }
     if (m->coatArmAnchor) order = coat_arm_order(m, order);
+    int reordered = m->clipSource && order != m->s->drawOrder;
+    if (reordered) remember_authored_clips(m);
     float front = fminf(1, fmaxf(0, (m->lift-.30f)/.65f));
     if (m->handsBehindHead || singleForwardLift) front = 0.f;
-    EyeLine eyes = eye_line(m);
+    FaceAxis axes = face_axis(m);
     for (int pass = 0; pass < (front > 0.f ? 2 : 1); ++pass) {
+        spSlot *activeClip = NULL;
         for (int i = 0; i < slots; ++i) {
             spSlot *slot = order[i];
             spAttachment *a = slot->attachment;
             if (slot->bone->active && a) {
                 if (a->type == SP_ATTACHMENT_CLIPPING) {
-                    spSkeletonClipping_clipStart(m->clipper, slot, (spClippingAttachment*)a);
+                    if (!reordered) spSkeletonClipping_clipStart(m->clipper, slot, (spClippingAttachment*)a);
                 } else if (onlyArm < 0 || m->greetingLayer[slot->data->index] == 1+onlyArm) {
                     int raised = front > 0.f && lifted_slot(m, slot, m->liftedSide);
                     float opacity = pass ? (raised ? front : 0.f) : (raised && front >= 1.f ? 0.f : 1.f);
-                    if (opacity > 0.f)
-                        draw_slot(m, slot, &eyes, opacity, dst, width, height, stride, tex, tw, th, scale, ox, oy, mesh);
+                    if (opacity > 0.f) {
+                        if (reordered) apply_authored_clip(m, &activeClip, slot->data->index);
+                        draw_slot(m, slot, &axes, opacity, dst, width, height, stride, tex, tw, th, scale, ox, oy, mesh);
+                    }
                 }
             }
             // An invisible or empty end slot still terminates the clipping interval.
-            spSkeletonClipping_clipEnd(m->clipper, slot);
+            if (!reordered) spSkeletonClipping_clipEnd(m->clipper, slot);
         }
         spSkeletonClipping_clipEnd2(m->clipper);
     }

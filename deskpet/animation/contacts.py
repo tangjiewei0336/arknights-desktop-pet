@@ -5,6 +5,20 @@ from typing import Callable
 from PySide6.QtCore import QPointF
 
 from deskpet.animation.rig import CHEST, LEG
+from deskpet.animation.roster import ROSTER
+
+
+def free_hands(rig):
+    """返回能参与新接触的手，避开已占用的手和模型未提供的手。"""
+    sides = ROSTER[rig.name].hand_sides
+    if rig.carrying:
+        occupied = rig.carry_side
+    elif not rig.clipboard_dropped and not rig.clipboard_image.isNull():
+        # The authored clipboard is attached to the forward arm.
+        occupied = max(sides, key=lambda side: rig.shoulder(side).x())
+    else:
+        return sides
+    return tuple(side for side in sides if side != occupied)
 
 
 def world_anchor(pet, kind, side=0):

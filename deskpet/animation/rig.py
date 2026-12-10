@@ -11,6 +11,7 @@ from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion, QTransform
 from shiboken6 import VoidPtr
 
 from deskpet import ROOT
+from deskpet.animation.blink import BLINK_DURATION, BLINK_WINDOWS, CLOSED_PHASE, blink_phase, eyelid_closure
 from deskpet.animation.role_assets import role_asset_root
 from deskpet.animation.roster import ROSTER
 
@@ -98,7 +99,10 @@ def load_library():
         ("model_pose_bounds", None, [ptr, ct.POINTER(f)]),
         ("model_costume_pose", None, [ptr, ct.POINTER(f)]),
         ("model_head_bounds", None, [ptr, ct.POINTER(f)]),
+        ("model_mouth", i, [ptr, ct.POINTER(f)]),
         ("model_action_face", None, [ptr, i]),
+        ("model_bind_blink", i, [ptr, f, f, f]),
+        ("model_blink", None, [ptr, f, i]),
         ("model_set_broom", None, [ptr, f, f]),
         ("model_broom_grip", i, [ptr, ct.POINTER(i), ct.POINTER(f)]),
         ("model_halo", i, [ptr, i, ct.POINTER(f)]),
@@ -234,6 +238,15 @@ class Rig:
                                           bindings, gait, g.keep_authored_pose, profile.foreground_dance_arm)
         if not self.handle:
             raise RuntimeError(f"无法加载{name}的模型或骨骼绑定")
+        window = BLINK_WINDOWS.get(profile.asset)
+        if window is not None:
+            self.api.model_bind_blink(self.handle, *window)
+        # The original Amiya's walk and relax clips and the illustrated
+        # costume have no repeating blink track.
+        self.blink_period = 3.7 if not profile.left else 4.3 if profile.motion_asset else 0.
+        self.blink_clock = 0.
+        self.lid_phase = None
+        self.sitting = False
         layout = (ct.c_float * 2)()
         self.api.model_layout(self.handle, layout)
         self.horizontal_reach = layout[0]
@@ -308,13 +321,14 @@ class Rig:
         self.base = QPointF(radius, math.ceil(FRAME_HEADROOM * model_scale) * DENSITY)
         self.set_render_density(self.device_ratio)
 
-    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, walk_broom=False, redraw=True):
+    def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, walk_broom=False, blink=None, redraw=True):
         """推进骨骼一帧，叠加抓取、举手、持物或舞蹈姿态。
 
         dt 以秒计，side 为骨骼侧别，weight 为抓取权重，tilt 使用弧度。
         air、lag、impact 控制悬垂、滞后与着地缓冲。face 选择表情。
         flip 为躯干、大腿、小腿、上臂、前臂角度和手臂权重组成的六元组。
         hands 为举手权重，grip 为抓取类型，seat_swing 为坐姿摆脚幅度。
+        blink 可指定本帧眨眼相位。锁定闭眼表情时保留闭合姿势。
 
         dance 依次接受拍数、总混合、脚步、重拍、应援跳与挥手的六项数据。
         tracks、footwork、soft、stage 为参考舞步、步法、轻柔与舞台动作权重。
@@ -323,6 +337,11 @@ class Rig:
 
         redraw 为假时可继续修改骨骼再统一绘制。返回舞步抬升的逻辑像素数。
         """
+        if self.blink_period and (not self.sitting or self.costume is not None):
+            self.blink_clock = (self.blink_clock+dt) % self.blink_period
+            if blink is None:
+                blink = blink_phase(self.blink_clock-(self.blink_period-BLINK_DURATION))
+        self.lid_phase = CLOSED_PHASE if face in (3, 6) else blink
         show_broom = self.has_walk_broom and walk_broom and not self.carrying
         if show_broom or self.walk_broom_mix:
             fade = dt/.15 if dt > 0. else 1.
@@ -366,6 +385,23 @@ class Rig:
 
     def set_action_face(self, face):
         self.api.model_action_face(self.handle, face)
+        if face in (3, 6):
+            self.set_blink(CLOSED_PHASE)
+
+    def set_blink(self, phase):
+        """Play one phase of the eyelid track over the current sampled pose."""
+        self.lid_phase = phase
+
+    def mouth(self):
+        """Return the posed mouth contact in logical rig coordinates."""
+        if self.costume:
+            point = self.costume.mouth(self)
+        else:
+            xy = (ct.c_float * 2)()
+            self.api.model_mouth(self.handle, xy)
+            point = QPointF(xy[0], -xy[1])
+        point *= self.scale / DENSITY
+        return self.turn_projection.map(point) if self.turn_projection else point
 
     def set_broom(self, visibility, extension=0.):
         # A staged broom ride controls its own fade and shaft extension.
@@ -442,6 +478,8 @@ class Rig:
     def draw_front(self):
         """生成正面画面。GPU 路径仅在 CPU 生成一倍命中帧，同时导出网格。"""
         self.mesh_frame = None
+        if self.lid_phase is not None and self.costume is None:
+            self.api.model_blink(self.handle, eyelid_closure(self.lid_phase), self.lid_phase > CLOSED_PHASE)
         pixels = self.frame.width()
         multiplier = pixels / self.size
         if self.costume:
@@ -652,6 +690,7 @@ class Rig:
 
     def sit(self, arrival_duration=0.):
         """切入坐姿，可指定坐下过渡持续的秒数。"""
+        self.sitting = True
         if arrival_duration:
             self.api.model_perch(self.handle, arrival_duration)
         else:
@@ -659,6 +698,7 @@ class Rig:
 
     def walk(self, enabled):
         """根据开关切换骨骼的原始走路与待机动画。"""
+        self.sitting = False
         self.api.model_motion(self.handle, enabled)
 
     def close(self):

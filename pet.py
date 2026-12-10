@@ -12,6 +12,9 @@ from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTi
 
 from deskpet.animation.operator_effects import OperatorEffects, TALULAH
 from deskpet.animation.actions.tickle import tickle_pose
+from deskpet.animation.actions.use_item import UseItem
+from deskpet.animation.blink import blink_phase
+from deskpet.animation.interaction_props import INTERACTION_PROPS
 from deskpet.animation.policy import TICKLE_DURATION
 from deskpet.desktop.displays import display_neighbor
 from deskpet.desktop.frame_rate import FrameTimer
@@ -754,6 +757,10 @@ class Amiya(QWidget):
         painter.translate(self.origin)
         painter.setTransform(self.basis(), True)
         sprite = self.rig.paint(painter)
+        if self.mode == "gesture" and self.desktop:
+            gesture = self.desktop.gesture_action
+            if isinstance(gesture, UseItem) and gesture.actor is self:
+                sprite = sprite.united(gesture.paint_item(painter))
         bounds = painter.worldTransform().mapRect(sprite).toAlignedRect().adjusted(-1, -1, 1, 1)
         if self.rig.carrying:
             draw_packet(painter, self)
@@ -1283,10 +1290,11 @@ class Amiya(QWidget):
             self.mode = "hover"
             self.dance_blend = 0.
         partner = self.desktop.nearby_contact_partner(self) if self.desktop else None
-        gestures = [(label, command) for label, command in (("点头", "nod"), ("单手招呼", "wave"))
+        gestures = [(label, command) for label, command in (("点头", "nod"), ("单手招呼", "wave"), ("行礼", "bow"))
                     if self.desktop and self.desktop.gesture_available(self, command)]
         from deskpet.animation.actions.broom_ride import ANGELINA
         can_fly_solo = self.desktop and self.rig.name == ANGELINA and self.desktop.contact_available(self)
+        can_use_item = self.desktop and self.desktop.gesture_available(self, "use_item")
         self._menu_open = True
         menu = QMenu(self)
         menu.addAction("单人操作").setEnabled(False)
@@ -1305,6 +1313,9 @@ class Amiya(QWidget):
                 if partner is not None:
                     policy["target"] = "partner"
                 policy_actions[menu.addAction(label)] = policy
+            if can_use_item:
+                for item, prop in INTERACTION_PROPS.items():
+                    policy_actions[menu.addAction(prop.label)] = {"op": "use_item", "item": item}
         if not self.owner:
             self.add_dance_actions(menu)
         if partner is not None:
@@ -1313,7 +1324,8 @@ class Amiya(QWidget):
             for label, command in ((f"拖拉{partner.rig.name}", "drag"),
                                    (f"拉着{partner.rig.name}的手跑", "hand_run"),
                                    (f"把{partner.rig.name}扛上肩", "carry"),
-                                   (f"和{partner.rig.name}击掌", "high_five")):
+                                   (f"和{partner.rig.name}击掌", "high_five"),
+                                   (f"和{partner.rig.name}拥抱", "hug")):
                 policy = {"op": command, "target": "partner"}
                 if command == "drag":
                     policy["hold"] = False
@@ -2094,15 +2106,11 @@ class Amiya(QWidget):
         if self.face_override is not None:
             return impact, self.face_override
         if self.rig.name == "阿米娅":
-            if self.mode == "land" and self.land_time < .12:
-                return impact, 6  # Soft blink on contact.
             if held and self.startle > .32:
                 return impact, 5  # A brief upward glance at pickup.
             return impact, 4      # Relaxed smile with the authored eye animation.
         face = 0
-        if self.mode == "land" and self.land_time < .16:
-            face = 3
-        elif self.mode == "fall" or (held and self.startle > 0.):
+        if self.mode == "fall" or (held and self.startle > 0.):
             face = 2
         elif held or self.mode == "land":
             face = 1
@@ -2585,10 +2593,12 @@ class Amiya(QWidget):
         batch_draw = (self.mode == "walk" and self.gpu_display is not None and self.gpu_display.shared
                       and self.rig.paints_mesh() and not holding_local_file)
         tickle = self.tickle_started is not None and self.mode in ("walk", "hover")
+        blink = blink_phase(self.land_time) if self.mode == "land" and self.face_override is None else None
         self.rig.step(dt, self.side, self.weight, self.angle*self.facing,
                       self.air, self.leg_lag, impact, face, flip=pose,
                       hands=reach*(1.-self.weight), grip=self.grip,
-                      walk_broom=self.mode in ("walk", "hover"), redraw=not (batch_draw or tickle))
+                      walk_broom=self.mode in ("walk", "hover"), blink=blink,
+                      redraw=not (batch_draw or tickle))
         if tickle:
             self.apply_tickle(now)
             if not batch_draw:
