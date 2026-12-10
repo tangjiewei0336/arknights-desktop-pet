@@ -2764,6 +2764,7 @@ def run_desktop(app, role=None):
         desktop = RoamingDesktop(pet)
         app.aboutToQuit.connect(desktop.close)
         pet.show()
+        desktop.updates.start()
         return app.exec()
 
 

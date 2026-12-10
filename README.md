@@ -6,7 +6,9 @@ QQ群：978533157
 
 干员们和大肥鱼会沿桌面下沿行走。右键可以直接选择「坐下休息」「后空翻」或「随音乐起舞」。右键自己的桌宠或系统托盘图标，选择「设置」可打开同一个独立窗口。切换干员、人物大小和舞步等选项都在「常规」页。按住手掌、头部、胸口或任意一条小腿，可以用不同的姿势拎起角色。
 
-**2.4 正式版**优化 Windows 多角色的 GPU 绘制。各平台的安装包预装阿米娅和新约能天使，其他干员可在「设置 → 常规 → 切换干员」内下载，下载后可离线使用。[下载最新版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) · [中文手册 PDF](output/pdf/桌宠使用说明.pdf)
+「设置 → 帮助与支持」可以复制 QQ 群号、打开 GitHub 仓库和查看发布版本。桌宠默认自动查询 GitHub 正式版，发现新版时提醒，点击提醒可打开发布页。
+
+**2.5 正式版**新增 GitHub 更新提醒、实时帧率、固定和挠痒互动，并改善 macOS 鼠标穿透与双人牵手跑。各平台的安装包预装阿米娅和新约能天使，其他干员可在「设置 → 常规 → 切换干员」内下载，下载后可离线使用。[下载最新版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) · [中文手册 PDF](output/pdf/桌宠使用说明.pdf)
 
 | 干员在桌面散步 | 串门后一起跳舞 | 帮忙送文件 |
 | :---: | :---: | :---: |
@@ -26,7 +28,7 @@ QQ群：978533157
 在下载目录执行以下命令，将示例版本号换成你下载的版本。解压后也可以在文件管理器里打开 `ArknightsDesktopPet` 目录，双击同名程序。程序自带 Python、Qt 和角色资源，移动时请保留整个目录。
 
 ```sh
-tar -xzf "Arknights-Desktop-Pet-2.4.0-Linux-$(uname -m).tar.gz"
+tar -xzf "Arknights-Desktop-Pet-2.5.0-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet
 ```
 

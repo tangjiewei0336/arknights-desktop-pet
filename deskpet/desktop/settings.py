@@ -1,8 +1,8 @@
 """Shared, non-modal settings for the pet and the system tray."""
 from time import perf_counter
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QPainter, QPen
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLineEdit,
     QMessageBox, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
@@ -11,7 +11,11 @@ from PySide6.QtWidgets import (
 from deskpet.animation.music import FOOTWORK_MOVES, REAR_MOVES, REFERENCE_MOVES, SOFT_MOVES, STAGE_MOVES
 from deskpet.desktop import autostart
 from deskpet.desktop.frame_rate import FRAME_RATES
+from deskpet.desktop.updates import REPOSITORY_URL, ReleaseChecker
 from deskpet.network.file_widgets import DIALOG_STYLE, TrustPanel, label
+
+
+SUPPORT_GROUP = "978533157"
 
 
 STYLE = DIALOG_STYLE + """
@@ -84,6 +88,12 @@ def row(layout, title, control, detail=None):
     layout.addLayout(line)
 
 
+def section(layout, title):
+    heading = label(title, layout.parentWidget(), 14, True)
+    heading.setObjectName("section")
+    layout.addWidget(heading)
+
+
 class ChoiceBox(QComboBox):
     """自绘深色下拉箭头，滚动页面时不意外切换选项。"""
 
@@ -119,6 +129,7 @@ class SettingsDialog(QDialog):
         super().__init__()
         self.home = home
         self.desk = home.desktop
+        self.updates = self.desk.updates if self.desk else ReleaseChecker(home.settings, self)
         self._fps_sample = (perf_counter(), home.rendered_frame_count)
         self.setWindowTitle("明日方舟桌宠 · 设置")
         self.setStyleSheet(STYLE)
@@ -129,7 +140,8 @@ class SettingsDialog(QDialog):
         self.general_page(sizes)
         if self.desk:
             self.network_page()
-            self.tabs.currentChanged.connect(self.refresh)
+        self.support_page()
+        self.tabs.currentChanged.connect(self.refresh)
         self.refresh()
         # Window and action state may change while this non-modal window remains open.
         self.timer = QTimer(self)
@@ -157,12 +169,7 @@ class SettingsDialog(QDialog):
         home = self.home
         layout = self.page("常规")
 
-        def section(title):
-            heading = label(title, self, 14, True)
-            heading.setObjectName("section")
-            layout.addWidget(heading)
-
-        section("角色与动作")
+        section(layout, "角色与动作")
         self.role = QPushButton()
         self.role.setMinimumWidth(176)
         self.role.setAutoDefault(False)
@@ -181,7 +188,7 @@ class SettingsDialog(QDialog):
                             lambda value: setattr(home, "dance_choice", value))
         row(layout, "舞步", self.moves)
         layout.addSpacing(4)
-        section("显示与运行")
+        section(layout, "显示与运行")
         self.opacity = choice(((f"{value}% 不透明", value) for value in range(100, 19, -10)),
                               home.opacity_percent, home.set_character_opacity)
         row(layout, "人物透明度", self.opacity)
@@ -268,6 +275,42 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.trust)
         layout.addStretch()
 
+    def support_page(self):
+        layout = self.page("帮助与支持")
+        self.copy_group = QPushButton("复制群号")
+        self.copy_group.clicked.connect(self.copy_support_group)
+        row(layout, f"QQ 群 {SUPPORT_GROUP}", self.copy_group, label("Rhine桌宠开发计划 · 使用帮助与反馈", self, 12))
+        self.repository = QPushButton("打开 GitHub")
+        self.repository.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(REPOSITORY_URL)))
+        row(layout, "项目代码仓库", self.repository)
+
+        layout.addSpacing(8)
+        section(layout, "版本更新")
+        self.auto_update = Switch(self.updates.automatic, self.updates.set_automatic)
+        row(layout, "自动检查更新", self.auto_update, label("启动后查询正式版，运行期间每天复查", self, 12))
+        self.check_update = QPushButton("检查更新")
+        self.check_update.clicked.connect(lambda: self.updates.check())
+        self.update_status = label("", self, 12)
+        self.update_status.setWordWrap(True)
+        row(layout, f"当前版本 {self.updates.version or '未知'}", self.check_update, self.update_status)
+        self.open_release = QPushButton()
+        self.open_release.clicked.connect(self.updates.open_release)
+        row(layout, "GitHub 发布页", self.open_release)
+        layout.addStretch()
+        self.updates.changed.connect(self.refresh_update)
+        self.refresh_update()
+
+    def copy_support_group(self):
+        QApplication.clipboard().setText(SUPPORT_GROUP)
+        self.copy_group.setText("已复制")
+        QTimer.singleShot(1500, self.copy_group, lambda: self.copy_group.setText("复制群号"))
+
+    def refresh_update(self):
+        self.update_status.setText(self.updates.status)
+        self.check_update.setEnabled(not self.updates.checking)
+        tag = self.updates.release_tag
+        self.open_release.setText(f"查看 {tag}" if tag else "打开发布页")
+
     def save_name(self):
         if self.name.text() != self.desk.net.name:
             self.desk.set_name(self.name.text())
@@ -278,6 +321,8 @@ class SettingsDialog(QDialog):
         self.refresh()
 
     def show_network(self):
+        if not self.desk:
+            return
         if self.tabs.currentIndex() == 1:
             self.refresh()
         else:
@@ -291,7 +336,7 @@ class SettingsDialog(QDialog):
             self.role.setText(self.home.rig.name + "…")
             self.role.setEnabled(self.home.can_switch_role and not self.home.pointer_locked())
             self.sizes.setEnabled(self.home.descent is None and not self.home.pointer_locked())
-        else:
+        elif self.desk and self.tabs.currentIndex() == 1:
             net = self.desk.net
             self.network.setChecked(bool(net.identity))
             self.discovered.setText(f"已发现 {len(net.destinations())} 台电脑" if net.identity else "已关闭")

@@ -4,8 +4,8 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths, QTimer
-from PySide6.QtGui import QCursor, QIcon
+from PySide6.QtCore import QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QAction, QCursor, QIcon
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QToolTip
 
 from deskpet import ROOT
@@ -16,6 +16,7 @@ from deskpet.animation.policy import ActionReceipt, GESTURES, MAX_POLICY_BYTES, 
 from deskpet.animation.policy_source import load_policy_source
 from deskpet.animation.role_assets import installed_roles, role_available
 from deskpet.desktop.displays import display_distance, display_neighbor
+from deskpet.desktop.updates import ReleaseChecker
 from deskpet.network.file_courier import FileCourier
 from deskpet.network.lan import Roaming, clean_name
 
@@ -113,6 +114,12 @@ class RoamingDesktop:
         self.tray.setContextMenu(self.tray_menu)
         self.tray.setToolTip("明日方舟桌宠")
         self.tray.show()
+        self.tray_update = None
+        self.release_notice = None
+        self.updates = ReleaseChecker(self.settings, home)
+        self.updates.changed.connect(self.sync_update_action)
+        self.updates.new_release.connect(self.notify_update)
+        self.tray.messageClicked.connect(self.updates.open_release)
         self.recall_button = None
         self.tray_watch = None
         if sys.platform.startswith("linux"):
@@ -123,6 +130,36 @@ class RoamingDesktop:
         if self.settings.value("lan/enabled", False, type=bool):
             self.set_enabled(True)
         self.sync_recall_button()
+
+    def sync_update_action(self):
+        tag = self.updates.release_tag
+        if tag:
+            if self.tray_update is None:
+                self.tray_update = QAction(self.tray_menu)
+                self.tray_update.triggered.connect(self.updates.open_release)
+                self.tray_menu.insertAction(self.tray_passthrough, self.tray_update)
+            self.tray_update.setText(f"查看更新 {tag}")
+        elif self.tray_update is not None:
+            self.tray_menu.removeAction(self.tray_update)
+            self.tray_update.deleteLater()
+            self.tray_update = None
+
+    def notify_update(self, tag):
+        if self.tray.isSystemTrayAvailable() and self.tray.supportsMessages():
+            self.tray.showMessage("明日方舟桌宠有新版本", f"正式版 {tag} 已发布，点击查看。")
+            return
+        if self.release_notice is not None:
+            self.release_notice.close()
+        notice = QMessageBox(QMessageBox.Information, "明日方舟桌宠有新版本", f"GitHub 已发布正式版 {tag}。")
+        notice.setModal(False)
+        notice.setAttribute(Qt.WA_DeleteOnClose)
+        notice.setAttribute(Qt.WA_ShowWithoutActivating)
+        notice.addButton("查看发布", QMessageBox.AcceptRole).clicked.connect(self.updates.open_release)
+        later = notice.addButton("稍后", QMessageBox.RejectRole)
+        notice.setDefaultButton(later)
+        notice.finished.connect(lambda: setattr(self, "release_notice", None))
+        self.release_notice = notice
+        notice.show()
 
     def add_recall_action(self, menu):
         """添加召回本机桌宠的操作并返回菜单项。"""
@@ -790,6 +827,9 @@ class RoamingDesktop:
     def close(self):
         """停止局域网服务和本机定时器，并销毁访客与辅助界面。"""
         self.local_visit_timer.stop()
+        self.updates.stop()
+        if self.release_notice is not None:
+            self.release_notice.close()
         self.policy_timer.stop()
         self.policy_runner = None
         self.end_pair_contact(interrupted=False)
