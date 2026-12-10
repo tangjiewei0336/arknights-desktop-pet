@@ -521,7 +521,7 @@ class FileCourier(QObject):
             elif self.net.active:
                 if self.net.active.peer == item.peer and not self.net.return_portal:
                     self.remove(item)
-            elif not self.net.pending and not home.portal:
+            elif not self.net.pending and not home.portal and home.mode != "pinned":
                 if item.pet is not home:
                     source, item.pet = item.pet, home
                     self.update_hand(source)

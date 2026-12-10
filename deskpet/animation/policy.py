@@ -7,7 +7,9 @@ MAX_POLICY_BYTES = 16 * 1024
 MAX_REPEAT_COUNT = 16
 MAX_EXPANDED_NODES = 256
 PAIR_ACTIONS = ("drag", "carry", "high_five", "hand_run", "broom_ride")
-GESTURES = ("nod", "wave")
+TICKLE_DURATION = .85
+GESTURE_DURATIONS = {"nod": .80, "wave": 1.20, "tickle": TICKLE_DURATION}
+GESTURES = tuple(GESTURE_DURATIONS)
 ACTIONS = (*GESTURES, *PAIR_ACTIONS, "pickup")
 ACTORS = ("self", "partner", "home")
 
@@ -52,7 +54,7 @@ def _validate_action(node, op):
     if op in GESTURES:
         _fields(node, "actor", "target", "duration_s", "intensity")
         result = dict(op=op, actor=_actor(node, "actor", "self"),
-                      duration_s=_number(node, "duration_s", .80 if op == "nod" else 1.20, .30, 3.),
+                      duration_s=_number(node, "duration_s", GESTURE_DURATIONS[op], .30, 3.),
                       intensity=_number(node, "intensity", .8, 0., 1.))
         if "target" in node:
             result["target"] = _actor(node, "target", "partner")

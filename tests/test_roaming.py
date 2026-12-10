@@ -32,6 +32,8 @@ class RoamingTest(unittest.TestCase):
         """在环回地址建立三个拥有独立身份的测试桌面。"""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        visitor_settings = QSettings(str(Path(tmp.name) / "visitors.ini"), QSettings.IniFormat)
+        self.enterContext(patch("pet.QSettings", return_value=visitor_settings))
         self.desks = []
         for i in range(3):
             settings = QSettings(str(Path(tmp.name) / f"{i}.ini"), QSettings.IniFormat)

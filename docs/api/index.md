@@ -35,6 +35,7 @@ description: 明日方舟桌宠的动作脚本、策略执行器和底层动画�
 | --- | --- | --- | --- |
 | [`nod`](actions/nod.md) | 一位执行者，可指定朝向目标 | 点头回应。 | [nod.py](../../deskpet/animation/actions/nod.py) |
 | [`wave`](actions/wave.md) | 一位执行者，可指定朝向目标 | 用空闲的手挥手招呼。 | [wave.py](../../deskpet/animation/actions/wave.py) |
+| `tickle` | 一位执行者，可指定朝向目标 | 播放一次挠痒反应，`duration_s` 为 0.30–3 秒，`intensity` 为 0–1。默认使用 0.85 秒和 0.8 的幅度。 | [tickle.py](../../deskpet/animation/actions/tickle.py) |
 | [`high_five`](actions/high_five.md) | 两位 | 接近搭档，在共同触点击掌。 | [high_five.py](../../deskpet/animation/actions/high_five.py) |
 | [`drag`](actions/drag.md) | 两位 | 抓住搭档的脚踝拖行，可保持抓持，等待用户结束。 | [drag.py](../../deskpet/animation/actions/drag.py) |
 | [`carry`](actions/carry.md) | 两位 | 把搭档扛在肩上，移动后放下。 | [carry.py](../../deskpet/animation/actions/carry.py) |

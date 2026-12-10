@@ -35,8 +35,8 @@ class LocalVisitsTest(unittest.TestCase):
         """建立隔离配置下的本机角色和桌面管理器。"""
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.settings = QSettings(str(self.folder / "prefs.ini"), QSettings.IniFormat)
-        with patch("pet.QSettings", return_value=self.settings):
-            self.home = Amiya("阿米娅", size=60)
+        self.enterContext(patch("pet.QSettings", return_value=self.settings))
+        self.home = Amiya("阿米娅", size=60)
         self.desk = RoamingDesktop(self.home, identity_directory=self.folder / "identity")
         self.addCleanup(self.desk.close)
         self.home.show()

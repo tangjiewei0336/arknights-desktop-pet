@@ -11,11 +11,15 @@ from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QRegion, Q
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTip, QWidget
 
 from deskpet.animation.operator_effects import OperatorEffects, TALULAH
+from deskpet.animation.actions.tickle import tickle_pose
+from deskpet.animation.policy import TICKLE_DURATION
 from deskpet.desktop.displays import display_neighbor
 from deskpet.desktop.frame_rate import FrameTimer
 from deskpet.network.file_portal import FilePortal
 from deskpet.network.file_hand import draw_packet, packet_rect
 from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
+from deskpet.desktop.pinned_pose import PinnedPose
+from deskpet.desktop.pointer_motion import PinHold, TickleMotion
 from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput, Rhythm, SOFT_MOVES, REAR_MOVES, STAGE_MOVES, WEIGHTED_MOVES, schedule_move
 from deskpet.animation.rig import (
     CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_coverage, native_alpha_region, native_alpha_top,
@@ -327,6 +331,11 @@ class Amiya(QWidget):
         self.velocity = QPointF()
         self.last_cursor = self.grip_offset = QPointF()
         self.grab_start = None
+        self.pin_hold = PinHold()
+        self.pin_lifted = False
+        self.pin = None
+        self.tickle_motion = TickleMotion()
+        self.tickle_started = None
         self.edge_view = None
         self.portal = None
         self.return_portal_x = None
@@ -423,6 +432,8 @@ class Amiya(QWidget):
         floor = self.display.availableGeometry().bottom() - 6
         if self.mode == "held":
             self.place_held(QPointF(QCursor.pos()) + self.grip_offset, floor)
+        elif self.mode == "pinned":
+            self.pin.align(self)
         elif self.mode == "perch":
             self.refresh_perch()
             if self.window_seat:
@@ -620,7 +631,7 @@ class Amiya(QWidget):
         corner = self.root - anchor
         if self.portal:
             corner = QPointF(self.portal.corner(self))
-        if self.mode in ("held", "fall", "land") or (self.mode == "perch" and self.perch_progress < 1.):
+        if self.mode in ("held", "pinned", "fall", "land") or (self.mode == "perch" and self.perch_progress < 1.):
             center = self.rig.flip_center()
             corner += self.basis().map(center) - QPointF(self.facing*center.x(), center.y())
         if self.mode in ("rest", "rise"):
@@ -653,6 +664,7 @@ class Amiya(QWidget):
         ratio = self.devicePixelRatioF()
         mesh_enabled = bool(self.gpu_display and self.gpu_display.supports_mesh
                             and not self.portal and not self.bench and self.descent is None
+                            and self.pin_hold.progress is None
                             and self.mode not in ("pair", "gesture") and not self.rig.carrying
                             and (self.rig.name != TALULAH or time.monotonic() < self.effects.ready_at))
         mesh_changed = self.rig.mesh_enabled != mesh_enabled
@@ -710,11 +722,14 @@ class Amiya(QWidget):
             self.name_rect = QRect(round(cx-width/2), top, width, 22)
         self._input_extras = None if self.portal else (
             QRegion(self.name_rect) | QRegion(self.effects.target.toAlignedRect()) | media_region)
-        if self.owner or self.portal:
+        countdown = self.pin_countdown_rect(area)
+        if self.owner or self.portal or not countdown.isEmpty():
             painter = self.overlay_painter()
             self.paint_overlays(painter)
+            if not countdown.isEmpty():
+                self.paint_pin_countdown(painter, countdown)
             painter.end()
-        painted = body_bounds.united(self.effects.target.toAlignedRect())
+        painted = body_bounds.united(self.effects.target.toAlignedRect()).united(countdown)
         if self.owner:
             painted = painted.united(self.name_rect.adjusted(-1, -1, 1, 1))
         self._painted_bounds = painted.intersected(self.rect())
@@ -894,10 +909,64 @@ class Amiya(QWidget):
             name = self.fontMetrics().elidedText(self.owner, Qt.ElideRight, rect.width()-12)
             painter.drawText(rect, Qt.AlignCenter | Qt.TextSingleLine, name)
 
+    def pin_countdown_rect(self, area):
+        """Keep the hold indicator above the silhouette and within the current screen."""
+        if self.mode != "held" or self.pin_hold.progress is None or area.width() < 100 or area.height() < 27:
+            return QRect()
+        body = self.body_region.boundingRect()
+        top = self.name_rect.top() if self.owner else body.top()
+        x = clamp(body.center().x()-50, area.left(), area.right()-99)
+        y = clamp(top-32, area.top(), area.bottom()-26)
+        return QRect(x, y, 100, 27)
+
+    def paint_pin_countdown(self, painter, rect):
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(25, 43, 51, 240))
+        painter.drawRoundedRect(rect, 8, 8)
+        progress = self.pin_hold.progress
+        painter.setPen(QColor(232, 250, 252))
+        painter.drawText(rect.adjusted(0, 0, 0, -5), Qt.AlignCenter, f"固定位置 {2.*(1.-progress):.1f}s")
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(111, 227, 211))
+        bar = QRectF(rect.x()+8, rect.bottom()-5, (rect.width()-16)*progress, 3)
+        painter.drawRoundedRect(bar, 1.5, 1.5)
+
+    def track_tickle(self, event):
+        """Recognize reversals over opaque torso pixels, away from controls and props."""
+        if (self.mouse_passthrough or self.menu_open or event.buttons() != Qt.NoButton
+                or self.mode not in ("walk", "hover", "pinned") or self.file_drag_over or self.file_press is not None):
+            self.tickle_motion.reset()
+            return
+        inverse, _ = self.basis().inverted()
+        local = inverse.map(event.position()-self.origin)
+        collar, hip = self.rig.grip_point(CHEST, 0), self.rig.hip()
+        margin = max(12., .12*self.rig.standing_height)
+        torso = QRectF(collar, hip).normalized().adjusted(-margin, -margin*.35, margin, margin*.35)
+        if not torso.contains(local) or not self.body_region.contains(event.position().toPoint()):
+            self.tickle_motion.reset()
+            return
+        now = time.monotonic()
+        if self.tickle_motion.update(event.globalPosition(), now):
+            self.tickle_started = now
+
+    def apply_tickle(self, now):
+        if self.tickle_started is None:
+            return
+        phase = (now-self.tickle_started)/TICKLE_DURATION
+        if phase < 1. and not self.mouse_passthrough:
+            tickle_pose(self.rig, phase, .8, smile=self.face_override is None)
+        else:
+            self.tickle_started = None
+
     def mouseMoveEvent(self, event):
         """更新拖住的角色、文件拖出操作或可坐窗沿的反馈。"""
         if self.pointer_locked():
             return
+        if self.mode == "held" and self.pin_hold.origin is not None:
+            if (event.globalPosition()-self.pin_hold.origin).manhattanLength() > self.pin_hold.tolerance:
+                self.pin_hold.reset()
+        self.track_tickle(event)
         if self.file_press is not None:
             if not (event.buttons() & Qt.LeftButton):
                 self.file_press = None
@@ -950,6 +1019,11 @@ class Amiya(QWidget):
             self.desktop.interrupt_actions(self, preserve_pose=True)
         self.interactionStarted.emit()
         self.grip, self.side = target
+        self.pin_hold.reset()
+        self.tickle_motion.reset()
+        self.tickle_started = None
+        self.pin_lifted = self.mode == "pinned"
+        self.pin = None
         if self.window_seating_enabled:
             visible_windows(screen=self.display)  # Start the native query before the first drag frame.
         if self.grip == LEG:
@@ -973,9 +1047,37 @@ class Amiya(QWidget):
         """清除指针交互状态，并释放本窗体的鼠标抓取。"""
         self.grab_start = self.rest_press = self.file_press = None
         self.file_drag_over = False
+        self.pin_hold.reset()
+        self.pin_lifted = False
+        self.tickle_motion.reset()
+        self.tickle_started = None
         if self.mouseGrabber() is self:
             self.releaseMouse()
         self.unsetCursor()
+
+    def update_pin_hold(self, cursor, area, now):
+        """Pin the lifted contact after both quiet intervals have completed."""
+        floor = area.bottom()-6+self.rig.support(self.angle*self.facing)[2]
+        if self.grab_start is not None and self.grab_start.y()-cursor.y() >= 12.:
+            self.pin_lifted = True
+        if (not self.pin_lifted or self.grab_start is None or floor-self.root.y() < 12.
+                or self.exit_direction is not None or self.menu_open or not area.contains(cursor.toPoint())):
+            self.pin_hold.reset()
+        elif self.pin_hold.update(cursor, now):
+            self.pin = PinnedPose(self.root+self.held_offset())
+            self.cancel_pointer_interaction()
+            self.clear_window_highlight()
+            self.mode = "pinned"
+            self.velocity = QPointF()
+
+    def unpin(self):
+        """Release a pinned contact through the existing landing animation."""
+        self.cancel_pointer_interaction()
+        self.pin = None
+        self.mode = "fall"
+        self.release_angle = self.angle
+        self.fall_time = 0.
+        self.skip_hover = True
 
     def is_rest_drag(self, position):
         """判断坐姿中的鼠标移动是否已超过系统拖拽阈值。"""
@@ -1015,6 +1117,8 @@ class Amiya(QWidget):
             self.drop_lifted_files(cursor)
             offer = self.drag_window_offer(wait=True)
             self.clear_window_highlight()
+            self.pin_hold.reset()
+            self.pin_lifted = False
             if offer:
                 seat, self.display, _ = offer
                 self.start_perch(seat)
@@ -1040,6 +1144,10 @@ class Amiya(QWidget):
                 self.desktop.files.clear_fallen_packet(self)
             elif fallen:
                 replacement.clipboard_dropped = not replacement.clipboard_image.isNull()
+            if self.mode in ("held", "pinned") and self.grip == HAND:
+                sides = ROSTER[name].hand_sides
+                if self.side not in sides:
+                    self.side = sides[0]
             replacement.step(.30 if self.mode in ("rest", "perch") else 0., self.side, self.weight, self.angle*self.facing,
                              self.air, self.leg_lag, 0., self.face_override or 0, grip=self.grip,
                              walk_broom=self.mode == "walk" and not self.rig.carrying)
@@ -1052,6 +1160,8 @@ class Amiya(QWidget):
             previous.close()
             if self.mode == "held":
                 self.root = QPointF(QCursor.pos()) + self.grip_offset - self.held_offset()
+            elif self.mode == "pinned":
+                self.pin.align(self)
             if self.mode == "perch":
                 self.refresh_perch()
                 if self.window_seat:
@@ -1182,6 +1292,7 @@ class Amiya(QWidget):
         menu.addAction("单人操作").setEnabled(False)
         rest = menu.addAction("坐下休息")
         flip = menu.addAction("后空翻")
+        unpin = menu.addAction("解除固定") if self.mode == "pinned" else None
         for action in (rest, flip):
             action.setEnabled(self.mode in ("walk", "hover"))
         policy_actions = {}
@@ -1224,7 +1335,9 @@ class Amiya(QWidget):
             menu.addAction("退出桌宠", QApplication.quit)
         selected = menu.exec(event.globalPos())
         self._menu_open = False
-        if selected == rest:
+        if unpin is not None and selected == unpin:
+            self.unpin()
+        elif selected == rest:
             self.start_rest()
         elif selected == flip:
             self.start_flip()
@@ -2163,6 +2276,7 @@ class Amiya(QWidget):
     def start_exit(self, direction):
         """开始朝指定屏幕边缘走出，准备跨屏或结束来访。"""
         self.cancel_pointer_interaction()
+        self.pin = None
         self.clear_window_highlight()
         self.clear_crossing()
         if self.mode in ("rest", "rise"):
@@ -2338,6 +2452,8 @@ class Amiya(QWidget):
                     self.mode = "walk"
                 self.display = replacement
                 area = replacement.availableGeometry()
+                if self.mode == "pinned":
+                    self.unpin()
                 if self.mode in ("perch", "unperch"):
                     self.refresh_perch()
                     if self.window_seat:
@@ -2413,6 +2529,12 @@ class Amiya(QWidget):
         if self.mode == "held":
             self.display = QApplication.screenAt(cursor.toPoint()) or self.display
         area = self.display.availableGeometry()
+        if self.mode == "pinned":
+            if area.contains(self.pin.anchor.toPoint()):
+                self.pin.advance(self, cursor, dt, now)
+                self.redraw()
+                return
+            self.unpin()
         if self.mode == "flip":
             self.advance_flip(dt, area)
             self.redraw()
@@ -2462,10 +2584,15 @@ class Amiya(QWidget):
         pose = self.release_pose(dt)
         batch_draw = (self.mode == "walk" and self.gpu_display is not None and self.gpu_display.shared
                       and self.rig.paints_mesh() and not holding_local_file)
+        tickle = self.tickle_started is not None and self.mode in ("walk", "hover")
         self.rig.step(dt, self.side, self.weight, self.angle*self.facing,
                       self.air, self.leg_lag, impact, face, flip=pose,
                       hands=reach*(1.-self.weight), grip=self.grip,
-                      walk_broom=self.mode in ("walk", "hover"), redraw=not batch_draw)
+                      walk_broom=self.mode in ("walk", "hover"), redraw=not (batch_draw or tickle))
+        if tickle:
+            self.apply_tickle(now)
+            if not batch_draw:
+                self.rig.draw()
         if recovering:
             # In flight the center of mass carries its momentum. On contact
             # it travels along the floor as the body rolls onto its feet.
@@ -2480,7 +2607,11 @@ class Amiya(QWidget):
             self.grip_offset *= math.exp(-12 * dt)
             self.place_held(cursor + self.grip_offset, floor)
             self.drop_lifted_files(cursor)
-            self.update_window_highlight()
+            self.update_pin_hold(cursor, area, now)
+            if self.mode == "held" and self.pin_hold.progress is None:
+                self.update_window_highlight()
+            else:
+                self.clear_window_highlight()
         elif self.mode == "fall":
             self.velocity.setY(self.velocity.y()+1450*dt)
             self.root += self.velocity*dt

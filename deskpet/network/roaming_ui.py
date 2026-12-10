@@ -189,7 +189,7 @@ class RoamingDesktop:
             return
         # Prefer guests already due to leave, without interrupting a visitor
         # the user is currently holding or using to store a file if possible.
-        local.sort(key=lambda pet: (pet.mode == "held" or pet.menu_open or pet.rig.carrying
+        local.sort(key=lambda pet: (pet.mode in ("held", "pinned") or pet.menu_open or pet.rig.carrying
                                     or pet.file_press is not None or pet.file_drag_over,
                                     self.local_guests[pet]))
         for guest in local[:excess]:
