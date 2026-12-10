@@ -66,6 +66,7 @@ typedef struct {
     spSlot **danceProps;
     int weaponCount, propCount;
     float broom, broomExtension, broomRise;
+    int separateBroom;
     int danceRightFoot, autoDanceFace, clipboardBehindHead, handsBehindHead;
     float seatBlend;
     float perchStartLegs[2][3], seatedLegs[2][3], perchTime, perchDuration;
@@ -228,6 +229,10 @@ static int dance_prop(spSlot *slot, int weaponPack) {
 
 static int broom_attachment(const spSlot *slot) {
     return slot->attachment && !strncmp(slot->attachment->name,"F_Wepaon_",9);
+}
+
+void model_separate_broom(Model *m) {
+    m->separateBroom = 1;
 }
 
 void model_set_broom(Model *m, float visibility, float extension) {
@@ -2597,6 +2602,7 @@ static void draw_greeting_tile(Model *m, unsigned char *dst, int width, int heig
         int index = slot->data->index;
         if (!slot->bone->active || !slot->attachment || slot->color.a <= 0.f ||
             (onlyArm >= 0 && m->greetingLayer[index] != 1+onlyArm) ||
+            (m->separateBroom && broom_attachment(slot)) ||
             slot->attachment->type == SP_ATTACHMENT_CLIPPING) continue;
         if (m->clipSource) apply_authored_clip(m, &activeClip, index);
         draw_slot(m, slot, &axes, 1.f, dst, width, height, stride, tex, tw, th, scale, ox, oy, mesh);
@@ -2665,7 +2671,8 @@ static void draw_tile(Model *m, unsigned char *dst, int width, int height, int s
             if (slot->bone->active && a) {
                 if (a->type == SP_ATTACHMENT_CLIPPING) {
                     if (!reordered) spSkeletonClipping_clipStart(m->clipper, slot, (spClippingAttachment*)a);
-                } else if (onlyArm < 0 || m->greetingLayer[slot->data->index] == 1+onlyArm) {
+                } else if (!(m->separateBroom && broom_attachment(slot)) &&
+                           (onlyArm < 0 || m->greetingLayer[slot->data->index] == 1+onlyArm)) {
                     int raised = front > 0.f && lifted_slot(m, slot, m->liftedSide);
                     float opacity = pass ? (raised ? front : 0.f) : (raised && front >= 1.f ? 0.f : 1.f);
                     if (opacity > 0.f) {
@@ -2700,6 +2707,16 @@ void model_draw_arm_tile(Model *m, unsigned char *dst, int width, int height, in
     draw_tile(m, dst, width, height, stride, tex, tw, th, scale, ox, oy, m->armCount == 1 ? 0 : side, NULL);
 }
 
+void model_draw_broom_tile(Model *m, unsigned char *dst, int width, int height, int stride,
+                          const unsigned char *tex, int tw, int th, float scale, float ox, float oy) {
+    const FaceAxis axes = {0.f, 1.f};
+    for (int i=0; i<m->s->slotsCount; ++i) {
+        spSlot *slot = m->s->drawOrder[i];
+        if (slot->bone->active && slot->color.a > 0.f && broom_attachment(slot))
+            draw_slot(m, slot, &axes, 1.f, dst, width, height, stride, tex, tw, th, scale, ox, oy, NULL);
+    }
+}
+
 void model_draw(Model *m, unsigned char *dst, int size, const unsigned char *tex,
                 int tw, int th, float scale, float ox, float oy) {
     memset(dst, 0, (size_t)size*size*4);
@@ -2728,11 +2745,12 @@ void model_costume_pose(Model *m, float *points) {
     points[35] = m->danceSmile;
 }
 
-static int pose_bounds(Model *m, float *bounds, int onlyArm, float margin) {
+static int pose_bounds(Model *m, float *bounds, int onlyArm, float margin, int broom) {
     float left=FLT_MAX, bottom=FLT_MAX, right=-FLT_MAX, top=-FLT_MAX;
     for (int i=0; i<m->s->slotsCount; ++i) {
         spSlot *slot=m->s->slots[i];
         if (!slot->bone->active || slot->color.a<=0.f) continue;
+        if ((broom || m->separateBroom) && broom_attachment(slot) != broom) continue;
         if (onlyArm >= 0 && m->greetingLayer[i] != 1+onlyArm) continue;
         const float *uv; const unsigned short *tri; int count;
         int n=geometry(slot,m->vertices,&uv,&tri,&count);
@@ -2756,9 +2774,13 @@ static int pose_bounds(Model *m, float *bounds, int onlyArm, float margin) {
 
 // Include expression warps around mouths and eyebrows in the full frame.
 void model_pose_bounds(Model *m, float *bounds) {
-    pose_bounds(m, bounds, -1, 12.f);
+    pose_bounds(m, bounds, -1, 12.f, 0);
 }
 
 int model_arm_bounds(Model *m, int side, float *bounds) {
-    return pose_bounds(m, bounds, m->armCount == 1 ? 0 : side, 0.f);
+    return pose_bounds(m, bounds, m->armCount == 1 ? 0 : side, 0.f, 0);
+}
+
+int model_broom_bounds(Model *m, float *bounds) {
+    return m->broom > 0.f && pose_bounds(m, bounds, -1, 2.f, 1);
 }

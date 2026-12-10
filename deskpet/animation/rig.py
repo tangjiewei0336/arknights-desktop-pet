@@ -104,6 +104,8 @@ def load_library():
         ("model_bind_blink", i, [ptr, f, f, f]),
         ("model_blink", None, [ptr, f, i]),
         ("model_set_broom", None, [ptr, f, f]),
+        ("model_separate_broom", None, [ptr]),
+        ("model_broom_bounds", i, [ptr, ct.POINTER(f)]),
         ("model_broom_grip", i, [ptr, ct.POINTER(i), ct.POINTER(f)]),
         ("model_halo", i, [ptr, i, ct.POINTER(f)]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
@@ -144,6 +146,7 @@ def load_library():
         ("model_draw_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f]),
         ("model_draw_mesh_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f, ptr, i, ptr, i, ct.POINTER(i)]),
         ("model_draw_arm_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f, i]),
+        ("model_draw_broom_tile", None, [ptr, ptr, i, i, i, ptr, i, i, f, f, f]),
     ]:
         fn = getattr(api, name)
         fn.restype, fn.argtypes = result, args
@@ -205,7 +208,7 @@ def native_alpha_coverage(image):
 class Rig:
     """封装角色的原生 Spine 模型、局部姿势操作和像素帧缓冲。"""
 
-    def __init__(self, name="阿米娅", factor=1.):
+    def __init__(self, name="阿米娅", factor=1., *, separate_broom=False):
         """按 ROSTER 中的名称 name 加载骨架和贴图。
 
         factor 为相对桌面大档的倍率，大档显示为 Spine 原始尺寸的 50%。
@@ -238,6 +241,8 @@ class Rig:
                                           bindings, gait, g.keep_authored_pose, profile.foreground_dance_arm)
         if not self.handle:
             raise RuntimeError(f"无法加载{name}的模型或骨骼绑定")
+        if separate_broom and self.has_walk_broom:
+            self.api.model_separate_broom(self.handle)
         window = BLINK_WINDOWS.get(profile.asset)
         if window is not None:
             self.api.model_bind_blink(self.handle, *window)
@@ -416,6 +421,24 @@ class Rig:
             scale = self.scale/DENSITY
             return side.value, QPointF(xyz[0], -xyz[1])*scale, xyz[2]*scale
         return None
+
+    def broom_sprite(self, ratio):
+        """Rasterize just the posed broom at the target screen's density."""
+        if not self.has_walk_broom:
+            return None
+        bounds = (ct.c_float * 4)()
+        if not self.api.model_broom_bounds(self.handle, bounds):
+            return None
+        scale = self.scale*ratio/DENSITY
+        left, top, right, bottom = bounds
+        rect = QRectF(left*scale, -top*scale, (right-left)*scale, (top-bottom)*scale).toAlignedRect()
+        image = QImage(rect.size(), QImage.Format_RGBA8888_Premultiplied)
+        image.fill(Qt.transparent)
+        self.api.model_draw_broom_tile(self.handle, int(VoidPtr(image.bits())), image.width(), image.height(),
+                                      image.bytesPerLine()//4, self.texture, self.width, self.height,
+                                      scale, -rect.x(), -rect.y())
+        image.setDevicePixelRatio(ratio)
+        return QPointF(rect.topLeft())/ratio, image
 
     def halo_bounds(self, mode):
         """设置光环模式并返回当前附件的逻辑坐标边界。"""

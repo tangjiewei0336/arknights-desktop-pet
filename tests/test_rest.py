@@ -11,7 +11,7 @@ from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
 from PySide6.QtGui import QContextMenuEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
-from pet import Amiya, ROSTER
+from pet import Amiya, ROSTER, visible_region
 from deskpet.animation.rig import CHEST, HAND, LEG
 
 
@@ -60,10 +60,20 @@ class RestTest(unittest.TestCase):
     def test_sit_cannot_be_dragged_and_click_resumes_walk(self):
         """验证坐下时拖不动角色，单击会让它起身恢复走路。"""
         p = self.pet
+        p.show()
         self.select_rest()
         self.step()
         self.assertEqual(p.rest_progress, 1.)
         self.assertFalse(any(b.isVisible() for b in p.buttons))
+        bench = p.background_layer
+        self.assertTrue(bench.windowFlags() & Qt.WindowTransparentForInput)
+        furniture = visible_region(bench.source, bench.size()).translated(bench.pos()-p.pos()) - p.body_region
+        self.assertFalse(furniture.isEmpty())
+        empty_seat = furniture.begin().center()
+        self.assertFalse(p.input_contains(empty_seat))
+        self.mouse(QMouseEvent.MouseButtonPress, QPointF(empty_seat))
+        self.mouse(QMouseEvent.MouseButtonRelease, QPointF(empty_seat))
+        self.assertEqual(p.mode, "rest")
         for kind, side in ((HAND, 0), (CHEST, 0), (LEG, 1)):
             at = p.origin+p.basis().map(p.rig.grip_point(kind, side))
             self.mouse(QMouseEvent.MouseButtonPress, at)
@@ -72,6 +82,7 @@ class RestTest(unittest.TestCase):
             self.assertEqual(p.mode, "rest")
             self.assertIsNot(QWidget.mouseGrabber(), p)
         at = p.origin+p.basis().map(p.rig.grip_point(CHEST, 0))
+        self.assertTrue(p.input_contains(at.toPoint()))
         self.mouse(QMouseEvent.MouseButtonPress, at)
         self.mouse(QMouseEvent.MouseButtonRelease, at)
         self.assertEqual(p.mode, "rise")

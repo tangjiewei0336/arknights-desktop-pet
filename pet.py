@@ -16,6 +16,7 @@ from deskpet.animation.actions.use_item import UseItem
 from deskpet.animation.blink import blink_phase
 from deskpet.animation.interaction_props import INTERACTION_PROPS
 from deskpet.animation.policy import TICKLE_DURATION
+from deskpet.desktop.background import BackgroundLayer
 from deskpet.desktop.displays import display_neighbor
 from deskpet.desktop.frame_rate import FrameTimer
 from deskpet.network.file_portal import FilePortal
@@ -227,7 +228,15 @@ class EdgeView(QWidget):
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.origin = QPointF()
         self.frame = QImage()
+        self.background_layer = None
+        self.background_bounds = QRect()
         self.gpu_display = PetFrameDisplay.create(self, pet.opacity_percent/100.)
+
+    def hideEvent(self, event):
+        if self.background_layer is not None:
+            self.background_layer.hide()
+        BackgroundLayer.refresh_overlapping(self.background_bounds)
+        super().hideEvent(event)
 
     def paintEvent(self, event):
         """将跨屏辅助窗体缓冲中的图像画到桌面。"""
@@ -251,6 +260,7 @@ class Amiya(QWidget):
         super().__init__(None, pet_window_flags())
         self.settings = QSettings("ArknightsDesktopPet", "ArknightsDesktopPet")
         self.mouse_passthrough = self.settings.value("mousePassthrough", False, type=bool)
+        self.flight_passthrough = False
         self.opacity_percent = clamp(self.settings.value("opacityPercent", 100, type=int), 20, 100)
         self.setWindowFlag(Qt.WindowTransparentForInput, self.mouse_passthrough)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, self.mouse_passthrough)
@@ -301,7 +311,7 @@ class Amiya(QWidget):
         self.size_percent = next((v for v in SIZE_OPTIONS.values() if str(v) == saved), 100)
         if size in SIZE_OPTIONS.values():
             self.size_percent = size
-        self.rig = Rig(role, factor=self.size_percent/100)
+        self.rig = Rig(role, factor=self.size_percent/100, separate_broom=True)
         self.hover_area = QRegion()
         self.media_hover_bridge = QRect()
         self.leave_time = 0.
@@ -345,6 +355,8 @@ class Amiya(QWidget):
         self.cross_target = None
         self.wall_attempt = 0
         self.frame = QImage()
+        self.background_layer = None
+        self.background_bounds = QRect()
         self.gpu_display = PetFrameDisplay.create(self, self.opacity_percent/100.)
         self.redraw()
         self.last_time = time.monotonic()
@@ -605,13 +617,13 @@ class Amiya(QWidget):
     @property
     def input_region(self):
         """返回角色本体、特效、名称和媒体按钮组成的交互区域。"""
-        if self._input_extras is None:
+        if self.passes_mouse_input or self._input_extras is None:
             return QRegion()
         return self.body_region | self._input_extras
 
     def input_contains(self, point):
         """快速判断窗体局部坐标是否命中角色或交互覆盖层。"""
-        if self._input_extras is None:
+        if self.passes_mouse_input or self._input_extras is None:
             return False
         if self._input_extras.contains(point):
             return True
@@ -677,11 +689,6 @@ class Amiya(QWidget):
         mesh = self.rig.mesh_frame
         painter = self.begin_frame(self, 1. if mesh is not None else ratio)
         previous_bounds = self._painted_bounds
-        if self.bench and next(iter(self.bench.occupants.values())) is self:
-            opacity = max(p.rest_progress for p in self.bench.occupants.values())
-            painter.setOpacity(smooth(min(1., opacity*2.5)))
-            painter.drawImage(self.bench_rect.translated(-QPointF(corner)), bench_image())
-            painter.setOpacity(1.)
         body_bounds = self.rect()
         if self.portal:
             painter.save()
@@ -695,8 +702,7 @@ class Amiya(QWidget):
                 drag_clip.setBottom(min(drag_clip.bottom(), pair.area.bottom()-corner.y()))
                 painter.setClipRect(drag_clip)
             front = self.paint_front(painter)
-            if not self.bench:
-                body_bounds = front.intersected(drag_clip)
+            body_bounds = front.intersected(drag_clip)
         else:
             self.descent.paint(painter, self, corner)
         painter.end()
@@ -750,6 +756,28 @@ class Amiya(QWidget):
                                           immediate=refresh_hover_area)
         else:
             self.update(previous_bounds.united(self._painted_bounds))
+        clip = self.portal.clip(self) if self.portal else self.rect()
+        self.redraw_background(self, self.origin, self.basis(), clip)
+
+    def redraw_background(self, view, origin, basis, clip):
+        """Keep scenery out of the sprite used for pointer hits and overlay masking."""
+        bench = None
+        if view is self and self.bench and next(iter(self.bench.occupants.values())) is self:
+            progress = max(p.rest_progress for p in self.bench.occupants.values())
+            if progress > 0.:
+                bench = self.bench_rect.translated(-QPointF(view.pos())), bench_image(), smooth(min(1., progress*2.5))
+        broom = self.rig.broom_sprite(view.devicePixelRatioF()) if self.descent is None else None
+        if broom or bench:
+            if view.background_layer is None:
+                view.background_layer = BackgroundLayer(view, pet_window_flags())
+            transform = basis * QTransform.fromTranslate(origin.x(), origin.y())
+            view.background_layer.show_props(broom, transform, bench, clip, self.opacity_percent/100.)
+        elif view.background_layer is not None:
+            view.background_layer.hide()
+        if BackgroundLayer.visible_layers:
+            bounds = view._painted_bounds.translated(view.pos())
+            BackgroundLayer.refresh_overlapping(view.background_bounds.united(bounds))
+            view.background_bounds = bounds
 
     def paint_front(self, painter):
         """在当前根节点和姿态变换下绘制角色及手持文件，返回绘图边界。"""
@@ -798,7 +826,7 @@ class Amiya(QWidget):
 
     def dragEnterEvent(self, event):
         """在文件服务可用且拖入内容为本地文件时接受拖放会话。"""
-        if self.desktop and not self.portal and self.dropped_paths(event.mimeData()):
+        if not self.passes_mouse_input and self.desktop and not self.portal and self.dropped_paths(event.mimeData()):
             self.file_drag_over = self.input_contains(event.position().toPoint())
             event.setDropAction(Qt.CopyAction)
             event.accept()
@@ -968,7 +996,7 @@ class Amiya(QWidget):
 
     def mouseMoveEvent(self, event):
         """更新拖住的角色、文件拖出操作或可坐窗沿的反馈。"""
-        if self.pointer_locked():
+        if self.passes_mouse_input or self.pointer_locked():
             return
         if self.mode == "held" and self.pin_hold.origin is not None:
             if (event.globalPosition()-self.pin_hold.origin).manhattanLength() > self.pin_hold.tolerance:
@@ -996,12 +1024,7 @@ class Amiya(QWidget):
 
     def mousePressEvent(self, event):
         """按点击目标处理持物、特效、坐姿起身或抓取角色。"""
-        if self.mouse_passthrough or event.button() != Qt.LeftButton or self.pointer_locked():
-            return
-        pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
-        if pair is not None and pair.action == "broom_ride" and pair.follow_cursor:
-            pair.request_landing()
-            event.accept()
+        if self.passes_mouse_input or event.button() != Qt.LeftButton or self.pointer_locked():
             return
         if self.rig.carrying and self.desktop:
             if self.over_packet(event.position()):
@@ -1014,8 +1037,9 @@ class Amiya(QWidget):
             event.accept()
             return
         if self.mode in ("rest", "perch"):
-            self.rest_press = event.globalPosition()
-            event.accept()
+            if self.body_region.contains(event.position().toPoint()):
+                self.rest_press = event.globalPosition()
+                event.accept()
             return
         if self.mode == "rise":
             return
@@ -1101,6 +1125,8 @@ class Amiya(QWidget):
 
     def mouseReleaseEvent(self, event):
         """处理松手后的取物、起身、窗沿入座或空中下落。"""
+        if self.passes_mouse_input:
+            return
         if self.file_press is not None:
             self.file_press = None
             event.accept()
@@ -1138,7 +1164,7 @@ class Amiya(QWidget):
         """换用指定角色骨骼，并按当前座位、持物或抓取状态重新定位。"""
         if name != self.rig.name:
             try:
-                replacement = Rig(name, self.size_percent/100)
+                replacement = Rig(name, self.size_percent/100, separate_broom=True)
             except (RuntimeError, OSError) as error:
                 QMessageBox.warning(self, "角色切换失败", str(error))
                 return
@@ -1255,17 +1281,9 @@ class Amiya(QWidget):
 
     def contextMenuEvent(self, event):
         """按角色状态构建右键动作及设置菜单，并执行选中的操作。"""
-        if self.mouse_passthrough or self.exit_direction is not None or self.pointer_locked():
+        if self.passes_mouse_input or self.exit_direction is not None or self.pointer_locked():
             return
         pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
-        if pair is not None and pair.action == "broom_ride" and pair.follow_cursor:
-            menu = QMenu(self)
-            land = menu.addAction("降落")
-            land.setEnabled(pair.landing_from is None)
-            if menu.exec(event.globalPos()) == land and self.desktop.pair_contact is pair:
-                pair.request_landing()
-            menu.deleteLater()
-            return
         if pair is not None and pair.action == "drag" and pair.hold:
             menu = QMenu(self)
             release = menu.addAction("结束拖行")
@@ -1420,6 +1438,31 @@ class Amiya(QWidget):
                     view.setWindowOpacity(percent/100.)
                 else:
                     view.gpu_display.set_opacity(percent/100.)
+                if view.background_layer is not None:
+                    view.background_layer.set_opacity(percent/100.)
+
+    @property
+    def passes_mouse_input(self):
+        return self.mouse_passthrough or self.flight_passthrough
+
+    def sync_mouse_input(self):
+        """Apply the saved preference and temporary flight state to the native window."""
+        enabled = self.passes_mouse_input
+        if self.testAttribute(Qt.WA_TransparentForMouseEvents) == enabled:
+            return
+        visible = self.isVisible()
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, enabled)
+        self.setWindowFlag(Qt.WindowTransparentForInput, enabled)
+        self.setAcceptDrops(not enabled)
+        if visible:
+            self.show()
+            if self.window_seat and not self.perch_suspended:
+                self.host_layer.sync(self, self.window_seat.window_id)
+
+    def set_flight_passthrough(self, enabled):
+        self.flight_passthrough = enabled
+        self.sync_mouse_input()
+        self.redraw()
 
     def set_mouse_passthrough(self, enabled):
         self.settings.setValue("mousePassthrough", enabled)
@@ -1435,12 +1478,7 @@ class Amiya(QWidget):
             elif pet.mode == "held":
                 pet.leave_window()
             pet.hands = pet.hover_time = 0.
-            visible = pet.isVisible()
-            pet.setAttribute(Qt.WA_TransparentForMouseEvents, enabled)
-            pet.setWindowFlag(Qt.WindowTransparentForInput, enabled)
-            pet.setAcceptDrops(not enabled)
-            if visible:
-                pet.show()
+            pet.sync_mouse_input()
             pet.redraw()
         if self.desktop:
             self.desktop.sync_recall_button()
@@ -1637,6 +1675,8 @@ class Amiya(QWidget):
             bench = self.bench
             del bench.occupants[self.facing]
             self.bench = None
+            if self.background_layer is not None:
+                self.background_layer.hide()
             if bench.occupants:
                 # The remaining sitter takes over the bench in the same frame.
                 next(iter(bench.occupants.values())).redraw()
@@ -1691,6 +1731,9 @@ class Amiya(QWidget):
         """隐藏桌宠时清理角色特效和拖动中的窗沿高亮。"""
         self.effects.clear(self)
         self.clear_window_highlight()
+        if self.background_layer is not None:
+            self.background_layer.hide()
+        BackgroundLayer.refresh_overlapping(self.background_bounds)
         super().hideEvent(event)
 
     def start_perch(self, seat):
@@ -2312,9 +2355,10 @@ class Amiya(QWidget):
             self.rig.set_render_density(self.devicePixelRatioF())
             self.rig.draw()
         painter = self.begin_frame(widget)
+        basis = self.basis() if paired else QTransform().scale(self.facing, 1)
         painter.save()
         painter.translate(origin)
-        painter.setTransform(self.basis() if paired else QTransform().scale(self.facing, 1), True)
+        painter.setTransform(basis, True)
         self.rig.paint(painter)
         if self.rig.carrying:
             draw_packet(painter, self)
@@ -2330,6 +2374,7 @@ class Amiya(QWidget):
         if widget.gpu_display is not None:
             widget.gpu_display.present(widget.frame)
         widget.update()
+        self.redraw_background(widget, origin, basis, widget.rect())
 
     def draw_pair_viewports(self, primary, preview):
         """Paint both halves of a moving pair member without changing its solver coordinates."""

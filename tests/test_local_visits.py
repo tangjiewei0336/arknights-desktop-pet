@@ -15,7 +15,6 @@ from PySide6.QtGui import QContextMenuEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
-from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._running import foot_sample
 from deskpet.animation.contacts import world_anchor
 from deskpet.animation.music import Rhythm
@@ -331,6 +330,7 @@ class LocalVisitsTest(unittest.TestCase):
         area = self.home.rest_area()
         self.home.start_rest()
         self.home.advance_rest(.3, area)
+        self.home.redraw()
         order = [self.home, walker, guest]
 
         def raise_window(pet):
@@ -350,11 +350,14 @@ class LocalVisitsTest(unittest.TestCase):
                     walker.redraw()
                     self.assertEqual(order.index(walker), 2 if front else 0)
         guest.redraw()
-        before = guest.frame.copy()
+        self.assertTrue(self.home.background_layer.isVisible())
+        self.assertTrue(guest.background_layer is None or guest.background_layer.isHidden())
         self.home.start_rise()
         self.home.advance_rest(.3, area)
         self.assertEqual(list(guest.bench.occupants.values()), [guest])
-        self.assertNotEqual(guest.frame, before)
+        self.assertTrue(self.home.background_layer.isHidden())
+        self.assertTrue(guest.background_layer.isVisible())
+        self.assertTrue(guest.background_layer.windowFlags() & Qt.WindowTransparentForInput)
 
     def test_dismissed_sitter_stands_and_walks_to_edge_without_being_clipped(self):
         """验证坐着的访客被送走时先起身，再完整走向屏幕边缘。"""
@@ -497,6 +500,8 @@ class LocalVisitsTest(unittest.TestCase):
                 pair = self.desk.pair_contact
                 samples = 0
                 planted, airborne = 0, 0
+                last_x = None
+                cruise_steps = []
                 for _ in range(840):
                     self.desk.advance_pair_contact(actor, .0125)
                     if self.desk.pair_contact is None:
@@ -507,9 +512,13 @@ class LocalVisitsTest(unittest.TestCase):
                         self.assertLess((a-b).manhattanLength(), 7.)
                         samples += 1
                         running = t-.27
-                        transition = min(.29, .24*pair.duration)
-                        if transition < running < pair.duration-transition:
-                            phase = pair.distance*ease(running/pair.duration)/pair.stride
+                        if pair.ramp < running < pair.duration-pair.ramp:
+                            self.assertAlmostEqual(abs(actor.root.x()-guest.root.x()), pair.gap)
+                            x = actor.root.x()
+                            if last_x is not None:
+                                cruise_steps.append(abs(x-last_x))
+                            last_x = x
+                            phase = abs(x-pair.stage)/pair.stride
                             lifts = [foot_sample(phase+.5*side, pair.stride, actor.rig.standing_height)[1]
                                      for side in (0, 1)]
                             soles = [actor.root+actor.basis().map(actor.rig.sole_point(side)) for side in (0, 1)]
@@ -528,6 +537,8 @@ class LocalVisitsTest(unittest.TestCase):
                 if action == "hand_run":
                     self.assertGreater(planted, 6)
                     self.assertGreater(airborne, 1)
+                    self.assertGreater(len(cruise_steps), 5)
+                    self.assertLess(max(cruise_steps)-min(cruise_steps), .01)
                 self.desk.advance_policy()
                 self.assertEqual(self.desk.policy_status, "completed")
                 self.assertEqual((actor.mode, guest.mode), ("walk", "walk"))
@@ -542,25 +553,63 @@ class LocalVisitsTest(unittest.TestCase):
                 return next(action for action in self.actions() if action.text() == "骑魔法扫帚")
 
         with (patch("pet.QMenu", BroomMenu),
-              patch("deskpet.animation.actions.broom_ride.left_button_pressed", return_value=False),
+              patch("deskpet.animation.actions.broom_ride.left_button_pressed", return_value=False) as pressed,
               patch("deskpet.animation.actions.broom_ride.QCursor.pos", return_value=cursor)):
             self.home.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
             flight = self.desk.pair_contact
             self.assertTrue(flight.follow_cursor)
             self.assertEqual(flight.pets, (self.home,))
+            self.assertTrue(self.home.windowFlags() & Qt.WindowTransparentForInput)
+            self.assertTrue(self.home.input_region.isEmpty())
+            self.assertFalse(self.settings.value("mousePassthrough", False, type=bool))
+            self.assertEqual(self.desk.tray_land.text(), "扫帚降落")
             for _ in range(65):
                 self.desk.advance_pair_contact(self.home, .025)
             self.assertLess(self.home.root.y(), flight.floor-60.)
-            point = QPointF(self.home.body_region.boundingRect().center())
-            event = QMouseEvent(QMouseEvent.MouseButtonPress, point, QPointF(self.home.mapToGlobal(point.toPoint())),
-                                Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
-            self.home.mousePressEvent(event)
+            pressed.return_value = True
+            self.desk.advance_pair_contact(self.home, .025)
             self.assertIsNotNone(flight.landing_from)
             self.assertEqual(self.home.mode, "pair")
             for _ in range(112):
                 self.desk.advance_pair_contact(self.home, .025)
             self.assertEqual(self.home.mode, "walk")
             self.assertIsNone(self.home.broom_mirror)
+            self.assertFalse(self.home.windowFlags() & Qt.WindowTransparentForInput)
+            self.assertIsNone(self.desk.tray_land)
+
+    def test_broom_renders_behind_each_nearby_operator_and_passes_clicks_through(self):
+        actor = self.home
+        angelina = self.pair_on_desktop("予愿安洁莉娜")
+        guest = self.pair_on_desktop("缄默德克萨斯")
+        angelina.rig.walk(True)
+        angelina.rig.step(.18, 0, 0., 0., walk_broom=True)
+        for facing in (-1, 1):
+            with self.subTest(facing=facing):
+                angelina.facing = facing
+                angelina.redraw()
+                layer = angelina.background_layer
+                self.assertTrue(layer.isVisible())
+                self.assertTrue(layer.windowFlags() & Qt.WindowTransparentForInput)
+                source = visible_region(layer.source, layer.size()).translated(layer.pos())
+                exposed = source - angelina.body_region.translated(angelina.pos())
+                left = exposed.boundingRect()
+                left.setRight(left.center().x())
+                left_side = exposed.intersected(left)
+                right_side = exposed - left_side
+                # Cover two exposed parts with character silhouettes at two stacking positions.
+                for blocking, side in zip((actor, guest), (left_side, right_side)):
+                    self.assertFalse(side.isEmpty())
+                    spot = side.begin().center()
+                    self.assertFalse(angelina.input_contains(angelina.mapFromGlobal(spot)))
+                    blocking.root += QPointF(spot)-world_anchor(blocking, "chest")
+                    blocking.redraw()
+                actor.raise_()
+                layer.raise_()
+                behind = visible_region(layer.composed_frame(), layer.size()).translated(layer.pos())
+                for blocking in (actor, guest):
+                    solid = blocking.body_region.translated(blocking.pos()) & source
+                    self.assertFalse(solid.isEmpty())
+                    self.assertFalse((solid - behind).isEmpty())
 
     def test_broom_crew_turns_as_one_and_lands_from_an_outside_click(self):
         actor, angelina = self.home, self.pair_on_desktop("予愿安洁莉娜")
@@ -569,6 +618,7 @@ class LocalVisitsTest(unittest.TestCase):
               patch("deskpet.animation.actions.broom_ride.QCursor.pos", return_value=QPoint(area.right(), 160)) as cursor):
             self.assertTrue(self.desk.start_broom_flight(actor, angelina))
             flight = self.desk.pair_contact
+            self.assertTrue(all(p.windowFlags() & Qt.WindowTransparentForInput for p in flight.pets))
             for _ in range(88):
                 self.desk.advance_pair_contact(actor, .025)
             self.assertIsNone(flight.landing_from)  # The click that opened the menu is still held.
@@ -604,12 +654,15 @@ class LocalVisitsTest(unittest.TestCase):
             self.assertEqual(flight.position.x(), landing.x())
             self.assertGreater(flight.position.y(), landing.y())
             self.assertLess(flight.position.y(), flight.floor-10.)
+            actor.set_mouse_passthrough(True)
             for _ in range(112):
                 self.desk.advance_pair_contact(actor, .025)
             self.assertIsNone(self.desk.pair_contact)
             for pet in (actor, angelina):
                 self.assertEqual(pet.mode, "walk")
                 self.assertIsNone(pet.broom_mirror)
+                self.assertFalse(pet.flight_passthrough)
+                self.assertTrue(pet.windowFlags() & Qt.WindowTransparentForInput)
                 self.assertAlmostEqual(pet.root.y(), flight.floor+pet.rig.support()[2], delta=.2)
 
     def test_mon3tr_drags_face_up_by_one_ankle_on_both_sides(self):

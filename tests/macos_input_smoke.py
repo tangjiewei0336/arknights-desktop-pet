@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QWidget
 from deskpet.animation.contacts import world_anchor
 from deskpet.animation.rig import CHEST
 from deskpet.desktop.pinned_pose import PinnedPose
-from pet import Amiya, pet_window_flags
+from pet import Amiya, pet_window_flags, visible_region
 
 
 def cocoa_ignores_mouse(widget):
@@ -163,6 +163,33 @@ class MacOSInputSmoke(unittest.TestCase):
         self.assertIsNone(pet.pin)
         self.release_actor()
         self.assertEqual(pet.mode, "fall")
+
+    def test_angelina_broom_and_seat_have_independent_native_input(self):
+        pet = self.pet
+        pet.switch_role("予愿安洁莉娜")
+        pet.rig.step(.18, 0, 0., 0., walk_broom=True)
+        pet.redraw()
+        broom = pet.background_layer
+        self.assertTrue(QTest.qWaitForWindowExposed(broom, 3000))
+        self.assertTrue(cocoa_ignores_mouse(broom))
+        self.assertFalse(cocoa_ignores_mouse(pet))
+        pet.set_flight_passthrough(True)
+        self.assertTrue(cocoa_ignores_mouse(pet))
+        pet.set_flight_passthrough(False)
+        self.assertFalse(cocoa_ignores_mouse(pet))
+
+        pet.start_rest()
+        pet.advance_rest(.3, pet.rest_area())
+        pet.redraw()
+        bench = pet.background_layer
+        self.assertTrue(QTest.qWaitForWindowExposed(bench, 3000))
+        self.assertTrue(cocoa_ignores_mouse(bench))
+        empty_seat = visible_region(bench.source, bench.size()).translated(bench.pos()-pet.pos()) - pet.mask()
+        self.assertFalse(empty_seat.isEmpty())
+        at = pet.mapFromGlobal(world_anchor(pet, "chest").toPoint())
+        self.assertTrue(pet.mask().contains(at))
+        QTest.mouseClick(pet, Qt.LeftButton, pos=at)
+        self.assertEqual(pet.mode, "rise")
 
     def test_enabling_passthrough_cancels_a_running_hold_countdown(self):
         self.lift()

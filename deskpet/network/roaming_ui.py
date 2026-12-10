@@ -71,6 +71,7 @@ class RoamingDesktop:
         self.duet = None
         self.duet_traveller = None
         self.pair_contact = None
+        self.tray_land = None
         self.gesture_action = None
         self.policy_runner = None
         self.policy_status = "idle"
@@ -354,6 +355,11 @@ class RoamingDesktop:
             pet.rig.walk(False)
         self.cancel_departure()
         self.pair_contact = pair
+        if isinstance(pair, BroomRide) and pair.follow_cursor:
+            for pet in pair.pets:
+                pet.set_flight_passthrough(True)
+            self.tray_land = self.tray_menu.addAction("扫帚降落", pair.request_landing)
+            self.tray_menu.insertAction(self.tray_passthrough, self.tray_land)
         return ActionReceipt(pair)
 
     def end_pair_contact(self, pet=None, *, interrupted=True, preserve_pose=False):
@@ -362,6 +368,12 @@ class RoamingDesktop:
         if pair and (pet is None or pet in pair.pets):
             self.pair_contact = None
             pair.release(pet if preserve_pose else None, interrupted=interrupted)
+            if self.tray_land is not None:
+                self.tray_menu.removeAction(self.tray_land)
+                self.tray_land.deleteLater()
+                self.tray_land = None
+                for member in pair.pets:
+                    member.set_flight_passthrough(False)
             self.finish_policy_action(pair, interrupted)
 
     def advance_pair_contact(self, pet, dt):
