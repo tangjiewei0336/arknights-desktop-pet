@@ -11,7 +11,7 @@ from deskpet.animation.recovery import GroundRise
 from deskpet.animation.roster import ROSTER
 
 
-def step_grounded(pet, x, dt, moving, floor, *, redraw=True):
+def step_grounded(pet, x, dt, moving, floor, *, redraw=True, walk_broom=False):
     """移动角色并按脚底支撑调整根节点高度。
 
     pet 为移动的角色，x 和 floor 为桌面逻辑像素。
@@ -22,7 +22,7 @@ def step_grounded(pet, x, dt, moving, floor, *, redraw=True):
     pet.root.setX(x)
     pet.rig.walk(moving)
     pet.rig.step(travel/max(1., pet.rig.walk_speed) if moving else dt, 0, 0., 0.,
-                 face=pet.face_override or 0, redraw=redraw)
+                 face=pet.face_override or 0, redraw=redraw, walk_broom=walk_broom)
     pet.root.setY(floor+pet.rig.support()[2])
 
 

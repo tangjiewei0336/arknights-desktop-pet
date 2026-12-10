@@ -29,6 +29,7 @@ typedef struct {
     spBone *hand[2], *arm[2], *forearm[2];
     spBone *armDrape[2], *armTrim[2];
     spBone *greetingSleeve[2];
+    spBone *coatPanel;
     int sleeveOnElbow;
     spSlot *glove[2], *shoe[2], *amiyaMouth, *amiyaEyes, *clipboard, *smileSlot, *napeFace;
     spAttachment *amiyaLids[2];
@@ -493,6 +494,10 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
         m->armTrim[0] = spSkeleton_findBone(m->s, "F_L_Redline_1");
         m->armTrim[1] = spSkeleton_findBone(m->s, "F_R_Redline_1");
     }
+    // Mon3tr's right coat panel shares the upper-arm hierarchy with the
+    // sleeve, but its vertex weights also stretch across the back of the coat.
+    if (m->armCount == 1 && !strcmp(m->glove[0]->data->name, "F_New_SleeveR_C"))
+        m->coatPanel = spSkeleton_findBone(m->s, "F_Coat_R");
     if (!strcmp(m->arm[1]->data->name, "F_Am_R")) {
         m->greetingSleeve[0] = spSkeleton_findBone(m->s, "F_Clothes_10");
         m->greetingSleeve[1] = spSkeleton_findBone(m->s, "F_Clothes_1");
@@ -948,6 +953,7 @@ static JointMotion turn_arm(Model *m, int side, float upperTurn, float foreTurn,
     }
     for (int i = 0; i < m->s->bonesCount; ++i) {
         spBone *bone = m->s->bones[i];
+        if (m->coatPanel && descends_from(bone, m->coatPanel)) continue;
         if ((cape && descends_from(bone, cape)) || (trim && descends_from(bone, trim))) {
             apply_joint_motion(bone, cloth);
         } else if (sleeve && descends_from(bone, sleeve)) {

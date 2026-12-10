@@ -87,6 +87,19 @@ class HoverArmsTest(unittest.TestCase):
         self.addCleanup(rig.close)
         return rig
 
+    def test_mon3tr_raises_the_hand_with_the_coat_panel_in_place(self):
+        rig = self.rig("Mon3tr")
+        keep_atlas_region(rig, "F_New_Coat_R")
+        rig.walk(False)
+        rig.step(.32, 0, 0., 0.)
+        coat = rig.frame.copy()
+        palm = rig.palm(0)
+        for weight in (.2, .55, 1., .65, .25, 0.):
+            rig.step(0., 0, 0., 0., hands=weight)
+            self.assertEqual(rig.frame, coat)
+            if weight == 1.:
+                self.assertLess(rig.palm(0).y(), palm.y()-.15*rig.standing_height)
+
     def test_mostima_does_not_lose_sleeve_coverage_during_walk_to_hover(self):
         """验证莫斯提马的前臂在行走转举手时不会被镜像插值压成细线。"""
         rig = self.rig("莫斯提马")

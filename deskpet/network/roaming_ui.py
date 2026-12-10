@@ -194,6 +194,20 @@ class RoamingDesktop:
             pet.timer.set_frame_rate(fps)
         self.settings.setValue("frameRate", fps)
 
+    def set_character_size(self, percent):
+        """立即缩放此桌面的本机、访客和正在离场的角色。"""
+        from pet import SIZE_OPTIONS
+
+        if percent not in SIZE_OPTIONS.values():
+            return
+        pets = tuple(dict.fromkeys((self.home, *self.visitor_pets, *self.leaving)))
+        for pet in pets:
+            if pet.size_percent != percent:
+                self.drop_duet(pet)
+                self.interrupt_actions(pet)
+        for pet in pets:
+            pet.set_character_size(percent, remember=pet is self.home)
+
     def set_local_visits(self, enabled):
         """更新单机来访配置，开启或停止随机来访计时。"""
         self.settings.setValue("localVisitsEnabled", enabled)
@@ -337,7 +351,7 @@ class RoamingDesktop:
 
     def contact_available(self, pet):
         """判断角色能否在站立或悬停状态开始双人接触动作。"""
-        return (self.available_for_duet(pet, modes=("walk", "hover"))
+        return (self.available_for_duet(pet, modes=("walk", "hover"), allow_departing=True)
                 and pet.portal is None and pet.file_press is None and pet.window_seat is None)
 
     def nearby_contact_partner(self, actor, passenger=None):
@@ -347,7 +361,7 @@ class RoamingDesktop:
         def distance(pet):
             """计算候选角色与发起者之间的水平距离。"""
             return abs(pet.root.x()-actor.root.x())
-        return min((pet for pet in (self.home, *self.visitor_pets)
+        return min((pet for pet in (self.home, *self.visitor_pets, *self.leaving)
                     if (passenger is None or pet is passenger) and pet is not actor
                     and pet.display == actor.display and self.contact_available(pet)
                     and distance(pet) < 2.6*max(actor.rig.standing_height, pet.rig.standing_height)),
@@ -550,12 +564,14 @@ class RoamingDesktop:
             self.policy_timer.stop()
 
     @staticmethod
-    def available_for_duet(pet, modes=("walk", "dance")):
+    def available_for_duet(pet, modes=("walk", "dance"), *, allow_departing=False):
         """检查角色是否可见、处于可用状态且没有需要优先处理的交互。"""
         link = getattr(pet, "visit_link", None)
-        return (pet.mode in modes and pet.exit_direction is None and not pet.rig.carrying and not pet.file_drag_over
+        departing = allow_departing and pet.visible_departure()
+        return ((pet.mode in modes or departing) and (pet.exit_direction is None or departing)
+                and not pet.rig.carrying and not pet.file_drag_over
                 and not (pet.desktop and pet in pet.desktop.files.fallen_packets)
-                and not (link and (link.wait_for_handoff or link.closed))
+                and (departing or not (link and (link.wait_for_handoff or link.closed)))
                 and not pet.isHidden() and not pet.menu_open)
 
     def duet_tick(self, pet, dt, now, area):
@@ -727,7 +743,7 @@ class RoamingDesktop:
         """建立远端访客并接入桌面交互，按普通串门或收件地点播放入场。"""
         role = data["role"] if role_available(data["role"]) else "阿米娅"
         try:
-            guest = type(self.home)(role=role, size=data["size"], owner=data["name"])
+            guest = type(self.home)(role=role, size=self.home.size_percent, owner=data["name"])
         except (RuntimeError, OSError):
             link.close()
             return

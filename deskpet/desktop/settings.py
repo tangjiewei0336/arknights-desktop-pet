@@ -216,12 +216,12 @@ class SettingsDialog(QDialog):
         layout.addStretch()
 
     def change_size(self, value):
-        """离窗或穿屏动作开始时可能已有打开的下拉框。"""
-        if self.home.descent is None and not self.home.pointer_locked():
+        """在同一帧应用本机和所有桌面访客的体型。"""
+        if self.desk is not None:
+            self.desk.set_character_size(value)
+        else:
             self.home.interactionStarted.emit()
             self.home.set_character_size(value)
-        elif self.sizes.currentData() != self.home.size_percent:
-            self.sizes.setCurrentIndex(self.sizes.findData(self.home.size_percent))
 
     def change_frame_rate(self, rate):
         self.home.set_frame_rate(rate)

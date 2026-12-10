@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import PropertyMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QUrl
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QUrl
 from PySide6.QtGui import QDrag, QDragEnterEvent, QDropEvent, QMouseEvent
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtTest import QTest
@@ -108,7 +108,17 @@ class CourierDeliveryTest(unittest.TestCase):
 
     def test_inverted_muelsyse_drops_her_own_clipboard_without_any_files(self):
         """验证缪尔赛思在未持文件时倒提也会掉落剪贴板。"""
-        self.check_pickup(self.desk("本机"), "缪尔赛思")
+        desk = self.desk("本机")
+        self.check_pickup(desk, "缪尔赛思")
+        pet = desk.home
+        before = pet.rig.walk_phase()
+        origin = pet.root.x()
+        with patch("pet.QCursor.pos", return_value=QPoint(-10000, -10000)):
+            for _ in range(6):
+                pet.last_time -= .025
+                pet.tick()
+        self.assertGreater((pet.rig.walk_phase()-before) % 1., .05)
+        self.assertGreater(abs(pet.root.x()-origin), 1.)
 
     def check_pickup(self, desk, role, source=None):
         """模拟角色的倒提、掉落及拾取，检查物件着地和掌心约束。"""

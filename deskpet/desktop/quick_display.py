@@ -267,8 +267,15 @@ class PetFrameDisplay(QObject):
 
     def _walking_canvas(self, screen):
         app = QApplication.instance()
-        if (not app.property("gpuPetBatch") or not self.draws_mesh or screen is None
-                or getattr(self.widget, "mode", None) != "walk" or self.widget.menu_open):
+        mode = getattr(self.widget, "mode", None)
+        if not app.property("gpuPetBatch") or screen is None or self.widget.menu_open:
+            return None
+        # Keep the current canvas through grounded action transitions so that
+        # switching between a CPU image and a mesh does not hide a native window.
+        if (self._canvas and screen == self._canvas.window.screen()
+                and mode in ("walk", "hover", "rest", "rise", "pair", "gesture", "flip")):
+            return self._canvas
+        if not self.draws_mesh or mode != "walk":
             return None
         canvases = getattr(app, "_pet_canvases", None)
         if canvases is None:

@@ -156,11 +156,15 @@ class MacOSInputSmoke(unittest.TestCase):
                     QTest.qWait(50)
                     corner = pet.mapToGlobal(QPoint(8, 8))
                     bounds = pet.body_region.boundingRect()
-                    center = pet.mapToGlobal(bounds.center())
+                    center = world_anchor(pet, "chest").toPoint()
                     ears = pet.mapToGlobal(QPoint(bounds.center().x(), bounds.top()+12))
-                    self.assertIs(self.app.topLevelAt(corner), self.back)
-                    self.assertIs(self.app.topLevelAt(ears), self.back)
-                    self.assertIs(self.app.topLevelAt(center), pet)
+                    for point, widget in ((corner, self.back), (ears, self.back), (center, pet)):
+                        self.cursor = point
+                        post_cocoa_mouse_move(self.back, point)
+                        number = cocoa_message(cocoa_window(widget), b"windowNumber", ct.c_long)
+                        self.until(lambda: cocoa_ignores_mouse(pet) == (widget is self.back)
+                                   and cocoa_mouse_target(point) == number,
+                                   f"鼠标位置 {point} 的原生窗口路由不正确", timeout=.5)
                     self.assertFalse(pet.mask().isEmpty())
                     mask = QImage(pet.frame.size(), QImage.Format_ARGB32_Premultiplied)
                     mask.setDevicePixelRatio(pet.frame.devicePixelRatio())

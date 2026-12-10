@@ -183,14 +183,16 @@ def native_alpha_region(image, logical_size, bounds, *, hit_test=False):
 
 
 def native_alpha_top(image, bounds):
-    """Find the first clickable row in a one-to-one premultiplied frame."""
-    rect = image.rect().intersected(bounds)
+    """Find the first visible logical row in a premultiplied frame."""
+    ratio = image.devicePixelRatio()
+    scaled = QRectF(bounds.x()*ratio, bounds.y()*ratio, bounds.width()*ratio, bounds.height()*ratio)
+    rect = image.rect().intersected(scaled.toAlignedRect())
     if rect.isEmpty():
         return 0
     stride = image.bytesPerLine()
     start = int(VoidPtr(image.constBits())) + rect.y()*stride + 4*rect.x()
     offset = load_library().model_alpha_top(start, stride, rect.width(), rect.height())
-    return rect.top() + offset if offset >= 0 else 0
+    return math.floor((rect.top() + offset)/ratio) if offset >= 0 else 0
 
 
 def native_alpha_coverage(image):

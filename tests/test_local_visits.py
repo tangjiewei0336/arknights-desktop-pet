@@ -253,6 +253,32 @@ class LocalVisitsTest(unittest.TestCase):
         self.assertTrue(guest.isHidden())
         self.assertNotIn(guest, self.desk.local_guests)
 
+    def test_departing_visitor_can_use_the_menu_and_partner_in_an_action(self):
+        guest = self.pair_on_desktop("Mon3tr")
+        self.desk.end_local_visit(guest)
+        guest.timer.stop()
+        self.assertEqual(guest.mode, "exit")
+
+        class NodMenu(QMenu):
+            def exec(self, pos):
+                return next(a for a in self.actions() if a.text() == "点头" and a.isEnabled())
+
+        with patch("pet.QMenu", NodMenu):
+            guest.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
+        self.assertEqual(guest.mode, "gesture")
+        self.desk.end_gesture(interrupted=False)
+        self.desk.advance_policy()
+        self.assertIsNotNone(guest.exit_direction)
+        guest.start_exit(guest.exit_direction)
+        guest.timer.stop()
+        self.assertIs(self.desk.nearby_contact_partner(self.home), guest)
+        self.assertTrue(self.desk.start_pair_contact(self.home, "hug", guest))
+        self.assertIn(guest, self.desk.pair_contact.pets)
+        self.desk.end_pair_contact(interrupted=False)
+        with patch("pet.QCursor.pos", return_value=QPoint(-10000, -10000)):
+            guest.tick()
+        self.assertEqual(guest.mode, "exit")
+
     def test_adjacent_benches_keep_a_gap_during_resize_and_rise(self):
         """验证相邻板凳在体型变化和起身时保持间隔。"""
         self.desk.set_local_visits(True)
@@ -572,6 +598,7 @@ class LocalVisitsTest(unittest.TestCase):
             self.assertEqual(self.home.mode, "pair")
             for _ in range(112):
                 self.desk.advance_pair_contact(self.home, .025)
+                self.assertIsNotNone(self.home.rig.broom_sprite(1.))
             self.assertEqual(self.home.mode, "walk")
             self.assertIsNone(self.home.broom_mirror)
             self.assertFalse(self.home.windowFlags() & Qt.WindowTransparentForInput)

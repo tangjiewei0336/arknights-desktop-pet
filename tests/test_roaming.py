@@ -237,7 +237,8 @@ class RoamingTest(unittest.TestCase):
         self.finish_walk(self.owner.home)
         self.assertTrue(self.owner.home.isHidden())
         self.assertTrue(self.host.home.isVisible() and visitor.isVisible())
-        self.assertEqual((visitor.rig.name, visitor.size_percent, visitor.owner), ("缪尔赛思", 80, "博士"))
+        self.assertEqual((visitor.rig.name, visitor.size_percent, visitor.owner),
+                         ("缪尔赛思", self.host.home.size_percent, "博士"))
         self.assertFalse(visitor.name_rect.isEmpty())
         settings = self.owner.home.show_settings(network=True)
         settings.name.setText(" 小兔 ")

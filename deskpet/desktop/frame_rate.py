@@ -58,7 +58,7 @@ class FrameClock(QTimer):
             # Qt Quick access stays on this thread after all jobs have joined.
             jobs = [_pose_workers().submit(draw) for draw, _, _ in draws]
             try:
-                move_input_windows([placement for _, _, placement in draws])
+                move_input_windows([placement for _, _, placement in draws if placement is not None])
             finally:
                 for job in jobs:
                     job.result()
@@ -100,11 +100,12 @@ class FrameTimer(QObject):
     def isActive(self):
         return self._clock is not None
 
-    def defer_draw(self, draw, present, position):
+    def defer_draw(self, draw, present, position=None):
         pending = self._clock.pending_draws if self._clock else None
         if pending is None:
             return False
-        pending.append((draw, present, (self.parent(), position)))
+        placement = (self.parent(), position) if position is not None else None
+        pending.append((draw, present, placement))
         return True
 
     def start(self):

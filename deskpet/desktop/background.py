@@ -92,7 +92,7 @@ class BackgroundLayer(QWidget):
         painter = QPainter(frame)
         painter.setCompositionMode(QPainter.CompositionMode_DestinationOut)
         for view in self.foreground_views():
-            if self.geometry().intersects(view.geometry()) and not view.frame.isNull():
+            if not view.frame.isNull() and self.geometry().intersects(view._painted_bounds.translated(view.pos())):
                 painter.drawImage(QPointF(view.pos()-self.pos()), view.frame)
         painter.end()
         return frame

@@ -108,6 +108,19 @@ def set_visible_shape(widget, pixels):
     widget.setMask(pixels if not pixels.isEmpty() else QRegion(-1, -1, 1, 1))
 
 
+def set_cocoa_paint_bounds(widget, bounds):
+    """Keep a stable backing-store mask while AppKit handles pixel-accurate input."""
+    if bounds.isEmpty():
+        set_visible_shape(widget, QRegion())
+        return
+    previous = widget.mask().boundingRect()
+    if (previous.contains(bounds) and previous.width() <= bounds.width()+56
+            and previous.height() <= bounds.height()+56):
+        return
+    padded = bounds.adjusted(-16, -12, 16, 12).intersected(widget.rect())
+    set_visible_shape(widget, QRegion(padded))
+
+
 def pet_window_flags():
     """返回桌宠窗口所用的无边框、置顶及平台兼容标志。"""
     kind = Qt.Tool
@@ -265,7 +278,8 @@ class Amiya(QWidget):
         self.mouse_passthrough = self.settings.value("mousePassthrough", False, type=bool)
         self.flight_passthrough = False
         self.opacity_percent = clamp(self.settings.value("opacityPercent", 100, type=int), 20, 100)
-        self.setWindowFlag(Qt.WindowTransparentForInput, self.mouse_passthrough)
+        if QApplication.platformName() != "cocoa":
+            self.setWindowFlag(Qt.WindowTransparentForInput, self.mouse_passthrough)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, self.mouse_passthrough)
         self.setWindowOpacity(self.opacity_percent/100.)
         self._window_seating_enabled = self.settings.value("windowSeatingEnabled", True, type=bool)
@@ -444,7 +458,7 @@ class Amiya(QWidget):
         elif platform == "windows":
             reveal_windows_overlay(int(self.winId()))
 
-    def set_character_size(self, percent):
+    def set_character_size(self, percent, *, remember=True):
         """应用大、中、小的体型比例，并按当前动作重新固定抓点、座位或脚底。"""
         if percent not in SIZE_OPTIONS.values() or percent == self.size_percent:
             return
@@ -461,6 +475,10 @@ class Amiya(QWidget):
             self.refresh_perch()
             if self.window_seat:
                 self.place_on_window()
+        elif self.mode == "unperch" and self.descent is not None and self.window_seat:
+            self.descent.start_hands *= ratio
+            self.descent.start_hips *= ratio
+            self.descent.advance(self, 0.)
         elif self.mode in ("rest", "rise"):
             self.refit_solo_bench()
             self.place_on_bench(self.rest_area())
@@ -472,10 +490,16 @@ class Amiya(QWidget):
             if self.flip_landing_foot_x is not None:
                 self.flip_landing_foot_x = anchor.x() + (self.flip_landing_foot_x-anchor.x())*ratio
             self.flip_pivot = self.rig.flip_center()
-        elif self.mode != "fall":
+        elif self.mode == "fall" and self.descent is not None:
+            self.descent.release_grip *= ratio
+            target = self.descent.target
+            self.descent.target = QRectF(target.topLeft()*ratio, target.size()*ratio)
+            self.descent.airborne(self, 0.)
+        elif self.mode != "fall" and not self.portal:
             self.root.setY(floor + self.ground_offset())
         self.redraw(refresh_hover_area=True)
-        self.settings.setValue("sizePercent", percent)
+        if remember:
+            self.settings.setValue("sizePercent", percent)
 
     def basis(self):
         """返回当前姿态的镜像及旋转变换，用于绘制和命中坐标转换。"""
@@ -640,6 +664,8 @@ class Amiya(QWidget):
         if self._body_region is not None:
             return self._body_region.contains(point)
         # Qt.ThresholdDither includes alpha values from 128 through 255.
+        if self.frame.size() == self.size()*2:
+            return self.frame.pixel(point*2) >> 24 >= 128
         return self.logical_hit_image().pixel(point) >> 24 >= 128
 
     def viewport_size(self, area):
@@ -727,7 +753,7 @@ class Amiya(QWidget):
             cx = clamp(self.origin.x(), area.left()+width/2, area.right()-width/2)
             if not self.media_hover_bridge.isEmpty():
                 anchor = self.media_hover_bridge.top()
-            elif mesh is not None and self._body_region is None:
+            elif self._body_region is None:
                 anchor = native_alpha_top(self.frame, self._body_bounds)
             else:
                 anchor = self.body_region.boundingRect().top()
@@ -741,7 +767,8 @@ class Amiya(QWidget):
             QRegion(self.name_rect) | QRegion(self.effects.target.toAlignedRect()) | media_region)
         countdown = self.pin_countdown_rect(area)
         if self.owner or self.portal or not countdown.isEmpty():
-            painter = self.overlay_painter()
+            overlaps = self._body_bounds.intersects(self.name_rect.united(countdown))
+            painter = self.overlay_painter() if self.portal or overlaps else QPainter(self.frame)
             self.paint_overlays(painter)
             if not countdown.isEmpty():
                 self.paint_pin_countdown(painter, countdown)
@@ -757,8 +784,11 @@ class Amiya(QWidget):
         # Windows layered windows already pass through zero-alpha pixels.
         # Cocoa and X11 need an explicit shape for native pointer routing.
         if self.native_shape:
-            set_visible_shape(self, visible_region(self.frame, self.size(), self._painted_bounds) | media_region)
-            self.update()
+            if self.cocoa_pointer is not None:
+                set_cocoa_paint_bounds(self, self._painted_bounds.united(media_region.boundingRect()))
+            else:
+                set_visible_shape(self, visible_region(self.frame, self.size(), self._painted_bounds) | media_region)
+            self.update(previous_bounds.united(self._painted_bounds))
         elif self.gpu_display is not None:
             self.gpu_display.update_input(previous_bounds.united(self._painted_bounds), corner, QCursor.pos(),
                                           immediate=refresh_hover_area)
@@ -1274,6 +1304,11 @@ class Amiya(QWidget):
         return (self.portal is not None or self.mode in ("cross", "enter")
                 or (self.mode == "exit" and self.exit_direction is None))
 
+    def visible_departure(self):
+        """判断普通离场的角色本体是否仍有一部分留在屏幕里。"""
+        return (self.exit_direction is not None and self.mode in ("walk", "hover", "exit")
+                and not self.pointer_locked() and not self.isHidden() and not self._body_bounds.isEmpty())
+
     def update_hover(self, cursor, dt, *, tickling=False):
         """根据全局鼠标位置推进停步、举手及离开后的恢复计时。"""
         if self.mouse_passthrough or self.mode not in ("walk", "hover", "exit"):
@@ -1307,7 +1342,8 @@ class Amiya(QWidget):
 
     def contextMenuEvent(self, event):
         """按角色状态构建右键动作及设置菜单，并执行选中的操作。"""
-        if self.passes_mouse_input or self.exit_direction is not None or self.pointer_locked():
+        if (self.passes_mouse_input or self.pointer_locked()
+                or (self.mode == "exit" and not self.visible_departure())):
             return
         pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
         if pair is not None and pair.action == "drag" and pair.hold:
@@ -1330,6 +1366,11 @@ class Amiya(QWidget):
                 menu.deleteLater()
                 return
         self.interactionStarted.emit()
+        if self.mode == "exit":
+            self.mode = "hover"
+            self.rig.walk(False)
+            self.hover_area = self.body_region
+            self.hover_time, self.leave_time = 1.2, 0.
         if self.mode == "dance":
             self.mode = "hover"
             self.dance_blend = 0.
@@ -1483,8 +1524,11 @@ class Amiya(QWidget):
             return
         visible = self.isVisible()
         self.setAttribute(Qt.WA_TransparentForMouseEvents, enabled)
-        self.setWindowFlag(Qt.WindowTransparentForInput, enabled)
         self.setAcceptDrops(not enabled)
+        if self.cocoa_pointer is not None:
+            self.cocoa_pointer.update(self, QCursor.pos())
+            return
+        self.setWindowFlag(Qt.WindowTransparentForInput, enabled)
         if visible:
             self.show()
             if self.window_seat and not self.perch_suspended:
@@ -1706,11 +1750,11 @@ class Amiya(QWidget):
             bench = self.bench
             del bench.occupants[self.facing]
             self.bench = None
-            if self.background_layer is not None:
-                self.background_layer.hide()
             if bench.occupants:
                 # The remaining sitter takes over the bench in the same frame.
                 next(iter(bench.occupants.values())).redraw()
+            if self.background_layer is not None:
+                self.background_layer.hide()
         self.rest_until = None
 
     def seat_margins(self):
@@ -2087,13 +2131,13 @@ class Amiya(QWidget):
         x = start_x + (self.rest_x-start_x-self.facing*hip.x())*blend
         self.root = QPointF(x, grounded+(seated-grounded)*blend)
 
-    def advance_rest(self, dt, area):
+    def advance_rest(self, dt, area, *, redraw=True):
         """推进坐下和起身的过渡，在恢复站立时释放座位。"""
         delta = dt/.26
         self.rest_progress = clamp(self.rest_progress + (delta if self.mode == "rest" else -delta), 0., 1.)
         self.hands = max(0., self.hands-delta)
         face = self.face_override if self.face_override is not None else (4 if self.rig.name == "阿米娅" else 0)
-        self.rig.step(dt, self.side, 0., 0., face=face, hands=smooth(self.hands))
+        self.rig.step(dt, self.side, 0., 0., face=face, hands=smooth(self.hands), redraw=redraw)
         self.place_on_bench(area)
         if self.mode == "rise" and self.rest_progress == 0.:
             self.leave_bench()
@@ -2102,6 +2146,8 @@ class Amiya(QWidget):
             self.join_after = now+30
             self.next_rest = now+random.uniform(120, 240)
             if self.exit_direction is not None:
+                if not redraw:
+                    self.rig.draw()
                 self.start_exit(self.exit_direction)
 
     def start_flip(self):
@@ -2590,6 +2636,13 @@ class Amiya(QWidget):
         if self.mode == "gesture":
             self.desktop.advance_gesture(self, dt)
             return
+        gesture = self.desktop.gesture_action if self.desktop else None
+        if gesture is not None and gesture.target is self and self.visible_departure():
+            self.mode = "hover"
+            self.rig.walk(False)
+            self.rig.step(dt, self.side, 0., 0., face=self.face_override or 0, walk_broom=True)
+            self.redraw()
+            return
         if self.portal:
             self.advance_portal(dt)
             return
@@ -2615,8 +2668,10 @@ class Amiya(QWidget):
         if self.mode == "rest" and self.rest_until is not None and now >= self.rest_until:
             self.start_rise()
         if self.mode in ("rest", "rise"):
-            self.advance_rest(dt, self.rest_area())
-            self.redraw()
+            self.advance_rest(dt, self.rest_area(), redraw=False)
+            if not self.timer.defer_draw(self.rig.draw, self.redraw):
+                self.rig.draw()
+                self.redraw()
             return
         cursor = QPointF(QCursor.pos())
         if self.mode == "held":
@@ -2678,8 +2733,7 @@ class Amiya(QWidget):
         self.hands = clamp(self.hands + (speed if greeting else -speed), 0., 1.)
         reach = self.hands*self.hands*(3. - 2.*self.hands)
         pose = self.release_pose(dt)
-        batch_draw = (self.mode == "walk" and self.gpu_display is not None and self.gpu_display.shared
-                      and self.rig.paints_mesh() and not holding_local_file)
+        batch_draw = self.mode == "walk"
         blink = blink_phase(self.land_time) if self.mode == "land" and self.face_override is None else None
         self.rig.step(dt, self.side, self.weight, self.angle*self.facing,
                       self.air, self.leg_lag, impact, face, flip=pose,
@@ -2736,10 +2790,13 @@ class Amiya(QWidget):
             self.descent = None
         if batch_draw:
             if self.mode == "walk":
-                width, height = self.viewport_size(area)
-                if width == self.width() and height == self.height():
-                    if self.timer.defer_draw(self.rig.draw, self.redraw, self.frame_corner(area, width, height)):
-                        return
+                position = None
+                if self.gpu_display is not None and self.gpu_display.shared and self.rig.paints_mesh():
+                    width, height = self.viewport_size(area)
+                    if (width, height) == (self.width(), self.height()):
+                        position = self.frame_corner(area, width, height)
+                if self.timer.defer_draw(self.rig.draw, self.redraw, position):
+                    return
             self.rig.draw()
         self.redraw()
 

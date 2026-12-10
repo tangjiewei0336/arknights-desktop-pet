@@ -125,6 +125,7 @@ def _step_pickup(courier, pet, packet, dt, floor):
     if lift == 1.:
         packet.picked_up = True
         courier.clear_fallen_packet(pet)
+        pet.rig.walk(packet.clipboard or not pet.local_guest)
         if packet.clipboard:
             pet.rig.step(0., pet.side, 0., 0., face=face, redraw=False)
     pet.rig.draw()

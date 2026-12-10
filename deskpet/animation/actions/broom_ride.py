@@ -85,7 +85,7 @@ class BroomRide(PairAction):
                 x = self.start[i]+(target-self.start[i])*phase
                 moving = abs(x-pet.root.x()) > .03
                 pet.facing = (1 if x > pet.root.x() else -1) if moving else self.direction
-                step_grounded(pet, x, dt, moving, self.floor)
+                step_grounded(pet, x, dt, moving, self.floor, walk_broom=pet is self.pilot)
                 pet.redraw()
             return True
         if self.follow_cursor:
@@ -145,7 +145,7 @@ class BroomRide(PairAction):
             pet.facing = self.direction
             pet.angle = self.bank
             pet.broom_mirror = mirror
-        pilot.rig.set_broom(weight, self.extension*weight)
+        pilot.rig.set_broom(1., self.extension*weight)
         pilot.rig.walk(weight > .02)
         pilot.rig.step(dt, 0, 0., 0., face=pilot.face_override if pilot.face_override is not None else 1,
                        redraw=False)
@@ -159,7 +159,7 @@ class BroomRide(PairAction):
         offset = basis.map(QPointF(.5*self.spacing, 0.))
         pilot.root = self.position+offset+QPointF(0., pilot.rig.support()[2])
         if rider is not None:
-            if weight > .05:
+            if weight > .48:
                 rider.rig.sit()
             else:
                 rider.rig.walk(False)
@@ -174,8 +174,11 @@ class BroomRide(PairAction):
             pet.redraw()
 
     def release(self, interruptor=None, *, interrupted=False):
-        self.pilot.rig.set_broom(0.)
-        self.pilot.rig.draw()
+        if interrupted:
+            self.pilot.rig.set_broom(0.)
+            self.pilot.rig.draw()
+        else:
+            self.pilot.rig.walk_broom_mix = 1.
         for pet in self.pets:
             pet.broom_mirror = None
             if pet is not interruptor and interrupted and pet.root.y() < self.floor-.15*pet.rig.standing_height:

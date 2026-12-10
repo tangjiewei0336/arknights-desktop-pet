@@ -29,7 +29,8 @@ class GestureAction(PolicyAction):
     @classmethod
     def can_start(cls, actor, target=None) -> bool:
         """判断发起者和可选目标是否满足手势的启动条件。"""
-        return actor.mode in ("walk", "hover") and _can_animate(actor) and _target_available(actor, target)
+        standing = actor.mode in ("walk", "hover") or (actor.mode == "exit" and actor.visible_departure())
+        return standing and _can_animate(actor) and _target_available(actor, target)
 
     def __init__(self, actor, *, duration: float, intensity: float, target=None):
         """记录手势参数和进入手势前的角色状态。
@@ -101,7 +102,7 @@ class GestureAction(PolicyAction):
                 self._step_base(0.)
                 self.rig.draw()
         pet.mode = self.mode
-        walking = self.mode == "walk" and not (pet.local_guest and pet.rig.carrying)
+        walking = self.mode in ("walk", "exit") and not (pet.local_guest and pet.rig.carrying)
         pet.rig.walk(walking)
         if walking and pet.rig is self.rig:
             pet.rig.set_walk_phase(self.walk_phase)
