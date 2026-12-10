@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtWidgets import QApplication, QDialog
 
-from deskpet.desktop.role_picker import PACK_ACTION, PackError, RolePicker
+from deskpet.desktop.role_picker import CARD, PACK_ACTION, PackError, RolePicker
 
 
 class RolePickerPacksTest(unittest.TestCase):
@@ -38,6 +38,14 @@ class RolePickerPacksTest(unittest.TestCase):
             self.app.processEvents()
             sleep(.01)
         self.assertTrue(condition())
+
+    def test_role_grid_displays_six_columns_and_five_rows(self):
+        self.app.processEvents()
+        roles = self.picker.roles
+        origin = roles.visualItemRect(roles.item(0)).top()
+        self.assertEqual(roles.visualItemRect(roles.item(5)).top(), origin)
+        self.assertEqual(roles.visualItemRect(roles.item(6)).top(), origin + CARD.height())
+        self.assertEqual(roles.visualItemRect(roles.item(29)).top(), origin + 4 * CARD.height())
 
     def test_uninstalled_role_switches_only_after_background_download(self):
         release = Event()

@@ -194,7 +194,7 @@ class RolePicker(QDialog):
         self.refresh_packs()
         self.roles.setFocus()
 
-        columns = min(5, max(1, (screen_area.width() - 60) // CARD.width()))
+        columns = min(6, max(1, (screen_area.width() - 60) // CARD.width()))
         rows = (len(ROSTER) + columns - 1) // columns
         self.resize(columns * CARD.width() + 40,
                     min(rows * CARD.height() + 98, screen_area.height() - 70))
