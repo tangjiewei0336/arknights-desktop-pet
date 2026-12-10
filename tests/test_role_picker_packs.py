@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, sleep
 import unittest
@@ -9,7 +10,6 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QDialog
 
 from deskpet.desktop.role_picker import PACK_ACTION, PackError, RolePicker
@@ -25,7 +25,8 @@ class RolePickerPacksTest(unittest.TestCase):
         self.copied = {}
         self.enterContext(patch("deskpet.desktop.role_picker.role_available", side_effect=self.installed.__contains__))
         self.enterContext(patch("deskpet.desktop.role_picker.copied_archive", side_effect=self.copied.get))
-        self.enterContext(patch("deskpet.desktop.role_picker.portrait", side_effect=lambda _role: QPixmap()))
+        absent = Path(self.enterContext(TemporaryDirectory())) / "portrait.png"
+        self.enterContext(patch("deskpet.animation.role_assets.asset_path", return_value=absent))
         self.picker = RolePicker("阿米娅", QRect(0, 0, 1024, 680))
         self.addCleanup(self.picker.close)
         self.picker.show()
@@ -48,7 +49,9 @@ class RolePickerPacksTest(unittest.TestCase):
             if release.wait(2) and not cancelled():
                 self.installed.add(role)
 
-        self.assertTrue(self.item.data(Qt.DecorationRole).isNull())
+        preview = self.item.data(Qt.DecorationRole)
+        self.assertFalse(preview.isNull())
+        self.assertEqual(preview.width(), 64)
         self.assertEqual(self.item.data(PACK_ACTION), "下载资源")
         with patch("deskpet.desktop.role_picker.download_role_pack", side_effect=install):
             self.picker.choose(self.item)

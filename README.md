@@ -28,9 +28,11 @@ QQ群：978533157
 在下载目录执行以下命令，将示例版本号换成你下载的版本。解压后也可以在文件管理器里打开 `ArknightsDesktopPet` 目录，双击同名程序。程序自带 Python、Qt 和角色资源，移动时请保留整个目录。
 
 ```sh
-tar -xzf "Arknights-Desktop-Pet-2.5.0-Linux-$(uname -m).tar.gz"
+tar -xzf "Arknights-Desktop-Pet-2.5.1-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet
 ```
+
+若要在 Linux 应用菜单中显示桌宠和阿米娅图标，移动到长期使用的位置后，运行 `./ArknightsDesktopPet/ArknightsDesktopPet --install-launcher`。之后移动安装目录时，从新位置再运行一次。
 
 桌宠通过 X11 定位在桌面下沿。在 Wayland 会话中，只要桌面提供 XWayland，程序就会自动使用它。纯 Wayland 会话需要启用 XWayland，或在登录界面选择 X11 会话。[Qt 的窗口定位说明](https://doc.qt.io/qt-6/application-windows.html)
 
@@ -56,7 +58,7 @@ tar -xzf "Arknights-Desktop-Pet-2.5.0-Linux-$(uname -m).tar.gz"
 
 在「设置 → 常规」中点击「切换干员」右侧的名字，在头像列表中选择角色。头像下方是名字，当前角色会显示勾选标记。「人物大小」保留干员之间的原始身高差。大档为素材原尺寸的 50%，中、小档分别是大档的 80% 和 60%。「表情」可随互动变化，也可手动选自然、微笑、紧张、闭眼、专注或惊讶。干员和大小会在重启后保留。
 
-采用按需资源的安装包预装阿米娅和新约能天使。其他角色可在「切换干员」中点击「下载资源」。手动安装时，点击同一窗口的「打开资源文件夹」，将预先打好的角色 ZIP 按原文件名复制进去，再点击「刷新资源」并选择标有「导入资源」的角色。已安装的角色可以离线使用。
+采用按需资源的安装包预装阿米娅和新约能天使。其他角色下载前也有头像预览，可在「切换干员」中点击「下载资源」。手动安装时，从发布页下载并解压角色资源合集，点击「打开资源文件夹」，将内层角色 ZIP 按原文件名复制进去，再点击「刷新资源」并选择标有「导入资源」的角色。已安装的角色可以离线使用。[最新发布页](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest)
 
 「设置 → 常规 → 最高渲染帧率」提供 30、45、60、90、120 FPS 五档，默认 60。同一行每秒更新本机角色的实际绘制帧率。修改上限后本机桌宠和访客立即一起生效，重启后保留。实际帧率受设备性能和同屏人数影响。多人同屏时可以调到 45 或 30 FPS 来降低负载，走路速度不变。
 
@@ -184,6 +186,8 @@ Qt 6 提供透明置顶窗口、鼠标事件与桌面坐标。画布按所在屏
 ### 构建发布包
 
 Windows、macOS 和 Linux 的安装包只内置阿米娅、新约能天使和共享资源。发行时，在仓库根目录运行 `python packaging/build-role-packs.py`，为名单中的每个角色生成独立的 ZIP。产物默认位于 `build/role-packs/v1/`。将这些 ZIP 保留原名上传到 GitHub 仓库 `main` 分支的 `role-packs/v1/`，程序会优先下载整包。整包尚未发布时，程序会从仓库固定版本下载该角色的素材并在本地组装资源包。也可以把打好的 ZIP 单独分发给用户手动复制。
+
+新增角色或修改头像后，运行 `python packaging/build-portrait-previews.py` 更新安装包内的离线头像。
 
 #### macOS
 

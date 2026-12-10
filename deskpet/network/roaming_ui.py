@@ -8,7 +8,7 @@ from PySide6.QtCore import QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QAction, QCursor, QIcon
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QToolTip
 
-from deskpet import ROOT
+from deskpet import APP_ICON
 from deskpet.animation.actions import ACTION_HANDLERS
 from deskpet.animation.actions.broom_ride import ANGELINA, BroomRide
 from deskpet.animation.duet import Duet
@@ -101,7 +101,8 @@ class RoamingDesktop:
         self.courier_wait.setInterval(6000)
         self.courier_wait.timeout.connect(self.net.recall)
         home.walkedOut.connect(self.courier_exited)
-        icon = QIcon(str(ROOT / "packaging" / "Amiya.ico"))
+        icon = QIcon(str(APP_ICON))
+        QApplication.setWindowIcon(icon)
         self.tray = QSystemTrayIcon(icon, home)
         self.tray_menu = QMenu()
         self.tray_recall = self.add_recall_action(self.tray_menu)

@@ -21,7 +21,9 @@ from deskpet.desktop.single_instance import acquire_instance
 
 
 BUILTIN_ROLES = ("阿米娅", "新约能天使")
-SHARED_FILES = ("rest_bench.png", "hang/frames.json")
+PORTRAIT_PREVIEWS = "portrait-previews"
+SHARED_FILES = ("rest_bench.png", "hang/frames.json",
+                *(f"{PORTRAIT_PREVIEWS}/{profile.asset}.svg" for profile in ROSTER.values()))
 ASSET_ROOT = ROOT / "assets"
 PACK_FORMAT = 1
 PACK_REPOSITORY_PATH = f"role-packs/v{PACK_FORMAT}"

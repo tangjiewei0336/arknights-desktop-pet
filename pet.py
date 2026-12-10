@@ -7,9 +7,10 @@ import sys
 import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, QStandardPaths, Qt, Signal
-from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QRegion, QTransform
+from PySide6.QtGui import QBitmap, QColor, QCursor, QImage, QPainter, QPixmap, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTip, QWidget
 
+from deskpet import APP_ICON
 from deskpet.animation.operator_effects import OperatorEffects, TALULAH
 from deskpet.animation.actions.tickle import tickle_pose
 from deskpet.animation.actions.use_item import UseItem
@@ -29,6 +30,7 @@ from deskpet.animation.music import EIGHT_BEAT_MOVES, FOOTWORK_MOVES, MusicInput
 from deskpet.animation.rig import (
     CHEST, DANCE_AUTO_FACE, DENSITY, HAND, LEG, ROOT, Rig, native_alpha_coverage, native_alpha_region, native_alpha_top,
 )
+from deskpet.animation.portraits import portrait_preview
 from deskpet.animation.recovery import CHEST_RECOVERY, LEG_RECOVERY, recovery_pose
 from deskpet.animation.role_assets import BUILTIN_ROLES, installed_roles, role_asset_root, role_available
 from deskpet.animation.roster import ROSTER
@@ -2773,11 +2775,22 @@ if __name__ == "__main__":
                        "请启用 XWayland 后重启桌宠，或登录 X11 桌面。"
                        "如果已启用 XWayland 并手动选择了 Qt 平台，请使用 QT_QPA_PLATFORM=xcb。")
     if sys.platform.startswith("linux"):
+        from deskpet.desktop.autostart import APP_ID, install_menu_launcher
+
+        if sys.argv[1:] == ["--install-launcher"]:
+            try:
+                launcher = install_menu_launcher(APP_ICON)
+            except OSError as error:
+                sys.exit(f"无法创建应用菜单入口：{error}")
+            print(launcher)
+            sys.exit(0)
         configure_linux_display(os.environ, "--check-assets" in sys.argv)
         # Some minimal installations do not even ship Qt's Wayland plugin.
         if os.environ.get("QT_QPA_PLATFORM") == "wayland" and "--check-assets" not in sys.argv:
             print(wayland_message, file=sys.stderr, flush=True)
     app = QApplication(sys.argv)
+    if sys.platform.startswith("linux"):
+        app.setDesktopFileName(APP_ID)
     if sys.argv[1:] == ["--check-linux-desktop"]:
         from deskpet.desktop.linux_desktop_check import check_desktop
         sys.exit(check_desktop(app, Amiya))
@@ -2787,6 +2800,12 @@ if __name__ == "__main__":
         sys.exit(1)
     if sys.argv[1:] == ["--check-assets"]:
         bench_image()
+        if QPixmap(str(APP_ICON)).isNull():
+            raise RuntimeError("无法读取桌宠应用图标")
+        for role in ROSTER:
+            preview = portrait_preview(role).toImage().convertToFormat(QImage.Format_RGBA8888)
+            if preview.isNull() or not any(preview.constBits()[3::4]):
+                raise RuntimeError(f"缺少可绘制的离线角色头像：{role}")
         if sys.platform == "win32":
             from deskpet.desktop.mesh_display import shader
             shader("vert")
