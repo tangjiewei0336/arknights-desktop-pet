@@ -15,6 +15,7 @@ from deskpet.animation.role_assets import role_asset_root
 from deskpet.animation.roster import ROSTER
 
 DENSITY = 2
+DESKTOP_BASE_SCALE = .5
 FRAME_RADIUS = 416
 FRAME_HEADROOM = 576
 # Procedural dance distances are calibrated on an approximately 452-unit rig.
@@ -203,7 +204,7 @@ class Rig:
     def __init__(self, name="阿米娅", factor=1.):
         """按 ROSTER 中的名称 name 加载骨架和贴图。
 
-        factor 为每个 Spine 单位对应的逻辑像素数，大档为 1.0。
+        factor 为相对桌面大档的倍率，大档显示为 Spine 原始尺寸的 50%。
         """
         self.name = name
         profile = ROSTER[name]
@@ -294,16 +295,17 @@ class Rig:
 
     def set_scale(self, factor):
         """按标准体型倍率 factor 更新高度、坐姿范围和走路速度。"""
-        self.scale = DENSITY * factor
-        self.standing_height = self.standing_reach * self.scale / DENSITY
+        model_scale = DESKTOP_BASE_SCALE * factor
+        self.scale = DENSITY * model_scale
+        self.standing_height = self.standing_reach * model_scale
         if self.turn_view:
             self.turn_view.height = None
-        self.seated_height = self.seated_reach * self.scale / DENSITY
-        self.seat_bounds = tuple(v * self.scale / DENSITY for v in self.seat_extents)
-        self.walk_speed = self.api.model_walk_speed(self.handle) * self.scale / DENSITY
-        radius = math.ceil(FRAME_RADIUS * factor) * DENSITY
+        self.seated_height = self.seated_reach * model_scale
+        self.seat_bounds = tuple(v * model_scale for v in self.seat_extents)
+        self.walk_speed = self.api.model_walk_speed(self.handle) * model_scale
+        radius = math.ceil(FRAME_RADIUS * model_scale) * DENSITY
         self.size = 2 * radius
-        self.base = QPointF(radius, math.ceil(FRAME_HEADROOM * factor) * DENSITY)
+        self.base = QPointF(radius, math.ceil(FRAME_HEADROOM * model_scale) * DENSITY)
         self.set_render_density(self.device_ratio)
 
     def step(self, dt, side, weight, tilt, air=0., lag=0., impact=0., face=0, flip=None, hands=0., grip=HAND, dance=None, tracks=None, turn=None, quiet=0., footwork=(0., 0.), soft=(0., 0.), stage=(0., 0., 0., 0., 0.), seat_swing=0., rear_pose=None, *, walk_broom=False, redraw=True):

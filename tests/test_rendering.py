@@ -24,21 +24,21 @@ class RenderingTest(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_desktop_sizes_keep_the_original_character_proportions(self):
-        """验证大档直接使用原始骨骼单位，三档按相同倍率改变身高和步幅。"""
+        """验证统一的桌面倍率保留素材身高差，三档同步缩放坐姿和步幅。"""
         standing = {}
         for name in ("水灯心", "星极", "阿米娅", "赫拉格", "大肥鱼"):
             rig = Rig(name)
             self.addCleanup(rig.close)
             standing[name] = rig.standing_height
             speed = rig.walk_speed
-            for factor in (1., .8, .6):
+            for factor, model_scale in ((1., .5), (.8, .4), (.6, .3)):
                 with self.subTest(name=name, factor=factor):
                     rig.set_scale(factor)
-                    self.assertAlmostEqual(rig.scale / DENSITY, factor)
-                    self.assertAlmostEqual(rig.standing_height, rig.standing_reach*factor)
-                    self.assertAlmostEqual(rig.seated_height, rig.seated_reach*factor)
+                    self.assertAlmostEqual(rig.scale / DENSITY, model_scale)
+                    self.assertAlmostEqual(rig.standing_height, rig.standing_reach*model_scale)
+                    self.assertAlmostEqual(rig.seated_height, rig.seated_reach*model_scale)
                     self.assertAlmostEqual(rig.walk_speed, speed*factor)
-        self.assertGreater(standing["赫拉格"] - standing["水灯心"], 60.)
+        self.assertGreater(standing["赫拉格"] - standing["水灯心"], 30.)
 
     def test_tall_operator_keeps_its_full_outline_at_the_screen_edge(self):
         """验证大档窗体和跨屏窗体都给高个干员留出足够空间。"""
@@ -50,7 +50,8 @@ class RenderingTest(unittest.TestCase):
         pet.root.setX(area.center().x())
         pet.redraw()
         outline = pet.body_region.boundingRect()
-        self.assertGreater(outline.height(), 420)
+        self.assertGreater(outline.height(), 210)
+        self.assertLess(outline.height(), 240)
         self.assertGreater(outline.top(), 0)
 
         pet.start_exit(1)

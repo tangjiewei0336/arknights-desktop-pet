@@ -323,6 +323,7 @@ class Amiya(QWidget):
         face = self.settings.value("faceOverride", -1, type=int) if not owner else -1
         self.face_override = face if face in (0, 1, 2, 3, 8, 9) else None
         self.angle = self.spin = self.weight = self.grip_speed = 0.
+        self.broom_mirror = None
         self.velocity = QPointF()
         self.last_cursor = self.grip_offset = QPointF()
         self.grab_start = None
@@ -452,7 +453,7 @@ class Amiya(QWidget):
             transform.translate(-self.flip_pivot.x(), -self.flip_pivot.y())
             return transform
         transform.rotate(math.degrees(self.angle))
-        transform.scale(self.facing, 1)
+        transform.scale(self.facing if self.broom_mirror is None else self.broom_mirror, 1)
         return transform
 
     def held_offset(self):
@@ -921,6 +922,11 @@ class Amiya(QWidget):
         """按点击目标处理持物、特效、坐姿起身或抓取角色。"""
         if self.mouse_passthrough or event.button() != Qt.LeftButton or self.pointer_locked():
             return
+        pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
+        if pair is not None and pair.action == "broom_ride" and pair.follow_cursor:
+            pair.request_landing()
+            event.accept()
+            return
         if self.rig.carrying and self.desktop:
             if self.over_packet(event.position()):
                 self.file_press = event.globalPosition()
@@ -1135,6 +1141,14 @@ class Amiya(QWidget):
         if self.mouse_passthrough or self.exit_direction is not None or self.pointer_locked():
             return
         pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
+        if pair is not None and pair.action == "broom_ride" and pair.follow_cursor:
+            menu = QMenu(self)
+            land = menu.addAction("降落")
+            land.setEnabled(pair.landing_from is None)
+            if menu.exec(event.globalPos()) == land and self.desktop.pair_contact is pair:
+                pair.request_landing()
+            menu.deleteLater()
+            return
         if pair is not None and pair.action == "drag" and pair.hold:
             menu = QMenu(self)
             release = menu.addAction("结束拖行")
@@ -1161,6 +1175,8 @@ class Amiya(QWidget):
         partner = self.desktop.nearby_contact_partner(self) if self.desktop else None
         gestures = [(label, command) for label, command in (("点头", "nod"), ("单手招呼", "wave"))
                     if self.desktop and self.desktop.gesture_available(self, command)]
+        from deskpet.animation.actions.broom_ride import ANGELINA
+        can_fly_solo = self.desktop and self.rig.name == ANGELINA and self.desktop.contact_available(self)
         self._menu_open = True
         menu = QMenu(self)
         menu.addAction("单人操作").setEnabled(False)
@@ -1169,6 +1185,9 @@ class Amiya(QWidget):
         for action in (rest, flip):
             action.setEnabled(self.mode in ("walk", "hover"))
         policy_actions = {}
+        broom_actions = {}
+        if can_fly_solo:
+            broom_actions[menu.addAction("骑魔法扫帚")] = None
         if self.desktop:
             for label, command in gestures:
                 policy = {"op": command}
@@ -1188,9 +1207,8 @@ class Amiya(QWidget):
                 if command == "drag":
                     policy["hold"] = False
                 policy_actions[menu.addAction(label)] = policy
-            from deskpet.animation.actions.broom_ride import ANGELINA
             if ANGELINA in (self.rig.name, partner.rig.name):
-                policy_actions[menu.addAction("一起坐安洁莉娜的魔法扫帚")] = {"op": "broom_ride", "target": "partner"}
+                broom_actions[menu.addAction("一起坐安洁莉娜的魔法扫帚")] = partner
         load_policy_action = None
         menu.addSeparator()
         if self.desktop:
@@ -1210,6 +1228,9 @@ class Amiya(QWidget):
             self.start_rest()
         elif selected == flip:
             self.start_flip()
+        elif selected in broom_actions:
+            if not self.desktop.start_broom_flight(self, broom_actions[selected]):
+                QToolTip.showText(event.globalPos(), "当前站位或状态无法起飞", self)
         elif selected in policy_actions:
             if not self.desktop.run_policy(policy_actions[selected], self, partner):
                 QToolTip.showText(event.globalPos(), "当前站位或状态无法执行这个动作", self)

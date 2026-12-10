@@ -38,11 +38,11 @@ class PairAction(PolicyAction):
     def __init__(self, actor, passenger):
         """记录发起者 actor、参与者 passenger 和两人所在屏幕的几何信息。"""
         self.actor, self.passenger = actor, passenger
-        self.pets = (actor, passenger)
+        self.pets = (actor,) if passenger is None else (actor, passenger)
         self.screen = actor.display
         self.area = self.screen.availableGeometry()
-        self.sizes = (actor.size_percent, passenger.size_percent)
-        self.toward = 1 if passenger.root.x() >= actor.root.x() else -1
+        self.sizes = tuple(pet.size_percent for pet in self.pets)
+        self.toward = actor.facing if passenger is None else (1 if passenger.root.x() >= actor.root.x() else -1)
         self.floor = self.area.bottom()-6
 
     def still_available(self):

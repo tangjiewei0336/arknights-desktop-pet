@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QPu
 
 from deskpet import ROOT
 from deskpet.animation.actions import ACTION_HANDLERS
+from deskpet.animation.actions.broom_ride import ANGELINA, BroomRide
 from deskpet.animation.duet import Duet
 from deskpet.animation.policy import ActionReceipt, GESTURES, MAX_POLICY_BYTES, PAIR_ACTIONS, PolicyRunner, validate_policy
 from deskpet.animation.policy_source import load_policy_source
@@ -321,6 +322,21 @@ class RoamingDesktop:
         self._begin_pair_contact(pair)
         return True
 
+    def start_broom_flight(self, actor, passenger=None):
+        """Start a mouse-controlled broom flight from either context menu."""
+        if self.pair_contact is not None or not self.contact_available(actor):
+            return False
+        if passenger is None:
+            if actor.rig.name != ANGELINA:
+                return False
+        elif self.nearby_contact_partner(actor, passenger) is None:
+            return False
+        flight = BroomRide(actor, passenger, follow_cursor=True)
+        if not flight.can_start:
+            return False
+        self._begin_pair_contact(flight)
+        return True
+
     def _prepare_pair_contact(self, actor, action, passenger):
         """验证互动对象与动作空间，返回可启动的双人动作实例。"""
         passenger = self.nearby_contact_partner(actor, passenger)
@@ -330,8 +346,8 @@ class RoamingDesktop:
         return pair if pair.can_start else None
 
     def _begin_pair_contact(self, pair):
-        """解除两名角色的其他交互，启动双人动作并返回回执。"""
-        for pet in (pair.actor, pair.passenger):
+        """解除参与者的其他交互，启动动作并返回回执。"""
+        for pet in pair.pets:
             self.drop_duet(pet)
             pet.cancel_pointer_interaction()
             pet.mode = "pair"
@@ -343,7 +359,7 @@ class RoamingDesktop:
     def end_pair_contact(self, pet=None, *, interrupted=True, preserve_pose=False):
         """结束当前接触动作，并按中断方式释放双方姿态和执行回执。"""
         pair = self.pair_contact
-        if pair and (pet is None or pet in (pair.actor, pair.passenger)):
+        if pair and (pet is None or pet in pair.pets):
             self.pair_contact = None
             pair.release(pet if preserve_pose else None, interrupted=interrupted)
             self.finish_policy_action(pair, interrupted)

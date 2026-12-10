@@ -532,6 +532,86 @@ class LocalVisitsTest(unittest.TestCase):
                 self.assertEqual(self.desk.policy_status, "completed")
                 self.assertEqual((actor.mode, guest.mode), ("walk", "walk"))
 
+    def test_angelina_can_pilot_the_broom_alone_and_click_to_land(self):
+        self.home.switch_role("予愿安洁莉娜")
+        area = self.home.display.availableGeometry()
+        cursor = QPoint(area.center().x()+130, area.top()+150)
+
+        class BroomMenu(QMenu):
+            def exec(self, pos):
+                return next(action for action in self.actions() if action.text() == "骑魔法扫帚")
+
+        with (patch("pet.QMenu", BroomMenu),
+              patch("deskpet.animation.actions.broom_ride.left_button_pressed", return_value=False),
+              patch("deskpet.animation.actions.broom_ride.QCursor.pos", return_value=cursor)):
+            self.home.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
+            flight = self.desk.pair_contact
+            self.assertTrue(flight.follow_cursor)
+            self.assertEqual(flight.pets, (self.home,))
+            for _ in range(65):
+                self.desk.advance_pair_contact(self.home, .025)
+            self.assertLess(self.home.root.y(), flight.floor-60.)
+            point = QPointF(self.home.body_region.boundingRect().center())
+            event = QMouseEvent(QMouseEvent.MouseButtonPress, point, QPointF(self.home.mapToGlobal(point.toPoint())),
+                                Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+            self.home.mousePressEvent(event)
+            self.assertIsNotNone(flight.landing_from)
+            self.assertEqual(self.home.mode, "pair")
+            for _ in range(112):
+                self.desk.advance_pair_contact(self.home, .025)
+            self.assertEqual(self.home.mode, "walk")
+            self.assertIsNone(self.home.broom_mirror)
+
+    def test_broom_crew_turns_as_one_and_lands_from_an_outside_click(self):
+        actor, angelina = self.home, self.pair_on_desktop("予愿安洁莉娜")
+        area = actor.display.availableGeometry()
+        with (patch("deskpet.animation.actions.broom_ride.left_button_pressed", return_value=True) as pressed,
+              patch("deskpet.animation.actions.broom_ride.QCursor.pos", return_value=QPoint(area.right(), 160)) as cursor):
+            self.assertTrue(self.desk.start_broom_flight(actor, angelina))
+            flight = self.desk.pair_contact
+            for _ in range(88):
+                self.desk.advance_pair_contact(actor, .025)
+            self.assertIsNone(flight.landing_from)  # The click that opened the menu is still held.
+            self.assertGreater(angelina.broom_mirror, .98)
+            right = flight.position.x()
+
+            pressed.return_value = False
+            cursor.return_value = QPoint(area.left(), 200)
+            mirrors = []
+            separations = []
+            for _ in range(20):
+                self.desk.advance_pair_contact(actor, .025)
+                self.assertEqual(actor.basis(), angelina.basis())
+                inverse, invertible = angelina.basis().inverted()
+                self.assertTrue(invertible)
+                offset = inverse.map(world_anchor(actor, "hip")-world_anchor(angelina, "hip"))
+                self.assertAlmostEqual(offset.x(), -flight.spacing, delta=.01)
+                self.assertLessEqual(offset.y(), .08*angelina.rig.standing_height+.01)
+                mirrors.append(angelina.broom_mirror)
+                separations.append(angelina.root.x()-actor.root.x())
+            self.assertLess(flight.position.x(), right-60.)
+            self.assertTrue(any(abs(mirror) < .4 for mirror in mirrors))
+            self.assertLess(mirrors[-1], -.98)
+            self.assertGreater(separations[0], 0.)
+            self.assertLess(separations[-1], 0.)
+
+            pressed.return_value = True
+            self.desk.advance_pair_contact(actor, .025)
+            landing = QPointF(flight.landing_from)
+            cursor.return_value = QPoint(area.right(), area.top())
+            for _ in range(20):
+                self.desk.advance_pair_contact(actor, .025)
+            self.assertEqual(flight.position.x(), landing.x())
+            self.assertGreater(flight.position.y(), landing.y())
+            self.assertLess(flight.position.y(), flight.floor-10.)
+            for _ in range(112):
+                self.desk.advance_pair_contact(actor, .025)
+            self.assertIsNone(self.desk.pair_contact)
+            for pet in (actor, angelina):
+                self.assertEqual(pet.mode, "walk")
+                self.assertIsNone(pet.broom_mirror)
+                self.assertAlmostEqual(pet.root.y(), flight.floor+pet.rig.support()[2], delta=.2)
+
     def test_mon3tr_drags_face_up_by_one_ankle_on_both_sides(self):
         """验证 Mon3tr 在两种朝向下都能被拖住一只脚踝，且脸朝上。"""
         actor, guest = self.home, self.pair_on_desktop("Mon3tr")
