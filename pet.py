@@ -19,6 +19,7 @@ from deskpet.animation.policy import TICKLE_DURATION
 from deskpet.desktop.background import BackgroundLayer
 from deskpet.desktop.displays import display_neighbor
 from deskpet.desktop.frame_rate import FrameTimer
+from deskpet.desktop.macos_pointer import cocoa_pointer_router
 from deskpet.network.file_portal import FilePortal
 from deskpet.network.file_hand import draw_packet, packet_rect
 from deskpet.desktop.media_controls import MEDIA_BUTTON_SIZE, MEDIA_LABELS, MediaButton, send_media
@@ -360,6 +361,7 @@ class Amiya(QWidget):
         self.background_layer = None
         self.background_bounds = QRect()
         self.gpu_display = PetFrameDisplay.create(self, self.opacity_percent/100.)
+        self.cocoa_pointer = cocoa_pointer_router() if QApplication.platformName() == "cocoa" else None
         if self.gpu_display is not None:
             self.gpu_display.framePresented.connect(self.record_rendered_frame)
         self.redraw()
@@ -762,6 +764,8 @@ class Amiya(QWidget):
             self.update(previous_bounds.united(self._painted_bounds))
         clip = self.portal.clip(self) if self.portal else self.rect()
         self.redraw_background(self, self.origin, self.basis(), clip)
+        if self.cocoa_pointer is not None:
+            self.cocoa_pointer.update(self, QCursor.pos())
 
     def redraw_background(self, view, origin, basis, clip):
         """Keep scenery out of the sprite used for pointer hits and overlay masking."""
@@ -1465,6 +1469,11 @@ class Amiya(QWidget):
     def passes_mouse_input(self):
         return self.mouse_passthrough or self.flight_passthrough
 
+    def captures_pointer(self):
+        """Keep receiving movement and button releases for the pet's active press."""
+        return (self.mode == "held" or self.file_press is not None or self.rest_press is not None
+                or (self.mode == "hover" and any(button.isDown() for button in self.buttons)))
+
     def sync_mouse_input(self):
         """Apply the saved preference and temporary flight state to the native window."""
         enabled = self.passes_mouse_input
@@ -1747,8 +1756,15 @@ class Amiya(QWidget):
         if self.window_highlight is not None:
             self.window_highlight.clear()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.cocoa_pointer is not None:
+            self.cocoa_pointer.show(self)
+
     def hideEvent(self, event):
         """隐藏桌宠时清理角色特效和拖动中的窗沿高亮。"""
+        if self.cocoa_pointer is not None:
+            self.cocoa_pointer.hide(self)
         self.effects.clear(self)
         self.clear_window_highlight()
         if self.background_layer is not None:
@@ -2395,6 +2411,8 @@ class Amiya(QWidget):
             widget.gpu_display.present(widget.frame)
         widget.update()
         self.redraw_background(widget, origin, basis, widget.rect())
+        if widget is self and self.cocoa_pointer is not None:
+            self.cocoa_pointer.update(self, QCursor.pos())
 
     def draw_pair_viewports(self, primary, preview):
         """Paint both halves of a moving pair member without changing its solver coordinates."""

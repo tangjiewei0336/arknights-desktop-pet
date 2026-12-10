@@ -1,5 +1,6 @@
 """Run with QT_QPA_PLATFORM=cocoa python -m tests.macos_input_smoke."""
 import ctypes as ct
+from functools import lru_cache
 from pathlib import Path
 import tempfile
 import time
@@ -7,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QMargins, QPoint, QPointF, QSettings, Qt, QTimer
-from PySide6.QtGui import QContextMenuEvent, QImage, QPainter
+from PySide6.QtGui import QContextMenuEvent, QImage, QPainter, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
@@ -17,17 +18,59 @@ from deskpet.desktop.pinned_pose import PinnedPose
 from pet import Amiya, pet_window_flags, visible_region
 
 
-def cocoa_ignores_mouse(widget):
-    """Read the real NSWindow flag. Qt's topLevelAt reports geometry even in click-through mode."""
+class NSPoint(ct.Structure):
+    _fields_ = [("x", ct.c_double), ("y", ct.c_double)]
+
+
+@lru_cache(maxsize=1)
+def cocoa_api():
     objc = ct.CDLL("/usr/lib/libobjc.A.dylib")
     selector = objc.sel_registerName
     selector.argtypes, selector.restype = (ct.c_char_p,), ct.c_void_p
-    send_view = ct.CFUNCTYPE(ct.c_void_p, ct.c_void_p, ct.c_void_p)(("objc_msgSend", objc))
-    send_flag = ct.CFUNCTYPE(ct.c_bool, ct.c_void_p, ct.c_void_p)(("objc_msgSend", objc))
-    window = send_view(int(widget.winId()), selector(b"window"))
+    objc.objc_getClass.argtypes, objc.objc_getClass.restype = (ct.c_char_p,), ct.c_void_p
+    return objc, selector
+
+
+def cocoa_message(target, method, result, *params):
+    objc, selector = cocoa_api()
+    send = ct.CFUNCTYPE(result, ct.c_void_p, ct.c_void_p, *(kind for kind, _ in params))(("objc_msgSend", objc))
+    return send(target, selector(method), *(value for _, value in params))
+
+
+def cocoa_window(widget):
+    window = cocoa_message(int(widget.winId()), b"window", ct.c_void_p)
     if not window:
         raise AssertionError("Qt widget is missing its Cocoa window")
-    return send_flag(window, selector(b"ignoresMouseEvents"))
+    return window
+
+
+def cocoa_ignores_mouse(widget):
+    return cocoa_message(cocoa_window(widget), b"ignoresMouseEvents", ct.c_bool)
+
+
+def cocoa_mouse_target(point):
+    """Find the actual AppKit mouse-down target across window levels."""
+    objc, _ = cocoa_api()
+    primary = QApplication.primaryScreen().geometry()
+    position = NSPoint(point.x()-primary.x(), primary.bottom()+1-point.y())
+    return cocoa_message(objc.objc_getClass(b"NSWindow"), b"windowNumberAtPoint:belowWindowWithWindowNumber:",
+                         ct.c_long, (NSPoint, position), (ct.c_long, 0))
+
+
+def post_cocoa_mouse_move(widget, point):
+    """Exercise the AppKit monitor without moving the desktop's real cursor."""
+    objc, _ = cocoa_api()
+    local = widget.mapFromGlobal(point)
+    position = NSPoint(local.x(), widget.height()-local.y())
+    number = cocoa_message(cocoa_window(widget), b"windowNumber", ct.c_long)
+    event = cocoa_message(
+        objc.objc_getClass(b"NSEvent"),
+        b"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
+        ct.c_void_p, (ct.c_ulong, 5), (NSPoint, position), (ct.c_ulong, 0), (ct.c_double, time.monotonic()),
+        (ct.c_long, number), (ct.c_void_p, None), (ct.c_long, 0), (ct.c_long, 0), (ct.c_float, 0.),
+    )
+    app = cocoa_message(objc.objc_getClass(b"NSApplication"), b"sharedApplication", ct.c_void_p)
+    cocoa_message(app, b"postEvent:atStart:", None, (ct.c_void_p, event), (ct.c_bool, False))
 
 
 class MacOSInputSmoke(unittest.TestCase):
@@ -77,12 +120,15 @@ class MacOSInputSmoke(unittest.TestCase):
 
     def move_pointer(self, point):
         self.cursor = QPoint(point)
+        self.pet.cocoa_pointer.refresh()
         QTest.mouseMove(self.pet.windowHandle(), self.pet.mapFromGlobal(point), 0)
 
     def press_actor(self):
         point = world_anchor(self.pet, "chest").toPoint()
         self.assertIs(self.app.topLevelAt(point), self.pet)
         self.cursor = point
+        self.pet.cocoa_pointer.refresh()
+        self.assertFalse(cocoa_ignores_mouse(self.pet))
         QTest.mousePress(self.pet, Qt.LeftButton, pos=self.pet.mapFromGlobal(point))
         self.assertEqual(self.pet.mode, "held")
         self.assertIs(QWidget.mouseGrabber(), self.pet)
@@ -93,6 +139,7 @@ class MacOSInputSmoke(unittest.TestCase):
     def lift(self):
         self.press_actor()
         self.move_pointer(self.cursor-QPoint(0, 120))
+        self.assertFalse(cocoa_ignores_mouse(self.pet))
         self.pet.timer.start()
         self.until(lambda: self.pet.pin_hold.progress is not None, "拎起后未显示固定倒计时")
 
@@ -158,7 +205,6 @@ class MacOSInputSmoke(unittest.TestCase):
         self.assertTrue(cocoa_ignores_mouse(pet))
         self.assertEqual(pet.pin.anchor, anchor)
         pet.set_mouse_passthrough(False)
-        self.until(lambda: not cocoa_ignores_mouse(pet), "关闭穿透后角色无法接收输入")
         self.press_actor()
         self.assertIsNone(pet.pin)
         self.release_actor()
@@ -172,6 +218,7 @@ class MacOSInputSmoke(unittest.TestCase):
         broom = pet.background_layer
         self.assertTrue(QTest.qWaitForWindowExposed(broom, 3000))
         self.assertTrue(cocoa_ignores_mouse(broom))
+        self.move_pointer(world_anchor(pet, "chest").toPoint())
         self.assertFalse(cocoa_ignores_mouse(pet))
         pet.set_flight_passthrough(True)
         self.assertTrue(cocoa_ignores_mouse(pet))
@@ -188,8 +235,42 @@ class MacOSInputSmoke(unittest.TestCase):
         self.assertFalse(empty_seat.isEmpty())
         at = pet.mapFromGlobal(world_anchor(pet, "chest").toPoint())
         self.assertTrue(pet.mask().contains(at))
+        self.move_pointer(pet.mapToGlobal(at))
         QTest.mouseClick(pet, Qt.LeftButton, pos=at)
         self.assertEqual(pet.mode, "rise")
+
+    def test_angelina_passes_fringe_and_broom_clicks_to_the_window_behind(self):
+        pet = self.pet
+        pet.switch_role("予愿安洁莉娜")
+        back = cocoa_window(self.back)
+        window = cocoa_window(pet)
+        level = cocoa_message(window, b"level", ct.c_long)
+        cocoa_message(back, b"setLevel:", None, (ct.c_long, level-1))
+        cocoa_message(back, b"orderFrontRegardless", None)
+        back_number = cocoa_message(back, b"windowNumber", ct.c_long)
+        pet_number = cocoa_message(window, b"windowNumber", ct.c_long)
+
+        for facing in (-1, 1):
+            with self.subTest(facing=facing):
+                pet.facing = facing
+                pet.rig.step(.18, 0, 0., 0., walk_broom=True)
+                pet.redraw()
+                QTest.qWait(50)
+                prop = pet.background_layer
+                broom = visible_region(prop.composed_frame(), prop.size()).translated(prop.pos()-pet.pos())
+                bounds = QRegion(self.back.geometry().translated(-pet.pos()).intersected(pet.rect()))
+                body = pet.input_region
+                for region in (broom-body, pet.mask()-body, bounds-pet.mask()-broom):
+                    sample = region.intersected(bounds)
+                    self.assertFalse(sample.isEmpty())
+                    self.cursor = world_anchor(pet, "chest").toPoint()
+                    post_cocoa_mouse_move(self.back, self.cursor)
+                    self.until(lambda: not cocoa_ignores_mouse(pet) and cocoa_mouse_target(self.cursor) == pet_number,
+                               "光标回到角色本体时没有恢复点击", timeout=.35)
+                    self.cursor = pet.mapToGlobal(sample.begin().center())
+                    post_cocoa_mouse_move(pet, self.cursor)
+                    self.until(lambda: cocoa_ignores_mouse(pet) and cocoa_mouse_target(self.cursor) == back_number,
+                               "透明区域的点击没有穿到后面的窗体", timeout=.35)
 
     def test_enabling_passthrough_cancels_a_running_hold_countdown(self):
         self.lift()

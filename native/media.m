@@ -145,6 +145,38 @@ void pet_reveal_here(void *view) {
     window.collectionBehavior = overlay;
 }
 
+// Keep the sprite's alpha compositing independent of the input region.
+void pet_set_mouse_ignored(void *view, int ignore) {
+    NSWindow *window = [(__bridge NSView *)view window];
+    BOOL ignored = ignore != 0;
+    if (window && window.ignoresMouseEvents != ignored) window.ignoresMouseEvents = ignored;
+}
+
+typedef void (*PetMouseMoved)(void);
+
+void *pet_watch_mouse(PetMouseMoved moved) {
+    @autoreleasepool {
+        NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
+                           NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged;
+        NSMutableArray *monitors = [[NSMutableArray alloc] initWithCapacity:2];
+        id local = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) {
+            moved();
+            return event;
+        }];
+        id global = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *event) {
+            moved();
+        }];
+        if (local) [monitors addObject:local];
+        if (global) [monitors addObject:global];
+        return monitors;
+    }
+}
+
+void pet_unwatch_mouse(NSArray *monitors) {
+    for (id monitor in monitors) [NSEvent removeMonitor:monitor];
+    [monitors release];
+}
+
 int pet_host_layer(void *view, uint32_t host, int restoreLevel) {
     @autoreleasepool {
         NSWindow *window = [(__bridge NSView *)view window];
