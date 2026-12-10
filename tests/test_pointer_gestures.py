@@ -14,8 +14,9 @@ from PySide6.QtWidgets import QApplication
 
 from deskpet.animation.actions.tickle import Tickle
 from deskpet.animation.contacts import world_anchor
+from deskpet.animation.policy import TICKLE_DURATION
 from deskpet.animation.policy_source import load_policy_source
-from deskpet.animation.rig import CHEST, HAND
+from deskpet.animation.rig import CHEST, HAND, LEG
 from deskpet.desktop.pinned_pose import PinnedPose
 from deskpet.desktop.pointer_motion import TickleMotion
 from pet import Amiya
@@ -138,11 +139,61 @@ class PointerGesturesTest(unittest.TestCase):
                 pet.mouseMoveEvent(event)
         self.assertAlmostEqual(pet.tickle_started, 10.32)
         self.assertEqual(pet.mode, "hover")
-        planted = pet.rig.support()
-        before = pet.rig.head_bounds()
-        pet.apply_tickle(10.47)
-        self.assertEqual(pet.rig.support(), planted)
-        self.assertNotEqual(pet.rig.head_bounds(), before)
+        soles = tuple(pet.rig.sole_point(side) for side in (0, 1))
+        palms = tuple(pet.rig.palm(side) for side in (0, 1))
+        hip = pet.rig.hip()
+        pet.apply_tickle(pet.tickle_phase(10.47))
+        self.assertGreater(pet.rig.hip().y(), hip.y()+4.)
+        self.assertLess(pet.rig.sole_point(0).y(), soles[0].y()-5.)
+        self.assertLess((pet.rig.sole_point(1)-soles[1]).manhattanLength(), .5)
+        for side in (0, 1):
+            self.assertGreater((pet.rig.palm(side)-palms[side]).manhattanLength(), 6.)
+        pet.rig.step(0., 0, 0., 0., redraw=False)
+        pet.apply_tickle(pet.tickle_phase(10.82))
+        self.assertLess(pet.rig.sole_point(1).y(), soles[1].y()-5.)
+        self.assertLess((pet.rig.sole_point(0)-soles[0]).manhattanLength(), .5)
+
+    def test_pinned_tickle_moves_only_free_limbs_with_one_solve_per_hand(self):
+        pet = self.pet()
+        pet.rig.walk(False)
+        pet.mode = "pinned"
+        anchor = QPointF(pet.display.availableGeometry().center())
+        for grip, side, name in ((CHEST, 0, "chest"), (HAND, 0, "hand"), (HAND, 1, "hand"),
+                                 (LEG, 0, "leg"), (LEG, 1, "leg")):
+            with self.subTest(grip=grip, side=side):
+                pet.grip, pet.side = grip, side
+                pet.angle = 3. if grip == LEG else 0.
+                pet.pin = PinnedPose(anchor)
+                pet.tickle_started = None
+                cursor = anchor+QPointF(16, 36)
+                for i in range(12):
+                    pet.pin.advance(pet, cursor, .02, i*.02)
+                pet.tickle_started = 1.
+                with (patch.object(pet.rig, "aim_hand", wraps=pet.rig.aim_hand) as aim,
+                      patch.object(pet.rig, "rotate_leg", wraps=pet.rig.rotate_leg) as tuck):
+                    pet.pin.advance(pet, cursor, .02, 1.+.38*TICKLE_DURATION)
+                self.assertCountEqual([call.args[0] for call in aim.call_args_list],
+                                      [i for i in (0, 1) if (grip, side) != (HAND, i)])
+                self.assertCountEqual([call.args[0] for call in tuck.call_args_list],
+                                      [i for i in (0, 1) if (grip, side) != (LEG, i)])
+                self.assertLess((world_anchor(pet, name, side)-anchor).manhattanLength(), .001)
+
+    def test_tickle_expression_changes_from_startle_to_smile_and_respects_override(self):
+        pet = self.pet()
+        with (patch.object(pet.rig, "set_action_face", wraps=pet.rig.set_action_face) as face,
+              patch.object(pet.rig, "set_blink", wraps=pet.rig.set_blink) as blink):
+            for phase in (.13, .38):
+                pet.rig.step(0., 0, 0., 0., redraw=False)
+                pet.apply_tickle(phase)
+            self.assertEqual([call.args[0] for call in face.call_args_list], [2, 1])
+            self.assertAlmostEqual(blink.call_args.args[0], .19/.44)
+            face.reset_mock()
+            blink.reset_mock()
+            pet.face_override = 3
+            pet.rig.step(0., 0, 0., 0., face=3, redraw=False)
+            pet.apply_tickle(.38)
+            face.assert_not_called()
+            blink.assert_not_called()
 
     def test_slow_motion_and_one_sweep_do_not_tickle(self):
         gesture = TickleMotion()

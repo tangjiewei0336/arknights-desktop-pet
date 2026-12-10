@@ -63,6 +63,44 @@ class FrameRateTest(unittest.TestCase):
         self.assertEqual(self.pet().frame_rate, 45)
         self.assertEqual(self.settings.value("frameRate", type=int), 45)
 
+    def test_render_count_only_advances_when_a_new_frame_is_painted(self):
+        pet = self.pet()
+        pet.timer.stop()
+        pet.show()
+        self.app.processEvents()
+        before = pet.rendered_frame_count
+        self.assertGreater(before, 0)
+        pet.redraw()
+        pet.redraw()
+        self.assertEqual(pet.rendered_frame_count, before)
+        self.app.processEvents()
+        self.assertEqual(pet.rendered_frame_count, before+1)
+        pet.update()
+        self.app.processEvents()
+        self.assertEqual(pet.rendered_frame_count, before+1)
+
+    def test_settings_samples_rendered_frames_and_resets_on_limit_change(self):
+        pet = self.pet()
+        pet.timer.stop()
+        pet.show()
+        with patch("deskpet.desktop.settings.perf_counter", return_value=10.) as clock:
+            dialog = pet.show_settings()
+            self.addCleanup(dialog.close)
+            self.assertIn("采样中", dialog.actual_fps.text())
+            pet.rendered_frame_count += 55
+            clock.return_value = 11.
+            dialog.refresh()
+            self.assertEqual(dialog.actual_fps.text(), "本机实时 55 FPS")
+            dialog.fps.setCurrentText("30 FPS")
+            self.assertIn("采样中", dialog.actual_fps.text())
+            pet.rendered_frame_count += 28
+            clock.return_value = 12.
+            dialog.refresh()
+            self.assertEqual(dialog.actual_fps.text(), "本机实时 28 FPS")
+            pet.hide()
+            dialog.refresh()
+            self.assertEqual(dialog.actual_fps.text(), "本机角色暂未显示")
+
     def test_rate_follows_home_local_network_and_departing_pets(self):
         home = Amiya("阿米娅", size=60)
         desk = RoamingDesktop(home, identity_directory=self.folder)

@@ -355,9 +355,13 @@ class Amiya(QWidget):
         self.cross_target = None
         self.wall_attempt = 0
         self.frame = QImage()
+        self.rendered_frame_count = 0
+        self._last_rendered_frame = None
         self.background_layer = None
         self.background_bounds = QRect()
         self.gpu_display = PetFrameDisplay.create(self, self.opacity_percent/100.)
+        if self.gpu_display is not None:
+            self.gpu_display.framePresented.connect(self.record_rendered_frame)
         self.redraw()
         self.last_time = time.monotonic()
         self.timer = FrameTimer(self)
@@ -907,7 +911,16 @@ class Amiya(QWidget):
 
     def paintEvent(self, event):
         """将已经合成的角色帧画到桌面窗体。"""
-        self.blit_frame(self)
+        painted = self.blit_frame(self)
+        if painted and (self.gpu_display is None or not self.gpu_display.available):
+            self.record_rendered_frame()
+
+    def record_rendered_frame(self):
+        """Count each new character frame once, even if Qt repaints it again."""
+        key = self.frame.cacheKey()
+        if key and key != self._last_rendered_frame:
+            self._last_rendered_frame = key
+            self.rendered_frame_count += 1
 
     @staticmethod
     def blit_frame(widget):
@@ -916,7 +929,7 @@ class Amiya(QWidget):
         # Replace the previous frame, including pixels that became transparent.
         painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.drawImage(0, 0, widget.frame)
-        painter.end()
+        return painter.end()
 
     def paint_overlays(self, painter):
         """绘制访客名称与传送门等位于角色帧上的元素。"""
@@ -969,7 +982,7 @@ class Amiya(QWidget):
 
     def track_tickle(self, event):
         """Recognize reversals over opaque torso pixels, away from controls and props."""
-        if (self.mouse_passthrough or self.menu_open or event.buttons() != Qt.NoButton
+        if (self.passes_mouse_input or self.menu_open or event.buttons() != Qt.NoButton
                 or self.mode not in ("walk", "hover", "pinned") or self.file_drag_over or self.file_press is not None):
             self.tickle_motion.reset()
             return
@@ -985,14 +998,21 @@ class Amiya(QWidget):
         if self.tickle_motion.update(event.globalPosition(), now):
             self.tickle_started = now
 
-    def apply_tickle(self, now):
+    def tickle_phase(self, now):
         if self.tickle_started is None:
-            return
+            return None
         phase = (now-self.tickle_started)/TICKLE_DURATION
-        if phase < 1. and not self.mouse_passthrough:
-            tickle_pose(self.rig, phase, .8, smile=self.face_override is None)
-        else:
+        if phase >= 1. or self.passes_mouse_input or self.menu_open or self.file_drag_over or self.file_press is not None:
             self.tickle_started = None
+            return None
+        return phase
+
+    def apply_tickle(self, phase, *, pointing=None):
+        if phase is None:
+            return 0.
+        contact = (self.grip, self.side) if self.mode == "pinned" else None
+        return tickle_pose(self.rig, phase, .8, contact=contact, pointing=pointing,
+                           smile=self.face_override is None)
 
     def mouseMoveEvent(self, event):
         """更新拖住的角色、文件拖出操作或可坐窗沿的反馈。"""
@@ -1248,17 +1268,17 @@ class Amiya(QWidget):
         return (self.portal is not None or self.mode in ("cross", "enter")
                 or (self.mode == "exit" and self.exit_direction is None))
 
-    def update_hover(self, cursor, dt):
+    def update_hover(self, cursor, dt, *, tickling=False):
         """根据全局鼠标位置推进停步、举手及离开后的恢复计时。"""
         if self.mouse_passthrough or self.mode not in ("walk", "hover", "exit"):
             return
         local = self.mapFromGlobal(cursor.toPoint())
-        over_body = self.input_contains(local)
+        over_body = tickling or self.input_contains(local)
         if self.rig.carrying and self.desktop:
             over_body |= self.desktop.files.over_shelf(self, cursor.toPoint())
         if self.mode != "hover":
             if self.skip_hover:
-                if over_body and not self.menu_open:
+                if over_body and not (self.menu_open or tickling):
                     return
                 self.skip_hover = False
             if not (over_body or self.menu_open):
@@ -1271,7 +1291,7 @@ class Amiya(QWidget):
         if (over_body or self.hover_area.contains(local) or self.media_hover_bridge.contains(local)
                 or self.menu_open or any(b.isDown() for b in self.buttons)):
             self.leave_time = 0.
-            if not self.menu_open:
+            if not (self.menu_open or tickling):
                 self.hover_time = min(1.2, self.hover_time + dt)
         else:
             self.leave_time += dt
@@ -2596,7 +2616,9 @@ class Amiya(QWidget):
             return
         if not self.mouse_passthrough and self.mode == "dance" and self.input_contains(self.mapFromGlobal(cursor.toPoint())):
             self.mode = "walk"
-        self.update_hover(cursor, dt)
+        tickle = self.tickle_phase(now) if self.mode in ("walk", "hover") else None
+        tickling = tickle is not None
+        self.update_hover(cursor, dt, tickling=tickling)
         if self.exit_direction is not None and self.mode in ("walk", "exit"):
             self.mode = "exit"
             self.facing = self.exit_direction
@@ -2630,22 +2652,22 @@ class Amiya(QWidget):
         holding_local_file = self.local_guest and self.rig.carrying
         if holding_local_file and self.mode == "walk":
             self.rig.walk(False)
-        greeting = self.mode == "hover" and not self.menu_open and not self.rig.carrying and self.hover_time < .66
+        greeting = (self.mode == "hover" and not tickling and not self.menu_open
+                    and not self.rig.carrying and self.hover_time < .66)
         speed = dt / (.24 if greeting else .30)
         self.hands = clamp(self.hands + (speed if greeting else -speed), 0., 1.)
         reach = self.hands*self.hands*(3. - 2.*self.hands)
         pose = self.release_pose(dt)
         batch_draw = (self.mode == "walk" and self.gpu_display is not None and self.gpu_display.shared
                       and self.rig.paints_mesh() and not holding_local_file)
-        tickle = self.tickle_started is not None and self.mode in ("walk", "hover")
         blink = blink_phase(self.land_time) if self.mode == "land" and self.face_override is None else None
         self.rig.step(dt, self.side, self.weight, self.angle*self.facing,
                       self.air, self.leg_lag, impact, face, flip=pose,
                       hands=reach*(1.-self.weight), grip=self.grip,
                       walk_broom=self.mode in ("walk", "hover"), blink=blink,
-                      redraw=not (batch_draw or tickle))
-        if tickle:
-            self.apply_tickle(now)
+                      redraw=not (batch_draw or tickling))
+        if tickling:
+            self.apply_tickle(tickle)
             if not batch_draw:
                 self.rig.draw()
         if recovering:

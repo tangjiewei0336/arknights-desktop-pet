@@ -1,4 +1,6 @@
 """Shared, non-modal settings for the pet and the system tray."""
+from time import perf_counter
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -117,6 +119,7 @@ class SettingsDialog(QDialog):
         super().__init__()
         self.home = home
         self.desk = home.desktop
+        self._fps_sample = (perf_counter(), home.rendered_frame_count)
         self.setWindowTitle("明日方舟桌宠 · 设置")
         self.setStyleSheet(STYLE)
         layout = QVBoxLayout(self)
@@ -184,8 +187,10 @@ class SettingsDialog(QDialog):
         row(layout, "人物透明度", self.opacity)
         self.passthrough = Switch(home.mouse_passthrough, home.set_mouse_passthrough)
         row(layout, "鼠标穿透", self.passthrough, label("隐藏媒体控制，从菜单栏或托盘恢复", self, 12))
-        self.fps = choice(((f"{rate} FPS", rate) for rate in FRAME_RATES), home.frame_rate, home.set_frame_rate)
-        row(layout, "最高渲染帧率", self.fps, label("适用于本机桌宠和所有访客", self, 12))
+        self.fps = choice(((f"{rate} FPS", rate) for rate in FRAME_RATES), home.frame_rate, self.change_frame_rate)
+        self.actual_fps = label("本机实时帧率采样中…", self, 12)
+        self.actual_fps.setToolTip("每秒更新本机角色的实际绘制帧率。帧率上限也适用于所有访客。")
+        row(layout, "最高渲染帧率", self.fps, self.actual_fps)
         self.seating = Switch(home.window_seating_enabled, home.set_window_seating_enabled)
         row(layout, "允许坐上窗沿", self.seating)
         if self.desk:
@@ -210,6 +215,23 @@ class SettingsDialog(QDialog):
             self.home.set_character_size(value)
         elif self.sizes.currentData() != self.home.size_percent:
             self.sizes.setCurrentIndex(self.sizes.findData(self.home.size_percent))
+
+    def change_frame_rate(self, rate):
+        self.home.set_frame_rate(rate)
+        self._fps_sample = (perf_counter(), self.home.rendered_frame_count)
+        self.actual_fps.setText("本机实时帧率采样中…")
+
+    def refresh_frame_rate(self):
+        now, count = perf_counter(), self.home.rendered_frame_count
+        if not self.home.isVisible() or self.home.isMinimized():
+            self.actual_fps.setText("本机角色暂未显示")
+            self._fps_sample = (now, count)
+            return
+        started, previous = self._fps_sample
+        elapsed = now-started
+        if elapsed >= .8:
+            self.actual_fps.setText(f"本机实时 {(count-previous)/elapsed:.0f} FPS")
+            self._fps_sample = (now, count)
 
     def pick_role(self):
         """选择器关闭后立即显示新角色。"""
@@ -262,7 +284,8 @@ class SettingsDialog(QDialog):
             self.tabs.setCurrentIndex(1)
 
     def refresh(self):
-        """只刷新正在查看的页面，不覆盖正在输入的名字。"""
+        """刷新实际帧率和当前页面，保留正在输入的名字。"""
+        self.refresh_frame_rate()
         if self.tabs.currentIndex() == 0:
             self.passthrough.setChecked(self.home.mouse_passthrough)
             self.role.setText(self.home.rig.name + "…")
