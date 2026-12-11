@@ -12,6 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtWidgets import QApplication, QDialog
 
+from deskpet.animation.roster import ROSTER
 from deskpet.desktop.role_picker import CARD, PACK_ACTION, PackError, RolePicker
 
 
@@ -70,6 +71,52 @@ class RolePickerPacksTest(unittest.TestCase):
                 release.set()
             self.wait_for(lambda: self.picker.result() == QDialog.Accepted)
         self.assertEqual(self.picker.role, "万顷")
+
+    def test_download_all_installs_only_missing_roles_and_keeps_picker_open(self):
+        pending = tuple(role for role in ROSTER if role in {"万顷", "塔露拉（友方）"})
+        self.installed.update(set(ROSTER).difference(pending))
+        self.picker.refresh.click()
+
+        def install(role, **_):
+            self.installed.add(role)
+
+        with patch("deskpet.desktop.role_picker.download_role_pack", side_effect=install) as download:
+            self.picker.download_all.click()
+            self.wait_for(lambda: self.picker.task is None)
+        self.assertEqual([call.args[0] for call in download.call_args_list], list(pending))
+        self.assertTrue(self.picker.isVisible())
+        self.assertIsNone(self.picker.role)
+        self.assertFalse(self.picker.download_all.isEnabled())
+        self.assertEqual(self.item.data(PACK_ACTION), "")
+        self.assertIn("全部干员资源已安装", self.picker.message.text())
+
+    def test_download_all_failure_keeps_completed_packs_and_retries_missing_roles(self):
+        pending = tuple(role for role in ROSTER if role in {"万顷", "塔露拉（友方）", "复奏"})
+        self.installed.update(set(ROSTER).difference(pending))
+        self.picker.refresh.click()
+        blocked = True
+
+        def install(role, **_):
+            if blocked and role == pending[1]:
+                raise PackError("连接超时")
+            self.installed.add(role)
+
+        with patch("deskpet.desktop.role_picker.download_role_pack", side_effect=install) as download:
+            self.picker.download_all.click()
+            self.wait_for(lambda: self.picker.task is None)
+            self.assertEqual([call.args[0] for call in download.call_args_list], list(pending[:2]))
+            self.assertIn(pending[0], self.installed)
+            self.assertNotIn(pending[1], self.installed)
+            for text in (pending[1], "连接超时", "VPN", "978533157"):
+                self.assertIn(text, self.picker.message.text())
+            self.assertTrue(self.picker.download_all.isEnabled())
+            blocked = False
+            download.reset_mock()
+            self.picker.download_all.click()
+            self.wait_for(lambda: self.picker.task is None)
+            self.assertEqual([call.args[0] for call in download.call_args_list], list(pending[1:]))
+        self.assertEqual(self.installed, set(ROSTER))
+        self.assertIsNone(self.picker.role)
 
     def test_refresh_offers_local_import_and_download_after_bad_archive(self):
         self.copied["万顷"] = Path("pack.zip")

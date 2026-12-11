@@ -315,6 +315,31 @@ class RenderingTest(unittest.TestCase):
                             self.assertEqual(pet.input_contains(point), reference.contains(point))
                     self.assertEqual(pet.input_region, reference)
 
+    def test_cocoa_repaints_mask_padding_when_hover_controls_appear(self):
+        """悬停扩大绘制遮罩时，刷新旧耳尖和名字可能残留的透明边距。"""
+        pet = Amiya("新约能天使", size=100, owner="访客")
+        self.addCleanup(pet.rig.close)
+        self.addCleanup(pet.close)
+        pet.timer.stop()
+        pet.native_shape = True
+        pet.mouse_passthrough = False
+        with patch.object(pet, "cocoa_pointer"):
+            pet.redraw()
+            walking_mask = pet.mask().boundingRect()
+            pet.mode = "hover"
+            pet.hover_area = pet.body_region
+            pet.hover_time = 1.2
+            with patch.object(pet, "update") as update:
+                pet.redraw()
+                hover_mask = pet.mask().boundingRect()
+                self.assertLess(hover_mask.top(), walking_mask.top())
+                dirty, = update.call_args.args
+                self.assertTrue(dirty.contains(walking_mask.united(hover_mask)))
+                update.reset_mock()
+                pet.redraw()
+                self.assertEqual(pet.mask().boundingRect(), hover_mask)
+                update.assert_called_once_with(pet._painted_bounds)
+
     def test_fully_hidden_portal_frame_never_resets_to_rectangular_input(self):
         """验证角色被传送门完全裁掉时透明窗体不会恢复矩形命中。"""
         pet = Amiya("阿米娅", size=80, owner="访客")

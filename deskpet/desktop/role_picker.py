@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QProgressBar, QPushButton, QStyle, QStyledItemDelegate, QVBoxLayout,
 )
 
+from deskpet import SUPPORT_GROUP
 from deskpet.animation.portraits import portrait
 from deskpet.animation.role_assets import (
     PackError, copied_archive, download_role_pack, pack_directory, prepare_role, role_available,
@@ -22,14 +23,16 @@ PACK_ACTION = Qt.UserRole + 1
 
 
 class RolePackTask(QObject):
-    """在工作线程下载并安装角色包，或导入用户已复制的压缩包。"""
+    """在工作线程依次安装所需的角色包。"""
 
+    role_started = Signal(int, str)
     progress = Signal(int)
-    finished = Signal(str)
+    finished = Signal(str, str)
 
-    def __init__(self, role, from_disk):
+    def __init__(self, roles, *, selected, from_disk):
         super().__init__()
-        self.role = role
+        self.roles = roles
+        self.selected = selected
         self.from_disk = from_disk
         self.cancelled = Event()
         self.percent = -1
@@ -41,18 +44,25 @@ class RolePackTask(QObject):
             self.progress.emit(percent)
 
     def run(self):
-        try:
-            if self.from_disk:
-                if not prepare_role(self.role, cancelled=self.cancelled.is_set):
-                    raise PackError("未找到已复制的资源包")
-            else:
-                download_role_pack(self.role, progress=self.report, cancelled=self.cancelled.is_set)
-            if not role_available(self.role):
-                raise PackError("资源包未安装成功")
-        except (OSError, PackError) as error:
-            self.finished.emit(str(error) or "无法安装资源包")
-        else:
-            self.finished.emit("")
+        for number, role in enumerate(self.roles, 1):
+            if self.cancelled.is_set():
+                return
+            self.percent = -1
+            self.role_started.emit(number, role)
+            try:
+                if self.from_disk:
+                    if not prepare_role(role, cancelled=self.cancelled.is_set):
+                        raise PackError("未找到已复制的资源包")
+                elif not role_available(role):
+                    download_role_pack(role, progress=self.report, cancelled=self.cancelled.is_set)
+                if not role_available(role):
+                    raise PackError("资源包未安装成功")
+            except (OSError, PackError) as error:
+                if not self.cancelled.is_set():
+                    self.finished.emit(role, str(error) or "无法安装资源包")
+                return
+        if not self.cancelled.is_set():
+            self.finished.emit("", "")
 
 
 class RoleTile(QStyledItemDelegate):
@@ -138,7 +148,14 @@ class RolePicker(QDialog):
         font.setPixelSize(21)
         font.setBold(True)
         title.setFont(font)
-        layout.addWidget(title)
+        self.download_all = QPushButton("一键下载全部")
+        self.download_all.setAutoDefault(False)
+        self.download_all.clicked.connect(lambda: self.start_task())
+        header = QHBoxLayout()
+        header.addWidget(title)
+        header.addStretch()
+        header.addWidget(self.download_all)
+        layout.addLayout(header)
 
         self.roles = QListWidget()
         self.roles.setAccessibleName("可切换的干员")
@@ -166,6 +183,7 @@ class RolePicker(QDialog):
 
         self.message = QLabel()
         self.message.setTextFormat(Qt.PlainText)
+        self.message.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.message.setWordWrap(True)
         self.message.hide()
         layout.addWidget(self.message)
@@ -219,16 +237,19 @@ class RolePicker(QDialog):
     @Slot()
     def refresh_packs(self):
         """刷新已安装角色和用户手动复制的资源包。"""
+        missing = False
         for row in range(self.roles.count()):
             item = self.roles.item(row)
             role = item.text()
             installed = role_available(role)
             action = ""
             if not installed:
+                missing = True
                 action = "导入资源" if copied_archive(role) else "下载资源"
             item.setData(PACK_ACTION, action)
             item.setData(Qt.DecorationRole, portrait(role))
             item.setData(Qt.AccessibleDescriptionRole, "当前干员" if role == self.current else action or "已安装")
+        self.download_all.setEnabled(missing and self.task is None)
 
     @Slot()
     def open_pack_directory(self):
@@ -247,19 +268,38 @@ class RolePicker(QDialog):
         self.message.setText(message)
         self.message.setVisible(bool(message))
 
-    def start_task(self, role, *, from_disk):
+    def start_task(self, role=None, *, from_disk=False):
+        """安装指定干员或在后台依次下载全部缺少的干员。"""
+        if self.task is not None or self.role is not None:
+            return
+        roles = (role,) if role is not None else tuple(name for name in ROSTER if not role_available(name))
+        if not roles:
+            self.refresh_packs()
+            self.show_message("全部干员资源已安装。")
+            return
         self.retry_role = None
         self.retry.hide()
-        self.task = RolePackTask(role, from_disk)
+        self.task = RolePackTask(roles, selected=role, from_disk=from_disk)
+        self.task.role_started.connect(self.show_task_role, Qt.QueuedConnection)
         self.task.progress.connect(self.update_progress, Qt.QueuedConnection)
         self.task.finished.connect(self.finish_task, Qt.QueuedConnection)
         self.roles.setEnabled(False)
         self.refresh.setEnabled(False)
         self.folder.setEnabled(False)
-        self.show_message(f"正在{'导入' if from_disk else '下载'} {role} 的资源包…")
+        self.download_all.setEnabled(False)
+        self.show_message("正在准备资源包…")
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()
         QThreadPool.globalInstance().start(self.task.run)
+
+    @Slot(int, str)
+    def show_task_role(self, number, role):
+        if self.task is None:
+            return
+        action = "导入" if self.task.from_disk else "下载"
+        progress = f"（{number}/{len(self.task.roles)}）" if self.task.selected is None else ""
+        self.show_message(f"正在{action} {role} 的资源包{progress}…")
+        self.progress_bar.setRange(0, 0)
 
     @Slot(int)
     def update_progress(self, percent):
@@ -268,13 +308,13 @@ class RolePicker(QDialog):
             if percent >= 0:
                 self.progress_bar.setValue(percent)
 
-    @Slot(str)
-    def finish_task(self, error):
+    @Slot(str, str)
+    def finish_task(self, failed_role, error):
         task, self.task = self.task, None
         if task is None:
             return
-        if not error:
-            self.role = task.role
+        if not error and task.selected is not None:
+            self.role = task.selected
             self.accept()
             return
         self.progress_bar.hide()
@@ -283,10 +323,15 @@ class RolePicker(QDialog):
         self.folder.setEnabled(True)
         self.refresh_packs()
         self.roles.setFocus()
-        self.show_message(f"{task.role} 资源包安装失败：{error}。可点击干员重试。")
-        if task.from_disk:
-            self.retry_role = task.role
+        if not error:
+            self.show_message("全部干员资源已安装。")
+        elif task.from_disk:
+            self.show_message(f"{failed_role} 资源包导入失败。{error}。可点击干员重试。")
+            self.retry_role = failed_role
             self.retry.show()
+        else:
+            self.show_message(f"{failed_role} 资源包下载失败。{error}。"
+                              f"请检查 VPN 连接，或前往 QQ 群 {SUPPORT_GROUP} 下载。")
 
     @Slot()
     def retry_online(self):

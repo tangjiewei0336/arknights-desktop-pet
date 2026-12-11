@@ -8,14 +8,12 @@ from PySide6.QtWidgets import (
     QMessageBox, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from deskpet import SUPPORT_GROUP
 from deskpet.animation.music import FOOTWORK_MOVES, REAR_MOVES, REFERENCE_MOVES, SOFT_MOVES, STAGE_MOVES
 from deskpet.desktop import autostart
 from deskpet.desktop.frame_rate import FRAME_RATES
 from deskpet.desktop.updates import REPOSITORY_URL, ReleaseChecker
 from deskpet.network.file_widgets import DIALOG_STYLE, TrustPanel, label
-
-
-SUPPORT_GROUP = "978533157"
 
 
 STYLE = DIALOG_STYLE + """

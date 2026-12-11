@@ -110,16 +110,18 @@ def set_visible_shape(widget, pixels):
 
 
 def set_cocoa_paint_bounds(widget, bounds):
-    """Keep a stable backing-store mask while AppKit handles pixel-accurate input."""
+    """调整 Cocoa 窗体的绘制裁剪，返回受影响的区域。"""
+    previous = widget.mask().boundingRect()
     if bounds.isEmpty():
         set_visible_shape(widget, QRegion())
-        return
-    previous = widget.mask().boundingRect()
+        return previous.intersected(widget.rect())
     if (previous.contains(bounds) and previous.width() <= bounds.width()+56
             and previous.height() <= bounds.height()+56):
-        return
+        return QRect()
     padded = bounds.adjusted(-16, -12, 16, 12).intersected(widget.rect())
     set_visible_shape(widget, QRegion(padded))
+    # The backing store may retain pixels in the padding after a mask change.
+    return previous.united(padded)
 
 
 def pet_window_flags():
@@ -791,6 +793,7 @@ class Amiya(QWidget):
         if self.owner:
             painted = painted.united(self.name_rect.adjusted(-1, -1, 1, 1))
         self._painted_bounds = painted.intersected(self.rect())
+        dirty = previous_bounds.united(self._painted_bounds)
         if self.gpu_display is not None:
             pose = self.basis() * QTransform.fromTranslate(self.origin.x(), self.origin.y()) if mesh else None
             badge = self.name_rect if self.owner else None
@@ -799,15 +802,14 @@ class Amiya(QWidget):
         # Cocoa and X11 need an explicit shape for native pointer routing.
         if self.native_shape:
             if self.cocoa_pointer is not None:
-                set_cocoa_paint_bounds(self, self._painted_bounds.united(media_region.boundingRect()))
+                dirty |= set_cocoa_paint_bounds(self, self._painted_bounds.united(media_region.boundingRect()))
             else:
                 set_visible_shape(self, visible_region(self.frame, self.size(), self._painted_bounds) | media_region)
-            self.update(previous_bounds.united(self._painted_bounds))
+            self.update(dirty)
         elif self.gpu_display is not None:
-            self.gpu_display.update_input(previous_bounds.united(self._painted_bounds), corner, QCursor.pos(),
-                                          immediate=refresh_hover_area)
+            self.gpu_display.update_input(dirty, corner, QCursor.pos(), immediate=refresh_hover_area)
         else:
-            self.update(previous_bounds.united(self._painted_bounds))
+            self.update(dirty)
         clip = self.portal.clip(self) if self.portal else self.rect()
         self.redraw_background(self, self.origin, self.basis(), clip)
         if self.cocoa_pointer is not None:
