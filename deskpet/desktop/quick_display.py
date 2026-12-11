@@ -106,15 +106,15 @@ class PetFrameDisplay(QObject):
         surface.setSwapInterval(0)
         self.window.setFormat(surface)
         self.window.setColor(QColor(0, 0, 0, 0))
+        # Apply character opacity to the completed surface once, after
+        # Spine attachments, badges and controls have been blended.
+        self.window.setOpacity(opacity)
         content = self.window.contentItem()
         self.mesh_item = MeshItem(content, self._mesh_fallback)
-        self.mesh_item.setOpacity(opacity)
         self.mesh_item.setVisible(False)
         self.badge_item = FrameImage(content)
-        self.badge_item.setOpacity(opacity)
         self.badge_item.setVisible(False)
         self.item = FrameImage(content)
-        self.item.setOpacity(opacity)
         self.window.frameSwapped.connect(self._confirm_adapter)
         self.window.frameSwapped.connect(self.framePresented)
         self.window.sceneGraphError.connect(self._fallback)
@@ -141,9 +141,7 @@ class PetFrameDisplay(QObject):
     def set_opacity(self, value):
         self.opacity = value
         if self.available:
-            self.item.setOpacity(value)
-            self.mesh_item.setOpacity(value)
-            self.badge_item.setOpacity(value)
+            self.window.setOpacity(value)
         else:
             self.widget.setWindowOpacity(value)
 
