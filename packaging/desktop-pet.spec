@@ -9,7 +9,7 @@ from deskpet import APP_ICON
 from deskpet.animation.role_assets import BUILTIN_ROLES, SHARED_FILES, role_files
 
 assets = root / "assets"
-bundled_assets = set(SHARED_FILES)
+bundled_assets = {*SHARED_FILES, "social/operator_cards.json"}
 if sys.platform == "win32":
     bundled_assets.update(("shaders/pet_mesh.vert.qsb", "shaders/pet_mesh.frag.qsb"))
 for role in BUILTIN_ROLES:

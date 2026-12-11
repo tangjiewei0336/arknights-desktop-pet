@@ -2876,6 +2876,9 @@ if __name__ == "__main__":
         QMessageBox.information(None, "明日方舟桌宠 · 需要 X11 或 XWayland", wayland_message)
         sys.exit(1)
     if sys.argv[1:] == ["--check-assets"]:
+        from deskpet.desktop.social import load_roster_cards
+        if not set(BUILTIN_ROLES).issubset(load_roster_cards()):
+            raise RuntimeError("缺少预装干员的 PRTS 角色卡")
         bench_image()
         if QPixmap(str(APP_ICON)).isNull():
             raise RuntimeError("无法读取桌宠应用图标")

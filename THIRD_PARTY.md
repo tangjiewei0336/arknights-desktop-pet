@@ -18,6 +18,10 @@ Windows 与 Linux 安装包使用 cryptography 生成局域网文件传输的临
 
 Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库和依赖 six 的许可随 Linux 包分发。[python-xlib 源码](https://github.com/python-xlib/python-xlib) · [six 源码](https://github.com/benjaminp/six)
 
+## PRTS 角色卡
+
+`assets/social/operator_cards.json` 依据 PRTS 贡献者整理的干员条目、密录和剧情索引，由千问生成中文摘要。每张卡附有来源修订链接，性格栏为桌宠互动使用的推断。角色设定及游戏原文归上海鹰角网络科技有限公司及相应权利人。PRTS 贡献者编写的内容及本项目对这些内容的改编按 CC BY-NC-SA 4.0 署名、非商业性使用、相同方式共享。[PRTS 干员一览](https://prts.wiki/w/干员一览) · [PRTS 剧情索引](https://prts.wiki/w/干员剧情一览) · [许可全文](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+
 ## 板凳素材
 
 休息用的板凳精灵由本项目使用 ImageGen 单独生成。导出时裁去了透明边距，并保留了透明通道。对于贡献者有权授权的部分，这张板凳图也按项目非商业许可证提供。[板凳精灵](assets/rest_bench.png)

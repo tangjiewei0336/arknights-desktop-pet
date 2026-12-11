@@ -16,6 +16,7 @@ from deskpet.animation.policy import ActionReceipt, GESTURES, MAX_POLICY_BYTES, 
 from deskpet.animation.policy_source import load_policy_source
 from deskpet.animation.role_assets import installed_roles, role_available
 from deskpet.desktop.displays import display_distance, display_neighbor
+from deskpet.desktop.social import SocialDirector
 from deskpet.desktop.updates import ReleaseChecker
 from deskpet.network.file_courier import FileCourier
 from deskpet.network.lan import Roaming, clean_name
@@ -96,6 +97,7 @@ class RoamingDesktop:
         if self.settings.value("localVisitsEnabled", False, type=bool):
             self.local_visit_timer.start()
         self.outbound_delivery = ""
+        self.social = SocialDirector(self)
         self.courier_wait = QTimer(home)
         self.courier_wait.setSingleShot(True)
         self.courier_wait.setInterval(6000)
@@ -471,6 +473,7 @@ class RoamingDesktop:
 
     def interrupt_actions(self, pet, *, preserve_pose=False):
         """中断指定角色参与的接触、手势及策略，可保留它的当前姿态。"""
+        self.social.interrupt(pet)
         self.end_pair_contact(pet, preserve_pose=preserve_pose)
         self.end_gesture(pet, preserve_pose=preserve_pose)
         if self.policy_controls(pet):
@@ -502,6 +505,7 @@ class RoamingDesktop:
         roles = {"self": actor, "home": self.home, "partner": partner}
         self.policy_runner = PolicyRunner(tree, roles, self.launch_policy_action, self.check_policy_condition)
         for pet in self.policy_runner.participants:
+            self.social.interrupt(pet)
             self.drop_duet(pet)
         self.policy_status = "running"
         self.policy_clock = time.monotonic()
@@ -843,6 +847,7 @@ class RoamingDesktop:
 
     def close(self):
         """停止局域网服务和本机定时器，并销毁访客与辅助界面。"""
+        self.social.close()
         self.local_visit_timer.stop()
         self.updates.stop()
         if self.release_notice is not None:

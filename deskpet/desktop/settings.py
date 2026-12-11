@@ -185,6 +185,16 @@ class SettingsDialog(QDialog):
         self.moves = choice(((name, name) for name in moves), home.dance_choice,
                             lambda value: setattr(home, "dance_choice", value))
         row(layout, "舞步", self.moves)
+        if self.desk:
+            director = self.desk.social
+            self.social = Switch(director.enabled, director.set_enabled)
+            self.social_status = label(director.status, self, 12)
+            self.social_status.setWordWrap(True)
+            row(layout, "干员自主互动（千问）", self.social, self.social_status)
+            detail = label("开启后会向阿里云发送相遇干员的角色卡、相对站位和可选动作，使用本机的 API 额度。", self, 12)
+            detail.setWordWrap(True)
+            detail.setObjectName("muted")
+            layout.addWidget(detail)
         layout.addSpacing(4)
         section(layout, "显示与运行")
         self.opacity = choice(((f"{value}% 不透明", value) for value in range(100, 19, -10)),
@@ -352,6 +362,8 @@ class SettingsDialog(QDialog):
                 status = "更改后重启桌宠。"
             self.gpu_status.setText(status)
         if self.tabs.currentIndex() == 0:
+            if self.desk:
+                self.social_status.setText(self.desk.social.status)
             self.passthrough.setChecked(self.home.mouse_passthrough)
             self.role.setText(self.home.rig.name + "…")
             self.role.setEnabled(self.home.can_switch_role and not self.home.pointer_locked())
