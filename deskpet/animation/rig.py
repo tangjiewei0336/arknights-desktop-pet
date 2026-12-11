@@ -463,14 +463,18 @@ class Rig:
         """将走路动画定位到指定的归一化相位。"""
         self.api.model_set_walk_phase(self.handle, phase)
 
-    def paint(self, painter):
-        """将裁剪后的帧绘制到骨骼局部坐标，返回覆盖的目标矩形。"""
+    def paint_rect(self):
+        """返回裁剪后的骨骼帧在局部坐标中的范围。"""
         # Keep the skeleton origin fixed while skipping the transparent atlas margins.
         unit = self.size / (DENSITY * self.frame.width())
         rect = self.paint_region
-        target = QRectF(rect.x()*unit-self.base.x()/DENSITY, rect.y()*unit-self.base.y()/DENSITY,
-                        rect.width()*unit, rect.height()*unit)
-        painter.drawImage(target, self.frame, QRectF(rect))
+        return QRectF(rect.x()*unit-self.base.x()/DENSITY, rect.y()*unit-self.base.y()/DENSITY,
+                      rect.width()*unit, rect.height()*unit)
+
+    def paint(self, painter):
+        """将裁剪后的帧绘制到骨骼局部坐标，返回覆盖的目标矩形。"""
+        target = self.paint_rect()
+        painter.drawImage(target, self.frame, QRectF(self.paint_region))
         return target
 
     def front_region(self, multiplier):

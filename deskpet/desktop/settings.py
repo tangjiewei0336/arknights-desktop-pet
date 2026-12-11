@@ -198,6 +198,19 @@ class SettingsDialog(QDialog):
         self.actual_fps = label("本机实时帧率采样中…", self, 12)
         self.actual_fps.setToolTip("每秒更新本机角色的实际绘制帧率。帧率上限也适用于所有访客。")
         row(layout, "最高渲染帧率", self.fps, self.actual_fps)
+        if QApplication.platformName() == "windows":
+            from deskpet.desktop.windows_performance import GPU_SETTING, render_adapters
+
+            options = [("系统默认", "")]
+            options.extend((f"{gpu.name}（适配器 {gpu.index}）", gpu.key) for gpu in render_adapters())
+            saved = home.settings.value(GPU_SETTING, "", type=str)
+            if saved and all(key != saved for _, key in options):
+                options.append(("已保存的 GPU 当前不可用", saved))
+            self.gpu = choice(options, saved, lambda key: home.settings.setValue(GPU_SETTING, key))
+            self.gpu.setMaximumWidth(310)
+            self.gpu_status = label("重启桌宠后生效", self, 12)
+            self.gpu_status.setWordWrap(True)
+            row(layout, "渲染 GPU", self.gpu, self.gpu_status)
         self.seating = Switch(home.window_seating_enabled, home.set_window_seating_enabled)
         row(layout, "允许坐上窗沿", self.seating)
         if self.desk:
@@ -331,6 +344,15 @@ class SettingsDialog(QDialog):
     def refresh(self):
         """刷新实际帧率和当前页面，保留正在输入的名字。"""
         self.refresh_frame_rate()
+        if hasattr(self, "gpu_status"):
+            display = self.home.gpu_display
+            if display and display.available and display.adapter:
+                status = f"当前使用 {display.adapter}。更改后重启桌宠。"
+            elif display and not display.available:
+                status = "当前使用软件渲染。更改后重启桌宠。"
+            else:
+                status = "更改后重启桌宠。"
+            self.gpu_status.setText(status)
         if self.tabs.currentIndex() == 0:
             self.passthrough.setChecked(self.home.mouse_passthrough)
             self.role.setText(self.home.rig.name + "…")

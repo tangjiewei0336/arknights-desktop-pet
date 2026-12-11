@@ -51,6 +51,18 @@ class FrameRateTest(unittest.TestCase):
                     self.assertEqual(timer.interval(), math.ceil(1000 / fps))
                     timer.stop()
 
+    def test_windows_over_budget_frame_leaves_time_for_input(self):
+        with (patch("deskpet.desktop.frame_rate.sys.platform", "win32"),
+              patch("deskpet.desktop.frame_rate.perf_counter") as clock):
+            timer = FrameClock(60)
+            self.addCleanup(timer.stop)
+            timer.frame.connect(lambda: setattr(clock, "return_value", .045))
+            clock.return_value = 0.
+            timer.start()
+            clock.return_value = .017
+            timer.timeout.emit()
+            self.assertEqual(timer.interval(), 2)
+
     def test_standalone_rate_survives_restart_and_invalid_settings(self):
         self.settings.setValue("frameRate", "bad")
         home = self.pet()

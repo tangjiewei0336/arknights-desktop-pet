@@ -2,12 +2,10 @@
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import math
+import sys
 from time import perf_counter
 
 from PySide6.QtCore import QMetaMethod, QObject, Qt, QTimer, Signal
-
-from deskpet.desktop.window_moves import move_input_windows
-
 
 FRAME_RATES = (30, 45, 60, 90, 120)
 DEFAULT_FRAME_RATE = 60
@@ -56,16 +54,17 @@ class FrameClock(QTimer):
         if len(draws) > 1:
             # Each job owns a different Spine model and QImage. QWidget and
             # Qt Quick access stays on this thread after all jobs have joined.
-            jobs = [_pose_workers().submit(draw) for draw, _, _ in draws]
-            try:
-                move_input_windows([placement for _, _, placement in draws if placement is not None])
-            finally:
-                for job in jobs:
-                    job.result()
+            jobs = [_pose_workers().submit(draw) for draw, _ in draws]
+            for job in jobs:
+                job.result()
         elif draws:
             draws[0][0]()
-        for _, present, _ in draws:
+        for _, present in draws:
             present()
+        if sys.platform == "win32" and self._deadline <= perf_counter() and self.isActive():
+            # An overdue precise timer can run again before Windows input and paint events.
+            # Give those events a turn when animation work has already consumed the budget.
+            super().start(2)
 
 
 @lru_cache(maxsize=len(FRAME_RATES))
@@ -100,12 +99,11 @@ class FrameTimer(QObject):
     def isActive(self):
         return self._clock is not None
 
-    def defer_draw(self, draw, present, position=None):
+    def defer_draw(self, draw, present):
         pending = self._clock.pending_draws if self._clock else None
         if pending is None:
             return False
-        placement = (self.parent(), position) if position is not None else None
-        pending.append((draw, present, placement))
+        pending.append((draw, present))
         return True
 
     def start(self):

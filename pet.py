@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QToolTi
 
 from deskpet import APP_ICON
 from deskpet.animation.operator_effects import OperatorEffects, TALULAH
+from deskpet.animation.actions.broom_ride import BroomRide
 from deskpet.animation.actions.tickle import tickle_pose
 from deskpet.animation.actions.use_item import UseItem
 from deskpet.animation.blink import blink_phase
@@ -684,13 +685,23 @@ class Amiya(QWidget):
             center = self.rig.flip_center()
             corner += self.basis().map(center) - QPointF(self.facing*center.x(), center.y())
         if self.mode in ("rest", "rise"):
-            corner.setY(self.rest_floor - anchor.y())
+            # Keep the viewport aligned with walking at the floor. Moving the
+            # native window on the last frame briefly moves the old GPU image.
+            corner.setY(clamp(self.rest_floor - anchor.y(), area.top(), area.bottom()+1-height))
             # A nearby occupied bench can shift the new seat away from the
             # starting pose. Keep the full seat in view during the transition.
             corner.setX(clamp(corner.x(), self.bench_rect.right()-width, self.bench_rect.left()))
         if self.mode in ("walk", "hover", "perch", "unperch"):
             corner.setX(clamp(corner.x(), area.left(), area.right()+1-width))
             corner.setY(clamp(corner.y(), area.top(), area.bottom()+1-height))
+        elif (self.mode in ("held", "pinned", "fall", "land", "pair")
+              and self.gpu_display is not None and self.gpu_display.available):
+            # Use the walking viewport limits during movement and pair actions. Extend them
+            # only when the sprite clears the small edge margin of its raster tile.
+            sprite = self.basis().mapRect(self.rig.paint_rect()).translated(self.root)
+            bounds = area.united(sprite.adjusted(6, 6, -6, -6).toAlignedRect())
+            corner.setX(clamp(corner.x(), bounds.left(), bounds.right()+1-width))
+            corner.setY(clamp(corner.y(), bounds.top(), bounds.bottom()+1-height))
         return corner.toPoint()
 
     def redraw(self, refresh_hover_area=False):
@@ -711,10 +722,14 @@ class Amiya(QWidget):
             self.move(corner)
         self.origin = self.root - QPointF(corner)
         ratio = self.devicePixelRatioF()
+        pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
+        # The bench and broom are painted in the background layer, so their
+        # actors can keep the same mesh renderer through standing and landing.
         mesh_enabled = bool(self.gpu_display and self.gpu_display.supports_mesh
-                            and not self.portal and not self.bench and self.descent is None
+                            and not self.portal and self.descent is None
                             and self.pin_hold.progress is None
-                            and self.mode not in ("pair", "gesture") and not self.rig.carrying
+                            and self.mode != "gesture" and (self.mode != "pair" or isinstance(pair, BroomRide))
+                            and not self.rig.carrying
                             and (self.rig.name != TALULAH or time.monotonic() < self.effects.ready_at))
         mesh_changed = self.rig.mesh_enabled != mesh_enabled
         self.rig.mesh_enabled = mesh_enabled
@@ -730,7 +745,6 @@ class Amiya(QWidget):
             self.paint_front(painter)
             painter.restore()
         elif self.descent is None:
-            pair = self.desktop.pair_contact if self.desktop and self.mode == "pair" else None
             drag_clip = self.rect()
             if pair is not None and pair.action == "drag" and pair.passenger is self:
                 drag_clip.setBottom(min(drag_clip.bottom(), pair.area.bottom()-corner.y()))
@@ -1517,7 +1531,7 @@ class Amiya(QWidget):
         return (self.mode == "held" or self.file_press is not None or self.rest_press is not None
                 or (self.mode == "hover" and any(button.isDown() for button in self.buttons)))
 
-    def sync_mouse_input(self):
+    def sync_mouse_input(self, *, preserve_window=False):
         """Apply the saved preference and temporary flight state to the native window."""
         enabled = self.passes_mouse_input
         if self.testAttribute(Qt.WA_TransparentForMouseEvents) == enabled:
@@ -1528,6 +1542,11 @@ class Amiya(QWidget):
         if self.cocoa_pointer is not None:
             self.cocoa_pointer.update(self, QCursor.pos())
             return
+        if preserve_window and visible and QApplication.platformName() == "windows":
+            from deskpet.desktop.windows_performance import set_layered_input_passthrough
+
+            if set_layered_input_passthrough(int(self.winId()), enabled):
+                return
         self.setWindowFlag(Qt.WindowTransparentForInput, enabled)
         if visible:
             self.show()
@@ -1536,7 +1555,7 @@ class Amiya(QWidget):
 
     def set_flight_passthrough(self, enabled):
         self.flight_passthrough = enabled
-        self.sync_mouse_input()
+        self.sync_mouse_input(preserve_window=True)
         self.redraw()
 
     def set_mouse_passthrough(self, enabled):
@@ -2789,14 +2808,8 @@ class Amiya(QWidget):
         if self.descent and not self.descent.airborne(self, dt):
             self.descent = None
         if batch_draw:
-            if self.mode == "walk":
-                position = None
-                if self.gpu_display is not None and self.gpu_display.shared and self.rig.paints_mesh():
-                    width, height = self.viewport_size(area)
-                    if (width, height) == (self.width(), self.height()):
-                        position = self.frame_corner(area, width, height)
-                if self.timer.defer_draw(self.rig.draw, self.redraw, position):
-                    return
+            if self.mode == "walk" and self.timer.defer_draw(self.rig.draw, self.redraw):
+                return
             self.rig.draw()
         self.redraw()
 
@@ -2818,7 +2831,12 @@ def run_desktop(app, role=None):
     with lock:
         from deskpet.network.roaming_ui import RoamingDesktop
         app.setQuitOnLastWindowClosed(False)
-        enable_gpu_display(app)
+        if app.platformName() == "windows":
+            from deskpet.desktop.windows_performance import GPU_SETTING, raise_process_priority
+
+            raise_process_priority()
+            settings = QSettings("ArknightsDesktopPet", "ArknightsDesktopPet")
+            enable_gpu_display(app, settings.value(GPU_SETTING, "", type=str))
         pet = Amiya(role)
         desktop = RoamingDesktop(pet)
         app.aboutToQuit.connect(desktop.close)

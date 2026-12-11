@@ -30,8 +30,9 @@ class RestTest(unittest.TestCase):
         with patch("pet.QSettings", return_value=settings):
             self.pet = Amiya(size=100)
         self.pet.timer.stop()
-        self.addCleanup(self.pet.rig.close)
+        self.addCleanup(lambda: self.pet.rig.close())
         self.addCleanup(self.pet.close)
+        self.addCleanup(self.pet.timer.stop)
 
     def select_rest(self):
         """通过测试右键菜单选择坐下休息。"""
@@ -56,6 +57,17 @@ class RestTest(unittest.TestCase):
         held = Qt.NoButton if kind == QMouseEvent.MouseButtonRelease else Qt.LeftButton
         ev = QMouseEvent(kind, local, QPointF(self.pet.pos())+local, button, held, Qt.NoModifier)
         self.app.sendEvent(self.pet, ev)
+
+    def test_rising_keeps_viewport_height_when_returning_to_walk(self):
+        pet = self.pet
+        pet.show()
+        pet.start_rest()
+        self.step()
+        pet.start_rise()
+        seated_y = pet.y()
+        self.step()
+        self.assertEqual(pet.mode, "walk")
+        self.assertEqual(pet.y(), seated_y)
 
     def test_sit_cannot_be_dragged_and_click_resumes_walk(self):
         """验证坐下时拖不动角色，单击会让它起身恢复走路。"""
