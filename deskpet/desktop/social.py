@@ -13,6 +13,7 @@ from PySide6.QtCore import QTimer
 from deskpet import ROOT
 from deskpet.animation.policy import validate_policy
 from deskpet.animation.roster import ROSTER
+from deskpet.animation.wheelchair import pair_allowed, uses_wheelchair
 from deskpet.social.planner import (
     ACTION_LABELS, MAX_DISTANCE, OP_NAMES, SYSTEM_PROMPT, ActorView, accept_choice,
     build_encounter, encounter_distance, make_payload,
@@ -119,7 +120,7 @@ class SocialDirector:
         if d.policy_runner is not None or d.gesture_action is not None or d.pair_contact is not None:
             return candidates
         for pet in (d.home, *d.visitor_pets):
-            if (pet.mode != "walk" or pet.exit_direction is not None
+            if (pet.mode != "walk" or pet.control.active or pet.exit_direction is not None
                     or pet.rig.name not in self.cards or not d.contact_available(pet)
                     or pet.grab_start is not None or pet.descent is not None or pet.tickle_started is not None
                     or (pet is d.home and (d.net.pending or d.net.active or d.outbound_delivery))
@@ -132,7 +133,8 @@ class SocialDirector:
     @staticmethod
     def view(pet):
         return ActorView(pet.rig.name, pet.root.x(), pet.root.y()-pet.ground_offset(),
-                         pet.rig.standing_height, pet.facing, pet.mode)
+                         pet.rig.standing_height, pet.facing, pet.mode,
+                         wheelchair=uses_wheelchair(pet.rig))
 
     def scene(self, pets):
         a, b = pets
@@ -145,6 +147,8 @@ class SocialDirector:
             for alias, actor, target in (("A", a, b), ("B", b, a)):
                 roles = {"self": actor, "partner": target, "home": self.desktop.home}
                 for op in OP_NAMES:
+                    if not pair_allowed(op, actor, target):
+                        continue
                     node = validate_policy({"op": op, "target": "partner"})
                     if self.desktop.check_policy_condition({"op": "can_start", "action": node}, roles):
                         yield alias, op

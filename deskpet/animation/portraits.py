@@ -4,6 +4,7 @@ from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from deskpet.animation import role_assets
+from deskpet.animation.outfits import valid_outfit
 from deskpet.animation.roster import ROSTER
 
 
@@ -22,11 +23,14 @@ def portrait_preview(role):
     return image
 
 
-def portrait(role):
+def portrait(role, outfit=""):
     """优先使用已安装的头像，资源缺失时显示预览。"""
     profile = ROSTER.get(role)
-    if profile is None:
+    if profile is None or not valid_outfit(role, outfit):
         return QPixmap()
-    path = role_assets.asset_path(role, f"portraits/{profile.asset}.png")
+    relative = f"portraits/{outfit or profile.asset}.png"
+    path = role_assets.ASSET_ROOT / relative
+    if not outfit or not path.is_file():
+        path = role_assets.asset_path(role, relative, outfit=outfit)
     image = QPixmap(str(path))
     return portrait_preview(role) if image.isNull() else image

@@ -6,7 +6,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtGui import QBitmap, QColor, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
@@ -14,8 +14,8 @@ from deskpet.animation.rig import DENSITY, Rig, ROOT
 from deskpet.animation.roster import ROSTER
 
 
-def keep_atlas_region(rig, name, color=None):
-    """保留一个图集块，隔离要测量的袖片；可选用纯色测试透明度。"""
+def atlas_region(rig, name):
+    """取得图集块在原纹理中的矩形。"""
     asset = ROSTER[rig.name].asset
     atlas = (ROOT / "assets" / f"{asset}.atlas").read_text()
     fields = re.search(rf"^{re.escape(name)}\n  rotate: (\w+)\n  xy: (\d+), (\d+)\n  size: (\d+), (\d+)",
@@ -24,7 +24,12 @@ def keep_atlas_region(rig, name, color=None):
     x, y, width, height = map(int, values)
     if rotation in ("true", "90", "270"):
         width, height = height, width
-    rect = QRect(x, y, width, height)
+    return QRect(x, y, width, height)
+
+
+def keep_atlas_region(rig, name, color=None):
+    """保留一个图集块，隔离要测量的袖片；可选用纯色测试透明度。"""
+    rect = atlas_region(rig, name)
     fmt = QImage.Format_RGBA8888_Premultiplied
     source = QImage(rig.texture, rig.width, rig.height, rig.width*4, fmt)
     texture = QImage(source.size(), fmt)
@@ -99,6 +104,86 @@ class HoverArmsTest(unittest.TestCase):
             self.assertEqual(rig.frame, coat)
             if weight == 1.:
                 self.assertLess(rig.palm(0).y(), palm.y()-.15*rig.standing_height)
+
+    def test_torso_cloth_keeps_the_authored_pose_during_hand_ik(self):
+        """同一帧举手或伸手不拉动披风、围巾和包带，时间推进时保留待机动画。"""
+        for role, panel in (("妮芙", "F_Cloak"), ("酒神", "F_L_WL_B"),
+                            ("玛恩纳", "F_Bag_Rope"), ("圣约送葬人", "F_R_Scarf_A")):
+            with self.subTest(role=role):
+                rig = self.rig(role)
+                keep_atlas_region(rig, panel)
+                rig.walk(False)
+                rig.step(.4, 0, 0., 0.)
+                original = rig.frame.copy()
+                self.assertTrue(any(original.constBits()[3::4]))
+                palm = rig.palm(1)
+                for hands in (.3, .7, 1., .45, 0.):
+                    rig.step(0., 0, 0., 0., hands=hands)
+                    self.assertEqual(rig.frame, original, hands)
+                    if hands == 1.:
+                        self.assertLess(rig.palm(1).y(), palm.y()-.15*rig.standing_height)
+                rig.aim_hand(1, rig.shoulder(1)+rig.arm_span(1)*QPointF(.7, -.58))
+                self.assertEqual(rig.frame, original)
+                rig.step(.45, 0, 0., 0.)
+                self.assertNotEqual(rig.frame, original)
+
+    def test_wrist_straps_follow_the_fastening_without_rotating_with_the_arm(self):
+        """手腕移动时挂带一起升起，保持自然垂下的长度。"""
+        for role, panel in (("白金", "F_R_daizi1"), ("可露希尔", "F_L_Belt_II")):
+            with self.subTest(role=role):
+                rig = self.rig(role)
+                keep_atlas_region(rig, panel)
+                rig.walk(False)
+                rig.step(.4, 0, 0., 0.)
+                boxes = []
+                for hands in (0., .3, .7, 1.):
+                    rig.step(0., 0, 0., 0., hands=hands)
+                    mask = rig.frame.createAlphaMask(Qt.ThresholdDither)
+                    box = QRegion(QBitmap.fromImage(mask)).boundingRect()
+                    self.assertFalse(box.isEmpty())
+                    boxes.append(box)
+                    self.assertAlmostEqual(box.height(), boxes[0].height(), delta=2)
+                    self.assertAlmostEqual(box.width(), boxes[0].width(), delta=2)
+                self.assertLess(boxes[-1].top(), boxes[0].top()-.5*boxes[0].height())
+
+    def test_sleeve_seams_stay_connected_while_lifted_and_dancing(self):
+        """检查肘部在提起、挥手和欢呼时的实际像素连通性。"""
+        for role, side in (("缄默德克萨斯", 0), ("赫拉格", 1), ("玛恩纳", 1)):
+            for size in (.6, 1.):
+                with self.subTest(role=role, size=size):
+                    rig = self.rig(role, size)
+                    rig.walk(False)
+                    rig.step(.4, 0, 0., 0., redraw=False)
+                    for dance in (None, (.45, 1., 1., .9, 0., 1.), (.35, 1., 1., .9, 1., 0.),
+                                  (1.55, 1., 1., .9, 0., 1.)):
+                        rig.step(0., 0, float(dance is None), 0., dance=dance, redraw=False)
+                        pixels = arm_pixels(rig, side)
+                        count = len(pixels)
+                        self.assertGreater(count, 25)
+                        self.assertGreater(largest_piece(pixels), .9*count, dance)
+
+    def test_raised_palms_are_visible_beside_the_hair(self):
+        """在整个人物合成后移除掌部贴图，检查两只手实际露出的像素。"""
+        for role, palms in (("烛煌", ("C_Hand_RB", "B_R_Hand")),
+                            ("凯尔希", ("F_Palm_L", "F_Hand_R")),
+                            ("荒芜拉普兰德", ("F_L_Hand_A", "F_R_Hand"))):
+            rig = self.rig(role)
+            rig.walk(False)
+            rig.step(.4, 0, 0., 0., hands=1.)
+            original = bytes(rig.frame.constBits())
+            texture = rig.texture
+            for palm in palms:
+                with self.subTest(role=role, palm=palm):
+                    source = QImage(texture, rig.width, rig.height, rig.width*4,
+                                    QImage.Format_RGBA8888_Premultiplied).copy()
+                    painter = QPainter(source)
+                    painter.setCompositionMode(QPainter.CompositionMode_Source)
+                    painter.fillRect(atlas_region(rig, palm), Qt.transparent)
+                    painter.end()
+                    rig.texture = bytes(source.constBits())
+                    rig.draw()
+                    changed = sum(a != b for a, b in zip(original[::4], rig.frame.constBits()[::4]))
+                    self.assertGreater(changed, 100)
 
     def test_mostima_does_not_lose_sleeve_coverage_during_walk_to_hover(self):
         """验证莫斯提马的前臂在行走转举手时不会被镜像插值压成细线。"""

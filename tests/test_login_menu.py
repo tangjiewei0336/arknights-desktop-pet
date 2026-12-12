@@ -68,6 +68,10 @@ class LoginMenuTest(unittest.TestCase):
         choice = roles.findItems("万顷", Qt.MatchExactly)[0]
         roles.scrollToItem(choice)
         QTest.mouseClick(roles.viewport(), Qt.LeftButton, pos=roles.visualItemRect(choice).center())
+        self.assertIs(home.role_picker, picker)
+        self.assertEqual(home.rig.name, "阿米娅")
+        self.assertEqual(picker.name_label.text(), "万顷")
+        picker.apply_button.click()
         self.assertIsNone(home.role_picker)
         self.assertFalse(home.menu_open)
         self.assertEqual(home.windowTitle(), "万顷")
@@ -77,7 +81,7 @@ class LoginMenuTest(unittest.TestCase):
         def check_guest(actions):
             """检查访客菜单只有允许的动作且不出现设置子菜单。"""
             self.assertEqual({text for text, action in actions.items() if action.isEnabled() and not action.isSeparator()},
-                             {"坐下休息", "后空翻", "送回主人身边"})
+                             {"坐下休息", "后空翻", "坐上轮椅", "送回主人身边"})
             self.assertFalse(actions["单人操作"].isEnabled())
             self.assertFalse(any(action.menu() for action in actions.values()))
         self.with_menu(visitor, check_guest)

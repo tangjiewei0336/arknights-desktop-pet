@@ -3,12 +3,14 @@ import ctypes as ct
 import os
 import re
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, QSettings, QSize, Qt
 from PySide6.QtGui import QBitmap, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
@@ -22,6 +24,12 @@ class RenderingTest(unittest.TestCase):
     def setUpClass(cls):
         """创建渲染、命中和透明窗口测试所用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        """命中测试使用独立配置，避免桌面开启的鼠标穿透影响结果。"""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        settings = QSettings(str(root / "render.ini"), QSettings.IniFormat)
+        self.enterContext(patch("pet.QSettings", return_value=settings))
 
     def test_desktop_sizes_keep_the_original_character_proportions(self):
         """验证统一的桌面倍率保留素材身高差，三档同步缩放坐姿和步幅。"""
@@ -110,7 +118,10 @@ class RenderingTest(unittest.TestCase):
                 pet.paint_front(painter)
                 painter.end()
                 painted = visible_region(clean, pet.size())
-                self.assertEqual(pet.mask(), painted)
+                painter = QPainter(clean)
+                pet.paint_overlays(painter)
+                painter.end()
+                self.assertEqual(pet.mask(), visible_region(clean, pet.size()))
                 self.assertTrue((pet.input_region - painted).isEmpty())
                 for kind, side, center, _ in pet.grip_targets():
                     self.assertTrue(pet.input_region.contains(center.toPoint()))
@@ -282,7 +293,6 @@ class RenderingTest(unittest.TestCase):
                 pet.redraw()
                 backing = pet.frame.copy()
                 pet.owner = ""
-                pet.name_rect = QRect()
                 for facing, angle in ((-1, -.2), (1, 0.), (-1, .7)):
                     pet.facing, pet.angle = facing, angle
                     pet.root.setX(pet.root.x()+12.25)
@@ -302,11 +312,14 @@ class RenderingTest(unittest.TestCase):
                     painter.setRenderHint(QPainter.SmoothPixmapTransform)
                     pet.paint_front(painter)
                     painter.end()
-                    self.assertEqual(backing, clean)
-                    self.assertEqual(pet.frame, clean)
                     mask = clean.scaled(pet.size()).createAlphaMask(Qt.ThresholdDither)
                     mask.setDevicePixelRatio(1.)
                     reference = QRegion(QBitmap.fromImage(mask))
+                    painter = QPainter(clean)
+                    pet.paint_overlays(painter)
+                    painter.end()
+                    self.assertEqual(backing, clean)
+                    self.assertEqual(pet.frame, clean)
                     # Test both sides of jagged silhouette edges while the
                     # interaction path is still reading single alpha samples.
                     for rect in reference:

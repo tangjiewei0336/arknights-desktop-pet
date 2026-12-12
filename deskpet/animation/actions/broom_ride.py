@@ -22,6 +22,7 @@ class BroomRide(PairAction):
             self.pilot, self.rider = actor, passenger
         else:
             self.pilot, self.rider = passenger, actor
+        self.front_index = self.pets.index(self.pilot)
         self.crew = (self.pilot, self.rider) if self.rider else (self.pilot,)
         height = self.pilot.rig.standing_height
         self.crew_height = max(pet.rig.standing_height for pet in self.crew)

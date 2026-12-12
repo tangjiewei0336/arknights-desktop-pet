@@ -9,6 +9,7 @@ from PySide6.QtNetwork import QAbstractSocket, QHostAddress, QNetworkInterface, 
 
 from deskpet.desktop.screen_edges import WALK_DIRECTION
 from deskpet.network.file_identity import FileIdentity
+from deskpet.animation.outfits import valid_outfit
 from deskpet.animation.roster import ROSTER
 
 
@@ -132,6 +133,7 @@ class Roaming(QObject):
         self.name = name
         self.identity_directory = identity_directory
         self.role = "阿米娅"
+        self.outfit = ""
         self.file_port = 0
         self.accept_delivery = lambda peer, batch: False
         self.identity = ""
@@ -401,6 +403,8 @@ class Roaming(QObject):
         def request():
             """在连接就绪后发送带本机身份、目标和角色姿态的串门请求。"""
             wire_offer = offer | self.direction_fields(offer["direction"])
+            if self.outfit and valid_outfit(offer["role"], self.outfit):
+                wire_offer["outfit"] = self.outfit
             link.send("visit", app=PROTOCOL, src=self.identity, dst=target, name=self.name, **wire_offer)
 
         if connected:
@@ -504,6 +508,8 @@ class Roaming(QObject):
                 return
             link.peer = src
             link.offer = {k: msg[k] for k in ("role", "size")}
+            if msg.get("outfit") and valid_outfit(msg["role"], msg["outfit"]):
+                link.offer["outfit"] = msg["outfit"]
             link.offer["direction"] = msg["direction"] if "delivery" in msg else self.visit_direction(msg)
             if node_id(msg.get("delivery")):
                 link.offer["delivery"] = msg["delivery"]

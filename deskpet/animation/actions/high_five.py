@@ -4,13 +4,13 @@ from PySide6.QtCore import QPointF
 from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._pair import FaceToFaceAction, step_grounded
 from deskpet.animation.contacts import reach_hand, world_anchor
-from deskpet.animation.roster import ROSTER
 
 
 class HighFive(FaceToFaceAction):
     """为两名角色安排相对站位，并将两只手掌伸向同一接触点。"""
 
     action = "high_five"
+    front_index = 1
     windup_time = .42
     contact_start = .56
     contact_end = .73
@@ -21,11 +21,13 @@ class HighFive(FaceToFaceAction):
         super().__init__(actor, passenger)
         # Each pet faces inward once planted. Use its forward shoulder,
         # including characters which only expose one usable arm.
-        self.hands = tuple(max(ROSTER[pet.rig.name].hand_sides,
+        self.hands = tuple(max(pet.rig.profile.hand_sides,
                                key=lambda side: pet.rig.shoulder(side).x())
                            for pet in self.pets)
         front = sum(pet.rig.shoulder(side).x() for pet, side in zip(self.pets, self.hands))
-        gap = max(.18*min(self.heights), front+.14*sum(self.heights))
+        # Reserve space between both faces for raised palms and cuffs.
+        reach = sum(pet.rig.arm_span(side) for pet, side in zip(self.pets, self.hands))
+        gap = max(.18*min(self.heights), front+.84*reach)
         self.plan_meeting(gap)
 
     def gesture(self, dt, elapsed):
@@ -33,6 +35,7 @@ class HighFive(FaceToFaceAction):
         lift = ease(elapsed/self.windup_time)
         release = ease((elapsed-self.contact_end)/(self.end_time-self.contact_end))
         weight = lift*(1.-release)
+        self.contact_active = weight > .04
         strike = ease((elapsed-self.windup_time)/(self.contact_start-self.windup_time))
         strike *= 1.-ease((elapsed-self.contact_end)/.19)
         for pet, direction, x in zip(self.pets, self.directions, self.stage):
@@ -45,14 +48,18 @@ class HighFive(FaceToFaceAction):
             # A taller pet bends its knees before reaching down to the shorter one.
             dip = min(.24*height, .8*(max(shoulder_y)-y))
             pet.rig.crouch(dip*weight, redraw=False)
+            # Lift the chin slightly. Long bangs otherwise hide the point
+            # of contact even when the two palms meet exactly.
+            pet.rig.rotate_joint("head", -12., weight, redraw=False)
             pet.root.setY(self.floor+pet.rig.support()[2])
 
         shoulders = tuple(world_anchor(pet, "shoulder", hand) for pet, hand in zip(self.pets, self.hands))
-        fraction = self.heights[0]/sum(self.heights)
+        lengths = [pet.rig.arm_span(side) for pet, side in zip(self.pets, self.hands)]
+        fraction = lengths[0]/max(1., sum(lengths))
         meeting = shoulders[0]*(1.-fraction)+shoulders[1]*fraction
-        rise = .09*min(self.heights)-.05*abs(self.heights[0]-self.heights[1])
+        rise = .078*min(self.heights)-.05*abs(self.heights[0]-self.heights[1])
         meeting -= QPointF(0., max(0., rise))
         for pet, hand, shoulder, direction, height in zip(
                 self.pets, self.hands, shoulders, self.directions, self.heights):
-            ready = shoulder+QPointF(-direction*.025*height, -.14*height)
-            reach_hand(pet, hand, ready*(1.-strike)+meeting*strike, weight, redraw=False)
+            ready = shoulder+QPointF(direction*.115*height, -.09*height)
+            reach_hand(pet, hand, ready*(1.-strike)+meeting*strike, weight, redraw=False, elbow_down=True)

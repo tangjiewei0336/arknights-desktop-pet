@@ -6,7 +6,6 @@ from PySide6.QtCore import QPointF
 from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._gesture import GestureAction
 from deskpet.animation.contacts import free_hands, reach_hand
-from deskpet.animation.roster import ROSTER
 
 
 class Wave(GestureAction):
@@ -23,7 +22,7 @@ class Wave(GestureAction):
         """初始化挥手手势，并选定参与动作的一侧手臂。"""
         super().__init__(actor, duration=duration, intensity=intensity, target=target)
         self.hand = max(free_hands(self.rig), key=lambda side: self.rig.shoulder(side).x())
-        sides = ROSTER[self.rig.name].hand_sides
+        sides = self.rig.profile.hand_sides
         center = self.rig.shoulder(1-self.hand) if len(sides) == 2 else self.rig.hip()
         self.outward = 1. if self.rig.shoulder(self.hand).x() >= center.x() else -1.
 

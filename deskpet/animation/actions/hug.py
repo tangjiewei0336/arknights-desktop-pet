@@ -3,7 +3,7 @@ from PySide6.QtCore import QPointF
 
 from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._pair import FaceToFaceAction, step_grounded
-from deskpet.animation.blink import blink_phase
+from deskpet.animation.blink import BLINK_DURATION, CLOSED_PHASE
 from deskpet.animation.contacts import free_hands, reach_hand, world_anchor
 from deskpet.animation.rig import CHEST
 from deskpet.desktop.contact_overlay import ContactOverlay
@@ -19,7 +19,6 @@ class Hug(FaceToFaceAction):
 
     def __init__(self, actor, passenger):
         super().__init__(actor, passenger)
-        self.overlay = None
         self.front_index = 0 if self.heights[0] < self.heights[1] else 1
         self.hands = tuple(sorted(free_hands(p.rig), key=lambda s: p.rig.shoulder(s).x(),
                                   reverse=True) for p in self.pets)
@@ -31,9 +30,14 @@ class Hug(FaceToFaceAction):
         spans = []
         for pet, other, hands in zip(self.pets, reversed(self.pets), self.hands):
             side = hands[0]
-            near_chest = other.rig.grip_point(CHEST, 0).x()+.025*other.rig.standing_height
-            spans.append(pet.rig.shoulder(side).x()+.75*pet.rig.arm_span(side)+near_chest)
-        gap = max(.13*min(self.heights), min(spans))
+            near_chest = other.rig.grip_point(CHEST, 0).x()+.02*other.rig.standing_height
+            spans.append(pet.rig.shoulder(side).x()+.91*pet.rig.arm_span(side)+near_chest)
+        # A short sleeve or an occupied leading arm must not pull the two
+        # heads to the same position. The outer hand can rest on the side.
+        # A mouth can be well forward of the root, especially on rigs
+        # carrying a clipboard. Reserve space between faces, not roots.
+        face_gap = sum(p.rig.mouth().x() for p in self.pets)+.17*min(self.heights)
+        gap = max(.21*min(self.heights), face_gap, min(spans))
         self.step_in = .075*min(self.heights)
         self.plan_meeting(gap+2.*self.step_in)
 
@@ -52,39 +56,47 @@ class Hug(FaceToFaceAction):
             # Bend the taller partner toward the shorter one's shoulder.
             dip = min(.22*self.heights[i], .86*(max(chests)-chests[i]))
             pet.rig.crouch(dip*weight, redraw=False)
-            pet.rig.rotate_joint("chest", 8., weight, redraw=False)
-            pet.rig.rotate_joint("head", -14. if i else -8., weight, redraw=False)
+            pet.rig.rotate_joint("chest", 3., weight, redraw=False)
+            pet.rig.rotate_joint("head", -11. if i else -8., weight, redraw=False)
             pet.root.setY(self.floor+pet.rig.support()[2])
             # The initiator smiles first, the partner responds as the arms close.
             if pet.face_override is None and (.12 if i == 0 else .30) < elapsed < self.end_time-.16:
                 pet.rig.set_action_face(1)
-                phase = blink_phase(elapsed-self.contact_start-.06*i)
-                if phase is not None:
+                # Keep the relaxed expression while resting on the shoulder.
+                # Both transitions sample the model's calibrated eyelid track.
+                start = self.contact_start+.06*i
+                duration = self.contact_end-start
+                time = elapsed-start
+                if 0. < time < duration:
+                    phase = min(time/BLINK_DURATION,
+                                max(CLOSED_PHASE, 1.-(duration-time)/BLINK_DURATION))
                     pet.rig.set_blink(phase)
 
-        for pet, other, hands in zip(self.pets, reversed(self.pets), self.hands):
+        for i, (pet, other, hands) in enumerate(zip(self.pets, reversed(self.pets), self.hands)):
             chest, hip = world_anchor(other, "chest"), world_anchor(other, "hip")
             for level, side in enumerate(hands):
                 shoulder = world_anchor(pet, "shoulder", side)
-                # Land on the near side of the partner's upper body. The
-                # second arm wraps lower so the wrists never aim at one point.
-                along = (.04 if pet is self.actor else .23) if level == 0 else .60
+                # The visible wrapping arm crosses the ribcage, the opposite
+                # sleeve goes under it. Keep the elbows low on the way out too.
+                along = .76 if level else (.30 if i == self.front_index else .55)
                 target = chest+(hip-chest)*along
-                target += QPointF(other.facing*(.025 if level == 0 else .10)*other.rig.standing_height, 0.)
-                ready = shoulder+QPointF(-pet.facing*.16*pet.rig.arm_span(side), -.08*pet.rig.standing_height)
-                wrap = ease((elapsed-.14)/(self.contact_start-.14))
-                reach_hand(pet, side, ready*(1.-wrap)+target*wrap, weight, redraw=False)
+                target += QPointF(other.facing*(.02 if level == 0 else .10)*other.rig.standing_height, 0.)
+                ready = shoulder+QPointF(pet.facing*.46, .82)*pet.rig.arm_span(side)
+                reach_hand(pet, side, ready*(1.-weight)+target*weight, weight, redraw=False, elbow_down=True)
 
     def advance(self, dt):
         running = super().advance(dt)
         elapsed = self.elapsed-self.approach_time
         # Keep the smaller face visible, even when that operator initiated
         # the hug. Only the other operator's wrapping arm comes forward.
-        if .25 <= elapsed <= self.end_time-.18:
+        self.contact_active = .25 <= elapsed <= self.end_time-.18
+        if self.contact_active:
             front, back = self.pets[self.front_index], self.pets[1-self.front_index]
             if self.overlay is None:
                 front.raise_()
                 self.overlay = ContactOverlay()
+                from deskpet.animation.contact_layers import contact_layers
+                self.overlay.layers = contact_layers(self)
             self.overlay.refresh(back, front, self.hands[1-self.front_index][0])
         elif self.overlay is not None:
             self.overlay.hide()

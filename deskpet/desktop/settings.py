@@ -201,6 +201,15 @@ class SettingsDialog(QDialog):
         self.opacity = choice(((f"{value}% 不透明", value) for value in range(100, 19, -10)),
                               home.opacity_percent, home.set_character_opacity)
         row(layout, "人物透明度", self.opacity)
+        self.head_labels = Switch(home.show_head_labels, home.set_show_head_labels)
+        detail = label("关闭后隐藏名字。蓝色箭头代表自己，绿色代表好友，单机访客无箭头。", self, 12)
+        detail.setWordWrap(True)
+        row(layout, "显示头部标签", self.head_labels, detail)
+        if self.desk:
+            self.fullscreen = Switch(self.desk.show_in_fullscreen, self.desk.set_show_in_fullscreen)
+            detail = label("关闭后，其他应用全屏时隐藏该屏幕上的干员和道具，退出全屏后恢复。", self, 12)
+            detail.setWordWrap(True)
+            row(layout, "全屏时显示桌宠", self.fullscreen, detail)
         self.passthrough = Switch(home.mouse_passthrough, home.set_mouse_passthrough)
         row(layout, "鼠标穿透", self.passthrough, label("隐藏媒体控制，从菜单栏或托盘恢复", self, 12))
         self.fps = choice(((f"{rate} FPS", rate) for rate in FRAME_RATES), home.frame_rate, self.change_frame_rate)
@@ -233,7 +242,7 @@ class SettingsDialog(QDialog):
                                     self.desk.desktop_pet_limit, self.desk.set_desktop_pet_limit)
             row(layout, "桌面人数上限", self.pet_limit, label("局域网来访和送件优先，单机访客会让位", self, 12))
             self.visits = Switch(self.desk.local_visit_timer.isActive(), self.desk.set_local_visits)
-            row(layout, "单机随机串门", self.visits)
+            row(layout, "单机随机串门", self.visits, label("在「切换干员」里右键头像可屏蔽或解除屏蔽", self, 12))
         self.startup = Switch(False, self.set_startup)
         try:
             self.startup.setChecked(autostart.is_enabled())

@@ -30,6 +30,21 @@ BLINK_WINDOWS = {
     "build_char_2012_typhon": (2.667, 2.983, 3.333),
     "build_char_213_mostma": (2.300, 2.416, 2.533),
     "build_char_274_astesi": (.867, 1.000, 1.167),
+    "build_char_1032_excu2": (1.533, 1.733, 1.933),
+    "build_char_4193_lemuen": (2.000, 2.167, 2.333),
+    # Młynar keeps his eyes shut from 3.4 to 7.2 seconds in Relax.
+    "build_char_4064_mlynar": (3.233, 3.450, 7.433),
+    "build_char_293_thorns": (1.867, 2.100, 2.333),
+    "build_char_1040_blaze2": (1.733, 1.917, 2.200),
+    "build_char_4146_nymph": (2.033, 2.350, 2.667),
+    "build_char_134_ifrit": (1.167, 1.267, 1.433),
+    "build_char_1038_whitw2": (1.233, 1.417, 1.567),
+    "build_char_003_kalts": (1.267, 1.383, 1.467),
+    "build_char_1042_phatm2": (2.667, 2.867, 3.067),
+    "build_char_4116_blkkgt": (1.133, 1.467, 1.767),
+    "build_char_204_platnm": (1.567, 1.733, 1.900),
+    "build_char_2027_wang": (2.667, 2.917, 3.200),
+    "build_char_4228_closur": (1.333, 1.733, 2.033),
 }
 
 BLINK_DURATION = .20

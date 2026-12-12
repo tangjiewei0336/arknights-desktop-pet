@@ -72,6 +72,23 @@ class SocialPlannerTest(unittest.TestCase):
         self.assertIs(validate_policy(drag)["hold"], False)
         self.assertIsNone(accept_choice({"choice": "B.drag", "hold": True}, scene))
 
+    def test_push_requires_one_seated_passenger_and_a_prepared_direction(self):
+        available = [("A", "push_wheelchair"), ("B", "push_wheelchair")]
+        seated_a = replace(self.a, wheelchair=True)
+        seated_b = replace(self.b, wheelchair=True)
+        self.assertIsNone(self.encounter(available=available))
+        self.assertIsNone(self.encounter(seated_a, seated_b, available))
+        self.assertIsNone(self.encounter(seated_a, self.b, available[:1]))
+        for a, b, pusher, rider in ((seated_a, self.b, "B", "A"), (self.a, seated_b, "A", "B")):
+            scene = self.encounter(a, b, available)
+            payload = make_payload(scene, {})
+            self.assertEqual(payload["角色"][rider]["状态"], "坐轮椅移动")
+            self.assertEqual(payload["角色"][pusher]["状态"], "自由行走")
+            self.assertEqual(set(payload["候选"]), {f"{pusher}.push_wheelchair", "none"})
+            choice = accept_choice({"choice": f"{pusher}.push_wheelchair"}, scene)
+            self.assertEqual(validate_policy(choice.policy()),
+                             {"op": "push_wheelchair", "actor": "self", "target": "partner"})
+
     def test_reciprocal_greeting_uses_two_available_gestures(self):
         scene = self.encounter(available=[("B", "wave"), ("A", "nod")])
         choice = accept_choice({"choice": "B.greet"}, scene)

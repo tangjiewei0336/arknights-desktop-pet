@@ -10,7 +10,20 @@
 Rig.walk(enabled)
 ```
 
-`enabled=True` 切到行走轨道，`False` 切到待机轨道。返回 `None`。
+`enabled=True` 切到行走轨道，`False` 切到待机轨道。使用通用轮椅的乘员保持坐姿，开关只控制车轮是否随移动转动。返回 `None`。
+
+### `set_wheelchair` { #set_wheelchair }
+
+```python
+from deskpet.animation.wheelchair import uses_wheelchair
+
+if not uses_wheelchair(pet.rig):
+    pet.set_wheelchair(True)
+```
+
+在桌面上调用 `Amiya.set_wheelchair(enabled)` 可让角色坐上或离开通用轮椅。切换成功时会按轮底或脚底重新贴地并返回 `True`。角色需要处于行走或悬停状态，传送和起跳期间无法切换。蕾缪安的轮椅随模型自带，两套服装都无法移除轮椅。判断任一角色是否坐轮椅应使用 `uses_wheelchair(rig)`。
+
+单独渲染骨骼时，`Rig.set_wheelchair(True)` 会先切入坐姿，等过渡结束再确定轮椅的几何位置。`rig.wheelchair_layout.ground` 是轮底锚点，`handles` 是两根推把的位置，坐标均为局部逻辑像素。`Rig.set_wheelchair(False)` 恢复原有步态。该方法返回 `None`。[轮椅图层与锚点](../../../deskpet/animation/wheelchair.py) · [推轮椅](../actions/push_wheelchair.md)
 
 ### `walk_phase` { #walk_phase }
 

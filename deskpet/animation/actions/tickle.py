@@ -7,7 +7,6 @@ from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._gesture import GestureAction
 from deskpet.animation.contacts import free_hands
 from deskpet.animation.rig import CHEST, HAND, LEG
-from deskpet.animation.roster import ROSTER
 
 
 def _dodge_feet(rig, phase, intensity, weight, contact):
@@ -30,7 +29,7 @@ def _dodge_feet(rig, phase, intensity, weight, contact):
 
 def _guard_torso(rig, phase, weight, contact, pointing):
     chest, hip = rig.grip_point(CHEST, 0), rig.hip()
-    hands = sorted(ROSTER[rig.name].hand_sides, key=lambda side: rig.shoulder(side).x())
+    hands = sorted(rig.profile.hand_sides, key=lambda side: rig.shoulder(side).x())
     empty = free_hands(rig)
     for index, side in enumerate(hands):
         if contact == (HAND, side):

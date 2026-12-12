@@ -185,7 +185,9 @@ class PetFrameDisplay(QObject):
         self._sync()
 
     def _sync(self):
-        if not self.available or not self.widget.isVisible() or self.widget.isMinimized() or self._frame.isNull():
+        # Seated sprites are already part of the same surface as their bench.
+        if (not self.available or not self.widget.isVisible() or self.widget.isMinimized()
+                or self._frame.isNull() or getattr(self.widget, "bench", None)):
             self.window.hide()
             return
         owner = self.widget.windowHandle()
@@ -219,7 +221,8 @@ class PetFrameDisplay(QObject):
         size = bounds.size()
         ratio = self.window.devicePixelRatio()
         font = self.widget.font()
-        key = (self.widget.owner, font, size, ratio)
+        key = (self.widget.owner, self.widget.badge_arrow, self.widget.show_head_labels,
+               self.widget.badge_below, font, size, ratio)
         if key != self._badge_key:
             image = QImage(size * ratio, QImage.Format_ARGB32_Premultiplied)
             image.setDevicePixelRatio(ratio)

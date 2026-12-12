@@ -42,8 +42,9 @@ class SocialDesktopTest(unittest.TestCase):
             pet.facing = 1 if i == 0 else -1
         self.future = Future()
         self.request = self.enterContext(patch("deskpet.desktop.social.request_decision", return_value=self.future))
+        roles = (self.home.rig.name, self.guest.rig.name, "蕾缪安")
         self.enterContext(patch("deskpet.desktop.social.load_roster_cards",
-                                return_value={p.rig.name: {"traits": "干员"} for p in (self.home, self.guest)}))
+                                return_value={name: {"traits": "干员"} for name in roles}))
         self.enterContext(patch.dict(os.environ, {"DASHSCOPE_API_KEY": "test-dummy"}))
 
     def test_opt_in_and_real_pair_executor(self):
@@ -80,6 +81,56 @@ class SocialDesktopTest(unittest.TestCase):
         self.future.set_result({"choice": "A.wave"})
         self.social.tick()
         self.assertIsNone(self.desk.policy_runner)
+
+    def test_seated_home_can_be_pushed_by_a_passing_guest(self):
+        self.home.set_wheelchair(True)
+        self.social.set_enabled(True)
+        self.social.tick()
+        payload, = self.request.call_args.args
+        choices = payload["候选"]
+        self.assertIn("B.push_wheelchair", choices)
+        self.assertNotIn("A.push_wheelchair", choices)
+        for who in ("A", "B"):
+            for action in ("drag", "hand_run", "carry", "broom_ride"):
+                self.assertNotIn(f"{who}.{action}", choices)
+        self.future.set_result({"choice": "B.push_wheelchair"})
+        self.social.tick()
+        pair = self.desk.pair_contact
+        self.assertEqual((pair.action, pair.actor, pair.passenger),
+                         ("push_wheelchair", self.guest, self.home))
+        for _ in range(500):
+            if self.desk.pair_contact is None:
+                break
+            self.desk.advance_pair_contact(self.guest, .04)
+        self.desk.advance_policy()
+        self.assertEqual(self.desk.policy_status, "completed")
+        self.assertTrue(self.home.rig.wheelchair)
+        self.assertGreater(self.home.rig.chair_travel, 0.)
+
+    def test_stale_push_is_discarded_if_guest_stands_up(self):
+        self.guest.set_wheelchair(True)
+        self.social.set_enabled(True)
+        self.social.tick()
+        self.assertIn("A.push_wheelchair", self.request.call_args.args[0]["候选"])
+        # Change the rig without sending an interaction signal to exercise
+        # the second scene preparation that runs when a reply arrives.
+        self.guest.rig.set_wheelchair(False)
+        self.future.set_result({"choice": "A.push_wheelchair"})
+        self.social.tick()
+        self.assertIsNone(self.desk.pair_contact)
+        self.assertIsNone(self.desk.policy_runner)
+
+    def test_lemuen_uses_her_own_chair_in_the_encounter_view(self):
+        self.guest.switch_role("蕾缪安")
+        self.assertFalse(self.guest.rig.wheelchair)
+        self.assertTrue(self.social.view(self.guest).wheelchair)
+        self.social.set_enabled(True)
+        self.social.tick()
+        choices = self.request.call_args.args[0]["候选"]
+        self.assertIn("A.push_wheelchair", choices)
+        self.assertNotIn("B.push_wheelchair", choices)
+        self.assertNotIn("A.drag", choices)
+        self.assertNotIn("B.hand_run", choices)
 
     def test_greeting_runs_a_reply_from_the_other_actor(self):
         self.social.set_enabled(True)

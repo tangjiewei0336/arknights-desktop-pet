@@ -223,6 +223,33 @@ class RoamingTest(unittest.TestCase):
         self.assertEqual(home.mode, "walk")
         self.assertTrue(home.display.availableGeometry().intersects(home.frameGeometry()))
 
+    def test_visit_preserves_the_selected_outfit(self):
+        """局域网访客保持主人选定的服装，不改动本机角色。"""
+        self.discover_mesh()
+        outfit = "build_char_002_amiya_winter#1"
+        self.host.visit_blocks.set_blocked("阿米娅", True)
+        self.owner.home.switch_role("阿米娅", outfit)
+        visitor = self.visit()
+        self.assertEqual(visitor.rig.outfit, outfit)
+        self.assertEqual(self.host.home.rig.outfit, "")
+
+    def test_friend_replaces_same_local_visitor_even_during_walkout(self):
+        self.discover_mesh()
+        self.host.home.switch_role("万顷")
+        self.host.set_local_visits(True)
+        with patch("deskpet.network.roaming_ui.installed_roles", return_value=("阿米娅",)):
+            self.host.local_visit_tick()
+        local, = self.host.local_guests
+        self.finish_walk(local)
+        self.host.end_local_visit(local)
+        local.timer.stop()
+        outfit = "build_char_002_amiya_winter#1"
+        self.owner.home.switch_role("阿米娅", outfit)
+        visitor = self.visit()
+        self.assertFalse(self.host.local_guests)
+        self.assertEqual(visitor.rig.outfit, outfit)
+        self.assertTrue(visitor.isVisible())
+
     def test_wall_rename_hop_and_tray_recall(self):
         """验证碰墙串门后可以同步改名、继续串访及从托盘召回。"""
         self.discover_mesh()

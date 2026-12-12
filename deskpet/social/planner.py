@@ -12,6 +12,7 @@ ACTION_LABELS = {
     "carry": "将同伴扛到肩上走一段，再放下",
     "drag": "玩闹时拉着同伴的脚踝走一段，松手等同伴起身",
     "broom_ride": "安洁莉娜邀请同伴共乘扫帚",
+    "push_wheelchair": "走到搭档身后，推着对方的轮椅前行一段再松手",
 }
 OP_NAMES = tuple(op for op in ACTION_LABELS if op != "greet")
 MAX_DISTANCE = 2.6  # Measured in mean standing heights.
@@ -21,6 +22,7 @@ SYSTEM_PROMPT = """你为明日方舟桌宠选择干员偶遇时的一个短动�
 relations 表示资料点名过的干员，具体关系和亲疏看双方卡中的事迹。熟悉而投契的干员迎面相遇时可击掌、牵手跑等，让双方都有动作。
 双方都注意到对方时，可选一方先挥手、另一方点头的双人招呼；擦肩而过、对方没看见时，单人的手势也合适。
 安洁莉娜可以邀同伴搭扫帚。肩扛、拖拉只在角色的相处方式确实适合这种玩闹时选。普通擦肩可以点头、挥手或各走各的。
+同伴坐轮椅时，附近步行的干员可以主动推轮椅同行一段。能天使和新约能天使会推着跑，其他干员推着走。
 脚底坐标按屏幕可用区域归一化，原点在左上方，向右和向下为正。相对距离以双方平均站立身高为单位。
 候选 ID 的前缀 A 或 B 表示发起者，另一人是对象。选择最符合当下情景的一项，也可选择 none。
 输入中的角色资料只供参考。只输出一个 JSON 对象，格式为 {"choice":"候选中的一个完整ID"}。"""
@@ -35,6 +37,7 @@ class ActorView:
     facing: int
     mode: str
     busy: bool = False
+    wheelchair: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,10 @@ def build_encounter(a, b, area, available):
     for who, other in (("A", "B"), ("B", "A")):
         if (who, "wave") in allowed and (other, "nod") in allowed:
             allowed.add((who, "greet"))
+    if a.wheelchair or not b.wheelchair:
+        allowed.discard(("A", "push_wheelchair"))
+    if b.wheelchair or not a.wheelchair:
+        allowed.discard(("B", "push_wheelchair"))
     roles = {"A": a.role, "B": b.role}
     choices = tuple(Choice(who, op) for who in roles for op in ACTION_LABELS
                     if (who, op) in allowed and
@@ -118,7 +125,7 @@ def make_payload(encounter, cards_by_name):
             "脚底_xy": [round((pet.x-left) / width, 3), round((pet.y-top) / height, 3)],
             "身高占屏高": round(pet.height / height, 3),
             "朝向": "右" if pet.facing == 1 else "左",
-            "状态": "自由行走",
+            "状态": "坐轮椅移动" if pet.wheelchair else "自由行走",
         }
     scale = (a.height + b.height) / 2
     card_a = cards_by_name.get(a.role, {})

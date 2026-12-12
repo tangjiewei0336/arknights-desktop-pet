@@ -18,9 +18,12 @@ from PySide6.QtWidgets import QApplication, QMenu
 from deskpet.animation.actions._running import foot_sample
 from deskpet.animation.contacts import world_anchor
 from deskpet.animation.music import Rhythm
+from deskpet.animation.outfits import outfit_choices, saved_outfit
 from deskpet.animation.policy import validate_policy
 from deskpet.animation.rig import CHEST
+from deskpet.desktop.role_cards import LOCAL_VISIT_BLOCKED
 from deskpet.desktop.screen_edges import DOWN, LEFT, RIGHT, UP, along, edge_distance
+from deskpet.desktop.visit_blocks import LocalVisitBlocks
 from deskpet.network.roaming_ui import RoamingDesktop
 from pet import Amiya, visible_region
 
@@ -96,6 +99,94 @@ class LocalVisitsTest(unittest.TestCase):
         leaving.root.setX(edge + leaving.facing * leaving.edge_span())
         leaving.advance_crossing(.04)
         self.assertTrue(self.desk.has_local_visitor_room())
+
+    def test_blocking_from_guest_menu_returns_files_and_survives_restart(self):
+        guest = self.pair_on_desktop("万顷")
+        path = self.folder / "暂存.txt"
+        path.write_text("保留", encoding="utf-8")
+        self.assertTrue(self.desk.files.drop(guest, [path]))
+        parcel = self.desk.files.parcel_in_hand(guest)
+
+        class BlockMenu(QMenu):
+            def exec(self, pos):
+                return next(a for a in self.actions() if a.text() == "屏蔽单机串门")
+
+        with patch("pet.QMenu", BlockMenu):
+            guest.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint()))
+        self.assertEqual(guest.mode, "exit")
+        self.assertIs(self.desk.files.parcel_in_hand(self.home), parcel)
+        self.settings.sync()
+        saved = LocalVisitBlocks(QSettings(self.settings.fileName(), QSettings.IniFormat))
+        self.assertTrue(saved.is_blocked("万顷"))
+        self.assertFalse(saved.is_blocked(self.home.rig.name))
+        guest.walkedOut.emit()
+        with patch("deskpet.network.roaming_ui.installed_roles", return_value=("阿米娅", "万顷")):
+            self.desk.set_local_visits(True)
+            self.desk.local_visit_tick()
+            self.assertFalse(self.desk.local_guests)
+            self.desk.visit_blocks.set_blocked("万顷", False)
+            self.assertEqual(self.spawn().rig.name, "万顷")
+
+    def test_blocked_portrait_and_preview_button_share_one_preference_across_outfits(self):
+        self.home.show_role_picker()
+        picker = self.home.role_picker
+        self.app.processEvents()
+        roles = picker.roles
+        item = roles.findItems("万顷", Qt.MatchExactly)[0]
+        roles.scrollToItem(item)
+        point = roles.visualItemRect(item).center()
+        labels = []
+
+        class VisitMenu(QMenu):
+            def exec(self, pos):
+                action, = self.actions()
+                labels.append(action.text())
+                return action
+
+        with patch("deskpet.desktop.role_picker.QMenu", VisitMenu):
+            self.app.sendEvent(roles.viewport(), QContextMenuEvent(
+                QContextMenuEvent.Mouse, point, roles.viewport().mapToGlobal(point)))
+        self.assertEqual(labels, ["屏蔽单机串门"])
+        self.assertTrue(item.data(LOCAL_VISIT_BLOCKED))
+        self.assertIn("已屏蔽", item.toolTip())
+        picker.search.setText("万顷")
+        picker.outfits.setCurrentRow(1)
+        self.assertEqual(picker.visit_button.text(), "解除屏蔽")
+        self.assertTrue(picker.apply_button.isEnabled())
+        picker.reject()
+        self.assertEqual(self.home.rig.name, "阿米娅")
+        self.assertEqual(saved_outfit(self.settings, "万顷"), "")
+        self.home.show_role_picker()
+        picker = self.home.role_picker
+        picker.search.setText("万顷")
+        picker.refresh_packs()
+        self.assertTrue(picker.roles.currentItem().data(LOCAL_VISIT_BLOCKED))
+        picker.visit_button.click()
+        self.assertFalse(picker.roles.currentItem().data(LOCAL_VISIT_BLOCKED))
+        self.assertFalse(self.desk.visit_blocks.is_blocked("万顷"))
+        picker.search.setText("不存在的干员")
+        self.assertTrue(picker.visit_button.isHidden())
+        picker.reject()
+
+    def test_selecting_a_visiting_role_replaces_it_before_showing_another_outfit(self):
+        outfit = outfit_choices("万顷")[1][0]
+        self.home.select_home_role("万顷", outfit)
+        self.home.select_home_role("阿米娅")
+        guest = self.pair_on_desktop("万顷")
+        self.assertEqual(guest.rig.outfit, outfit)
+        self.home.select_home_role("万顷", "")
+        self.assertTrue(guest.isHidden())
+        self.assertFalse(self.desk.local_guests)
+        self.assertEqual((self.home.rig.name, self.home.rig.outfit), ("万顷", ""))
+        self.assertEqual(saved_outfit(self.settings, "万顷"), "")
+        self.desk.visit_blocks.set_blocked("万顷", True)
+        self.home.select_home_role("万顷", outfit)
+        self.assertEqual(self.home.rig.outfit, outfit)
+        self.home.select_home_role("阿米娅")
+        with patch("deskpet.network.roaming_ui.installed_roles", return_value=("万顷",)):
+            self.desk.next_local_visit = 0.
+            self.desk.local_visit_tick()
+            self.assertFalse(self.desk.local_guests)
 
     def test_gravity_settings_land_on_each_of_the_four_edges(self):
         pet = self.home
@@ -470,7 +561,9 @@ class LocalVisitsTest(unittest.TestCase):
     def test_available_guests_share_the_same_dance_clock(self):
         """验证可跳舞的访客随本机角色共享节拍时钟。"""
         self.desk.set_local_visits(True)
-        partner, other = self.spawn(), self.spawn()
+        # A wheelchair visitor follows the music seated and cannot perform the knee lifts.
+        with patch("deskpet.network.roaming_ui.installed_roles", return_value=("万顷", "缄默德克萨斯")):
+            partner, other = self.spawn(), self.spawn()
         area = self.home.display.availableGeometry()
         center = area.center().x()
         for pet, x in ((self.home, center - 53), (partner, center + 53), (other, center + 215)):

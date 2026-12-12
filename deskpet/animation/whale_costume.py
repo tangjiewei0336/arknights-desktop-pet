@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QTransform
 
 from deskpet.animation.blink import eyelid_closure
+from deskpet.animation.rig import ALL_PARTS, BODY, DENSITY, FOOT, FOREARM, HEAD, PALM, SHIN, THIGH, UPPER_ARM
 
 HEAD_RECT = QRectF(-99, -148, 189, 175)
 
@@ -121,7 +122,7 @@ class WhaleCostume:
         rig.api.model_costume_pose(rig.handle, self.pose)
         self.head_rest = self.pose[34]
 
-    def arm_segments(self, side):
+    def arm_segments(self, side, parts=ALL_PARTS):
         """根据所选手臂的骨架坐标生成上臂、前臂与手掌的绘制参数。"""
         values = self.pose[6+6*side:12+6*side]
         shoulder, elbow, hand = (QPointF(x, y) for x, y in zip(values[::2], values[1::2]))
@@ -130,9 +131,11 @@ class WhaleCostume:
         elbow += QPointF(-3, 0) if side else QPointF(2, 0)
         depth = 1. if side else .87
         wrist = .28*elbow + .72*hand
-        for name, start, end, width in (("upper_arm", shoulder, elbow, 48),
-                                        ("sleeve", elbow, wrist, 39),
-                                        ("hand", wrist, hand, 25)):
+        for bit, name, start, end, width in ((UPPER_ARM[side], "upper_arm", shoulder, elbow, 48),
+                                             (FOREARM[side], "sleeve", elbow, wrist, 39),
+                                             (PALM[side], "hand", wrist, hand, 25)):
+            if not parts & bit:
+                continue
             geometry = segment_geometry(start, end, width*depth)
             if geometry:
                 yield self.images[name], *geometry
@@ -144,10 +147,27 @@ class WhaleCostume:
             bounds = bounds.united(transform.mapRect(rect))
         return bounds
 
-    def paint_arm(self, painter, side):
+    def paint_arm(self, painter, side, parts=ALL_PARTS):
         """绘制独立的一侧大肥鱼手臂，供覆盖层处理遮挡。"""
-        for image, transform, rect in self.arm_segments(side):
+        for image, transform, rect in self.arm_segments(side, parts):
             paint_segment(painter, image, transform, rect)
+
+    def parts_bounds(self, parts, rig):
+        """躯干与披发使用整图范围，肢体使用活动骨节范围。"""
+        if parts & BODY:
+            rect = rig.paint_rect()
+            scale = DENSITY / rig.scale
+            return QRectF(rect.topLeft()*scale, rect.bottomRight()*scale)
+        bounds = QRectF(self.head_bounds) if parts & HEAD else QRectF()
+        for side in (0, 1):
+            for _, transform, rect in self.arm_segments(side, parts):
+                bounds = bounds.united(transform.mapRect(rect))
+            if parts & (THIGH[side] | SHIN[side] | FOOT[side]):
+                # Allow for the width of the calf and the rotated boot.
+                for joint in (9+side*3, 10+side*3, 11+side*3, 15+side):
+                    x, y = self.pose[joint*2:joint*2+2]
+                    bounds = bounds.united(QRectF(x-80, y-80, 160, 160))
+        return bounds
 
     def _head_transform(self, head, torso_axis):
         # Lift the illustrated jaw off the donor rig's collar along the torso.
@@ -169,19 +189,25 @@ class WhaleCostume:
     def draw(self, rig, multiplier):
         """根据当前参考骨骼姿态分层合成大肥鱼的衣服、脸和四肢。"""
         rig.api.model_costume_pose(rig.handle, self.pose)
-        joints = [QPointF(x, y) for x, y in zip(self.pose[:34:2], self.pose[1:34:2])]
-        head, chest, hip = joints[:3]
         rig.frame.fill(Qt.transparent)
         p = QPainter(rig.frame)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.setRenderHint(QPainter.Antialiasing)
         p.translate(rig.base*multiplier)
         p.scale(rig.scale*multiplier, rig.scale*multiplier)
-        p.save()
-        p.translate(hip)
-        p.rotate(6*math.sin(2*math.pi*rig.walk_phase()))
-        p.drawImage(QRectF(-151, 12, 152, 70), self.images["tail"])
-        p.restore()
+        self.paint_parts(p, ALL_PARTS, rig)
+        p.end()
+
+    def paint_parts(self, p, parts, rig):
+        """将手臂、腿和头部按原有衣物顺序及裙摆裁剪分层绘制。"""
+        joints = [QPointF(x, y) for x, y in zip(self.pose[:34:2], self.pose[1:34:2])]
+        head, chest, hip = joints[:3]
+        if parts & BODY:
+            p.save()
+            p.translate(hip)
+            p.rotate(6*math.sin(2*math.pi*rig.walk_phase()))
+            p.drawImage(QRectF(-151, 12, 152, 70), self.images["tail"])
+            p.restore()
         torso_axis = chest-hip
         torso_length = math.hypot(torso_axis.x(), torso_axis.y())
         waist = hip + torso_axis*(20/max(1., torso_length))
@@ -190,11 +216,12 @@ class WhaleCostume:
         torso.rotate(math.degrees(math.atan2(torso_axis.x(), -torso_axis.y())))
         head_transform = self._head_transform(head, torso_axis)
         head_angle = self.pose[34]-self.head_rest
-        p.save()
-        p.translate(head_transform.dx(), head_transform.dy())
-        p.rotate(.45*head_angle + 2*math.sin(2*math.pi*rig.walk_phase()))
-        p.drawImage(QRectF(-118, -130, 208, 263), self.images["hair"])
-        p.restore()
+        if parts & BODY:
+            p.save()
+            p.translate(head_transform.dx(), head_transform.dy())
+            p.rotate(.45*head_angle + 2*math.sin(2*math.pi*rig.walk_phase()))
+            p.drawImage(QRectF(-118, -130, 208, 263), self.images["hair"])
+            p.restore()
         local, _ = torso.inverted()
         knees = [local.map(joints[i]) for i in (10, 13)]
         # Gather the skirt over a raised knee, and let the hem follow the
@@ -211,10 +238,13 @@ class WhaleCostume:
         p.save()
         p.setClipPath(skirt.map(legs_visible), Qt.IntersectClip)
         for side in (0, 1):
+            if not parts & (THIGH[side] | SHIN[side] | FOOT[side]):
+                continue
             thigh, knee, ankle = joints[9+3*side:12+3*side]
             sole = joints[15+side]
             depth = .90 if side == 0 else 1.
-            segment(p, self.images["thigh"], thigh, knee, 49*depth)
+            if parts & THIGH[side]:
+                segment(p, self.images["thigh"], thigh, knee, 49*depth)
             delta = sole-ankle
             foot = QTransform()
             foot.translate(sole.x(), sole.y())
@@ -224,14 +254,20 @@ class WhaleCostume:
             box = QRectF(-width*.60, -height, width, height)
             # The two sprites meet inside the stocking, above the instep.
             join = foot.map(QPointF(box.left()+width*.30, box.top()+height*.22))
-            p.save()
-            p.setTransform(foot, True)
-            p.drawImage(box, self.images["shoe"])
-            p.restore()
-            segment(p, self.images["sock"], knee, join, 37*depth)
+            if parts & FOOT[side]:
+                paint_segment(p, self.images["shoe"], foot, box)
+            if parts & SHIN[side]:
+                segment(p, self.images["sock"], knee, join, 37*depth)
         p.restore()
 
-        self.paint_arm(p, 0)
+        self.paint_arm(p, 0, parts)
+        if parts & BODY:
+            self._paint_dress(p, head_transform, torso, torso_length, skirt, hem)
+        self.paint_arm(p, 1, parts)
+        if parts & HEAD:
+            self._paint_head(p, head_transform, rig)
+
+    def _paint_dress(self, p, head_transform, torso, torso_length, skirt, hem):
         neckline = 20-torso_length-40
         # Attach the upper edge to the jaw and tuck the lower edge behind
         # the ruff. These anchors follow different bones during a lift.
@@ -258,7 +294,8 @@ class WhaleCostume:
         p.setTransform(skirt, True)
         p.drawImage(QRectF(-73, -4, 147, hem+4), self.images["skirt"])
         p.restore()
-        self.paint_arm(p, 1)
+
+    def _paint_head(self, p, head_transform, rig):
         p.save()
         p.setTransform(head_transform, True)
         self.head_bounds = head_transform.mapRect(HEAD_RECT)
@@ -269,4 +306,3 @@ class WhaleCostume:
         p.setOpacity(1.)
         paint_eyelids(p, eyelid_closure(rig.lid_phase), self.images["head"])
         p.restore()
-        p.end()

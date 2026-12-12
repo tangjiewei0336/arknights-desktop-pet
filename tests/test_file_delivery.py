@@ -18,7 +18,8 @@ from deskpet.network.file_courier import FileCourier
 from deskpet.network.file_identity import FileIdentity
 from deskpet.network.file_trust import TrustedDevices, TRUST_LIFETIME
 from pet import Amiya
-from deskpet.animation.rig import LEG
+from deskpet.animation.rig import CHEST, LEG
+from deskpet.animation.wheelchair import uses_wheelchair
 from deskpet.network.roaming_ui import RoamingDesktop
 from deskpet.animation.roster import ROSTER
 
@@ -96,7 +97,7 @@ class CourierDeliveryTest(unittest.TestCase):
         self.fail("portal walk did not finish")
 
     def test_all_inverted_roles_drop_the_packet_then_walk_back_for_it(self):
-        """验证所有角色被倒提时都会放掉文件，落地后能走回去拾取。"""
+        """倒提后放掉文件再拾取。轮椅角色只能整体移动，并保留手里的文件。"""
         desk = self.desk("本机")
         source = self.root / "note.txt"
         source.write_bytes(b"keep the real file")
@@ -136,6 +137,25 @@ class CourierDeliveryTest(unittest.TestCase):
         press = QMouseEvent(QMouseEvent.MouseButtonPress, position, point,
                             Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
         QApplication.sendEvent(pet, press)
+        if uses_wheelchair(pet.rig):
+            self.assertEqual((pet.grip, pet.mode), (CHEST, "held"))
+            up = point + QPointF(0, -90)
+            with patch("pet.QCursor.pos", return_value=up.toPoint()):
+                for _ in range(10):
+                    pet.last_time -= .03
+                    pet.tick()
+            self.assertEqual(pet.angle, 0.)
+            QApplication.sendEvent(pet, QMouseEvent(QMouseEvent.MouseButtonRelease, position, up,
+                                                   Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+            for _ in range(80):
+                pet.last_time -= .03
+                pet.tick()
+                if pet.mode == "walk":
+                    break
+            self.assertEqual(pet.mode, "walk")
+            self.assertTrue(pet.rig.carrying)
+            self.assertNotIn(pet, desk.files.fallen_packets)
+            return
         self.assertEqual((pet.grip, pet.mode), (LEG, "held"))
         cursor = (point+QPointF(0, -24)).toPoint()
         with patch("pet.QCursor.pos", return_value=cursor):

@@ -5,12 +5,11 @@ from typing import Callable
 from PySide6.QtCore import QPointF
 
 from deskpet.animation.rig import CHEST, LEG
-from deskpet.animation.roster import ROSTER
 
 
 def free_hands(rig):
     """返回能参与新接触的手，避开已占用的手和模型未提供的手。"""
-    sides = ROSTER[rig.name].hand_sides
+    sides = rig.profile.hand_sides
     if rig.carrying:
         occupied = rig.carry_side
     elif not rig.clipboard_dropped and not rig.clipboard_image.isNull():
@@ -41,14 +40,15 @@ def world_anchor(pet, kind, side=0):
     return pet.root + pet.basis().map(local)
 
 
-def reach_hand(pet, side, target, weight=1., *, redraw=True):
+def reach_hand(pet, side, target, weight=1., *, redraw=True, elbow_down=False):
     """让 pet 的 side 一侧手臂伸向全局桌面 target。
 
     target 使用 Qt 逻辑像素，weight 控制 IK 混合幅度，redraw 控制立即绘制。
+    elbow_down 让横向接触的肘部朝下弯，避免宽袖遮住搭档的脸。
     返回当前掌心到 target 的曼哈顿距离，单位为逻辑像素。
     """
     inverse, _ = pet.basis().inverted()
-    pet.rig.aim_hand(side, inverse.map(target-pet.root), weight, redraw=redraw)
+    pet.rig.aim_hand(side, inverse.map(target-pet.root), weight, redraw=redraw, elbow_down=elbow_down)
     return (world_anchor(pet, "hand", side)-target).manhattanLength()
 
 

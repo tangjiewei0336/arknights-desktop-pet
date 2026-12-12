@@ -1,4 +1,5 @@
 import getpass
+import math
 import random
 import sys
 import time
@@ -12,13 +13,18 @@ from deskpet import APP_ICON
 from deskpet.animation.actions import ACTION_HANDLERS
 from deskpet.animation.actions.broom_ride import ANGELINA, BroomRide
 from deskpet.animation.duet import Duet
+from deskpet.animation.wheelchair import pair_allowed, uses_wheelchair
 from deskpet.animation.policy import ActionReceipt, GESTURES, MAX_POLICY_BYTES, PAIR_ACTIONS, PolicyRunner, validate_policy
 from deskpet.animation.policy_source import load_policy_source
+from deskpet.animation.outfits import saved_outfit
 from deskpet.animation.role_assets import installed_roles, role_available
+from deskpet.desktop.depth_order import raise_on_fullscreen
 from deskpet.desktop.displays import display_distance, display_neighbor
+from deskpet.desktop.fullscreen import fullscreen_screens
 from deskpet.desktop.screen_edges import DOWN, WALK_DIRECTION, edge_distance
 from deskpet.desktop.social import SocialDirector
 from deskpet.desktop.updates import ReleaseChecker
+from deskpet.desktop.visit_blocks import LocalVisitBlocks
 from deskpet.network.file_courier import FileCourier
 from deskpet.network.lan import Roaming, clean_name
 
@@ -52,6 +58,12 @@ class RoamingDesktop:
         """
         self.home = home
         self.settings = home.settings
+        self.show_in_fullscreen = self.settings.value("showInFullscreen", True, type=bool)
+        self.fullscreen_displays = ()
+        self.hidden_screens = ()
+        self.fullscreen_timer = QTimer(home)
+        self.fullscreen_timer.setInterval(350)
+        self.fullscreen_timer.timeout.connect(self.refresh_fullscreen)
         try:
             account = clean_name(getpass.getuser())
         except (KeyError, OSError, ImportError):
@@ -62,8 +74,11 @@ class RoamingDesktop:
             identity_directory = Path(data) / "ArknightsDesktopPet"
         self.net = Roaming(name, home, identity_directory=identity_directory)
         self.net.role = home.rig.name
+        self.net.outfit = home.rig.outfit
         self.guests = {}
         self.local_guests = {}
+        self.visit_blocks = LocalVisitBlocks(self.settings)
+        self.visit_blocks.changed.connect(self.local_visit_block_changed)
         saved = self.settings.value("desktopPetLimit", self.DEFAULT_PET_LIMIT)
         self.desktop_pet_limit = next((limit for limit in self.PET_LIMITS if str(limit) == str(saved)),
                                       self.DEFAULT_PET_LIMIT)
@@ -134,6 +149,36 @@ class RoamingDesktop:
         if self.settings.value("lan/enabled", False, type=bool):
             self.set_enabled(True)
         self.sync_recall_button()
+        self.refresh_fullscreen()
+
+    def set_show_in_fullscreen(self, enabled):
+        self.show_in_fullscreen = enabled
+        self.settings.setValue("showInFullscreen", enabled)
+        self.refresh_fullscreen()
+
+    def refresh_fullscreen(self):
+        """只隐藏全屏所在显示器的桌宠，保留托盘、设置与原本的离场状态。"""
+        windows = QApplication.platformName() == "windows"
+        previous = self.hidden_screens
+        if self.show_in_fullscreen and not windows:
+            self.fullscreen_timer.stop()
+            covered = ()
+        else:
+            if not self.fullscreen_timer.isActive():
+                self.fullscreen_timer.start()
+            covered = fullscreen_screens()
+        self.hidden_screens = () if self.show_in_fullscreen else covered
+        if previous or self.hidden_screens:
+            for pet in (self.home, *self.visitor_pets, *self.leaving):
+                pet.sync_fullscreen()
+        if previous != self.hidden_screens:
+            self.files.position()
+        if self.show_in_fullscreen and windows:
+            # Restore the entire stack once, without activating a pet or fighting the game every frame.
+            entered = tuple(s for s in covered if s not in self.fullscreen_displays or s in previous)
+            if entered:
+                raise_on_fullscreen(self.home, entered)
+        self.fullscreen_displays = covered
 
     def sync_update_action(self):
         tag = self.updates.release_tag
@@ -222,6 +267,11 @@ class RoamingDesktop:
             for guest in tuple(self.local_guests):
                 self.end_local_visit(guest)
 
+    def local_visit_block_changed(self, role, blocked):
+        """屏蔽时沿用正常离场流程，交还访客保管的文件。"""
+        if blocked:
+            self.end_local_visits_for_role(role)
+
     def set_desktop_pet_limit(self, limit):
         """Set the desktop population target and make room by sending local visitors away."""
         if type(limit) is not int or limit not in self.PET_LIMITS:
@@ -265,13 +315,16 @@ class RoamingDesktop:
                 or self.home.portal or self.home.mode in ("enter", "exit", "cross") or not self.has_local_visitor_room()):
             return
         self.next_local_visit = now + random.uniform(45., 90.)
-        present = {self.home.rig.name, *(pet.rig.name for pet in self.visitor_pets)}
-        choices = [name for name in installed_roles() if name not in present]
+        # Outfits are preferences, not additional candidates for a visit.
+        present = {pet.rig.name for pet in (self.home, *self.visitor_pets, *self.leaving)}
+        choices = [name for name in installed_roles()
+                   if name not in present and not self.visit_blocks.is_blocked(name)]
         if not choices:
             return
         role = random.choice(choices)
         try:
-            guest = type(self.home)(role=role, size=self.home.size_percent, owner=role)
+            guest = type(self.home)(role=role, size=self.home.size_percent, owner=role,
+                                    outfit=saved_outfit(self.settings, role))
         except (RuntimeError, OSError) as error:
             print(f"无法创建单机访客 {role}：{error}", file=sys.stderr)
             return
@@ -289,9 +342,15 @@ class RoamingDesktop:
         directions = tuple(WALK_DIRECTION) if guest.orbit_enabled else (-axis, axis)
         guest.enter_screen(random.choice(directions), screen=self.home.display, surface=surface)
 
-    def end_local_visit(self, guest):
-        """让单机访客走出当前屏幕，并安排离场后的清理。"""
-        if guest not in self.local_guests or guest.exit_direction is not None:
+    def end_local_visits_for_role(self, role, *, immediate=False):
+        """按干员身份处理单机访客，保留同名好友及其服装。"""
+        for guest in tuple(self.local_guests):
+            if guest.rig.name == role:
+                self.end_local_visit(guest, immediate=immediate)
+
+    def end_local_visit(self, guest, *, immediate=False):
+        """正常离场走出屏幕，同名替换时在新角色显示前交还文件并移除。"""
+        if guest not in self.local_guests or (guest.exit_direction is not None and not immediate):
             return
         self.interrupt_actions(guest)
         self.drop_duet(guest)
@@ -303,7 +362,7 @@ class RoamingDesktop:
             if self.local_guests.pop(guest, None) is not None:
                 self.dispose_pet(guest)
 
-        if guest.isHidden():
+        if immediate or guest.isHidden():
             finished()
         else:
             guest.walkedOut.connect(finished)
@@ -362,17 +421,18 @@ class RoamingDesktop:
     def contact_available(self, pet):
         """判断角色能否在站立或悬停状态开始双人接触动作。"""
         return (self.available_for_duet(pet, modes=("walk", "hover"), allow_departing=True)
-                and pet.portal is None and pet.file_press is None and pet.window_seat is None)
+                and pet.portal is None and pet.file_press is None and pet.window_seat is None
+                and pet.control.jump is None)
 
-    def nearby_contact_partner(self, actor, passenger=None):
-        """从同屏角色中选择可行动且距离最近的互动对象。"""
+    def nearby_contact_partner(self, actor, passenger=None, *, allow_approach=False):
+        """只有自动靠近时可以跨深度选人。真正开始接触仍须同层。"""
         if self.pair_contact is not None or not self.contact_available(actor):
             return None
         def distance(pet):
-            """计算候选角色与发起者之间的水平距离。"""
-            return abs(pet.root.x()-actor.root.x())
+            return math.hypot(pet.root.x()-actor.root.x(), pet.control.depth-actor.control.depth)
         return min((pet for pet in (self.home, *self.visitor_pets, *self.leaving)
                     if (passenger is None or pet is passenger) and pet is not actor
+                    and (allow_approach or pet.control.depth == actor.control.depth)
                     and pet.display == actor.display and self.contact_available(pet)
                     and distance(pet) < 2.6*max(actor.rig.standing_height, pet.rig.standing_height)),
                    key=distance, default=None)
@@ -387,7 +447,8 @@ class RoamingDesktop:
 
     def start_broom_flight(self, actor, passenger=None):
         """Start a mouse-controlled broom flight from either context menu."""
-        if self.pair_contact is not None or not self.contact_available(actor):
+        if (self.pair_contact is not None or not self.contact_available(actor)
+                or not pair_allowed("broom_ride", actor, passenger)):
             return False
         if passenger is None:
             if actor.rig.name != ANGELINA:
@@ -403,7 +464,7 @@ class RoamingDesktop:
     def _prepare_pair_contact(self, actor, action, passenger):
         """验证互动对象与动作空间，返回可启动的双人动作实例。"""
         passenger = self.nearby_contact_partner(actor, passenger)
-        if passenger is None or action not in PAIR_ACTIONS:
+        if passenger is None or action not in PAIR_ACTIONS or not pair_allowed(action, actor, passenger):
             return None
         pair = ACTION_HANDLERS[action](actor, passenger)
         return pair if pair.can_start else None
@@ -414,6 +475,7 @@ class RoamingDesktop:
             self.drop_duet(pet)
             pet.cancel_pointer_interaction()
             pet.mode = "pair"
+            pet.rig.mount_suspended = True
             pet.rig.walk(False)
         self.cancel_departure()
         self.pair_contact = pair
@@ -422,6 +484,7 @@ class RoamingDesktop:
                 pet.set_flight_passthrough(True)
             self.tray_land = self.tray_menu.addAction("扫帚降落", pair.request_landing)
             self.tray_menu.insertAction(self.tray_passthrough, self.tray_land)
+        self.home.control.order.sync(self.home)
         return ActionReceipt(pair)
 
     def end_pair_contact(self, pet=None, *, interrupted=True, preserve_pose=False):
@@ -429,6 +492,9 @@ class RoamingDesktop:
         pair = self.pair_contact
         if pair and (pet is None or pet in pair.pets):
             self.pair_contact = None
+            self.home.control.order.clear()
+            for member in pair.pets:
+                member.rig.mount_suspended = False
             pair.release(pet if preserve_pose else None, interrupted=interrupted)
             if self.tray_land is not None:
                 self.tray_menu.removeAction(self.tray_land)
@@ -445,8 +511,12 @@ class RoamingDesktop:
             return
         if not pair.still_available():
             self.end_pair_contact()
-        elif pet is pair.actor and not pair.advance(dt):
-            self.end_pair_contact(interrupted=False)
+        elif pet is pair.actor:
+            if pair.advance(dt):
+                # Contact tiles and GPU surfaces may appear during the pose.
+                self.home.control.order.sync(self.home)
+            else:
+                self.end_pair_contact(interrupted=False)
 
     def gesture_available(self, actor, action, target=None):
         """检查指定手势和目标能否立即开始。"""
@@ -581,6 +651,7 @@ class RoamingDesktop:
         link = getattr(pet, "visit_link", None)
         departing = allow_departing and pet.visible_departure()
         return (pet.surface == DOWN and (pet.mode in modes or departing) and (pet.exit_direction is None or departing)
+                and ("dance" not in modes or not uses_wheelchair(pet.rig))
                 and not pet.rig.carrying and not pet.file_drag_over
                 and not (pet.desktop and pet in pet.desktop.files.fallen_packets)
                 and (departing or not (link and (link.wait_for_handoff or link.closed)))
@@ -590,10 +661,14 @@ class RoamingDesktop:
         """推进角色的共舞会合或同步舞步，返回本帧是否由共舞逻辑接管。"""
         home = self.home
         source = home.music
-        if not self.visitor_pets or not source or source.stop_event.is_set():
+        if not self.visitor_pets or not source or source.stop_event.is_set() or home.control.active:
             self.drop_duet(home)
             return False
         state = source.state
+        if (pet.local_guest and uses_wheelchair(pet.rig) and not self.policy_controls(pet)
+                and pet.display == home.display and not self.net.active and not self.net.pending):
+            # A seated guest can follow the shared beat without entering the duet route.
+            return pet.dance_tick(dt, now, area.bottom()-6, state=state)
         if (now-state.audible >= .85 or self.net.active or self.net.pending or self.policy_controls(home)
                 or not self.available_for_duet(home)):
             self.drop_duet(home)
@@ -696,6 +771,11 @@ class RoamingDesktop:
             self.home.stop_music()
             offer = self.net.active.offer
             self.outbound_delivery = offer.get("delivery", "")
+            if self.home.fullscreen_hidden:
+                # A pending visit may have been accepted while the screen was
+                # hidden. Only the return message should reveal the home pet.
+                self.home.hide()
+                self.home.timer.stop()
             if self.home.isVisible() and (self.outbound_delivery or self.home.mode != "exit"):
                 direction = offer["direction"]
                 offer.update(self.walk_pose(self.home, direction))
@@ -755,10 +835,12 @@ class RoamingDesktop:
         """建立远端访客并接入桌面交互，按普通串门或收件地点播放入场。"""
         role = data["role"] if role_available(data["role"]) else "阿米娅"
         try:
-            guest = type(self.home)(role=role, size=self.home.size_percent, owner=data["name"])
+            guest = type(self.home)(role=role, size=self.home.size_percent, owner=data["name"],
+                                    outfit=data.get("outfit", ""))
         except (RuntimeError, OSError):
             link.close()
             return
+        self.end_local_visits_for_role(role, immediate=True)
         guest.visit_link = link
         guest.desktop = self
         guest.gravity_direction = self.home.gravity_direction
@@ -857,6 +939,7 @@ class RoamingDesktop:
 
     def close(self):
         """停止局域网服务和本机定时器，并销毁访客与辅助界面。"""
+        self.fullscreen_timer.stop()
         self.social.close()
         self.local_visit_timer.stop()
         self.updates.stop()

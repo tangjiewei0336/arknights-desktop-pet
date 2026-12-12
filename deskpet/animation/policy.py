@@ -8,7 +8,7 @@ from deskpet.animation.interaction_props import INTERACTION_PROPS
 MAX_POLICY_BYTES = 16 * 1024
 MAX_REPEAT_COUNT = 16
 MAX_EXPANDED_NODES = 256
-PAIR_ACTIONS = ("drag", "carry", "high_five", "hug", "hand_run", "broom_ride")
+PAIR_ACTIONS = ("drag", "carry", "high_five", "hug", "hand_run", "broom_ride", "push_wheelchair")
 TICKLE_DURATION = .85
 GESTURE_DURATIONS = {"nod": .80, "wave": 1.20, "bow": 1.25, "tickle": TICKLE_DURATION, "use_item": 2.4}
 GESTURES = tuple(GESTURE_DURATIONS)

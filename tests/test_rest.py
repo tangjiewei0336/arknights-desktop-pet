@@ -115,6 +115,18 @@ class RestTest(unittest.TestCase):
         self.step()
         for name in ROSTER:
             p.switch_role(name)
+            if name == "蕾缪安":
+                self.assertIsNone(p.bench)
+                self.assertEqual(p.mode, "walk")
+                for size in (60, 80, 100):
+                    p.set_character_size(size)
+                    p.start_rest()
+                    self.assertEqual(p.mode, "walk")
+                    self.assertAlmostEqual(p.root.y()-p.ground_offset(), p.rest_area().bottom()-6, places=3)
+                continue
+            if p.mode == "walk":
+                self.select_rest()
+                self.step()
             for size in (60, 80, 100):
                 p.set_character_size(size)
                 self.step(2)

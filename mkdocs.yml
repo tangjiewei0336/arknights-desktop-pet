@@ -62,6 +62,7 @@ nav:
               - wave · 单手招呼: api/actions/wave.md
               - high_five · 击掌: api/actions/high_five.md
               - drag · 拖行: api/actions/drag.md
+              - push_wheelchair · 推轮椅: api/actions/push_wheelchair.md
               - carry · 肩扛: api/actions/carry.md
               - pickup · 拾取: api/actions/pickup.md
       - 策略执行（Python）: api/python.md
