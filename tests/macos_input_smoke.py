@@ -101,14 +101,18 @@ class MacOSInputSmoke(unittest.TestCase):
         # QTest sends events to the test window. The global pointer sampled
         # by the frame clock comes from the same logical desktop coordinate.
         self.enterContext(patch("pet.QCursor.pos", side_effect=lambda: self.cursor))
-        self.pet.root = QPointF(area.center())
-        self.pet.redraw()
-        bounds = self.pet.geometry().marginsAdded(QMargins(24, 160, 24, 32))
-        self.back.setGeometry(bounds.intersected(area))
+        self.center_over_back_window()
         self.back.show()
         self.pet.show()
         self.pet.raise_()
         self.assertTrue(QTest.qWaitForWindowExposed(self.pet, 3000))
+
+    def center_over_back_window(self):
+        area = self.pet.display.availableGeometry()
+        self.pet.root = QPointF(area.center())
+        self.pet.redraw()
+        bounds = self.pet.geometry().marginsAdded(QMargins(24, 160, 24, 32))
+        self.back.setGeometry(bounds.intersected(area))
 
     def until(self, check, message, timeout=3.):
         deadline = time.monotonic()+timeout
@@ -246,6 +250,9 @@ class MacOSInputSmoke(unittest.TestCase):
     def test_angelina_passes_fringe_and_broom_clicks_to_the_window_behind(self):
         pet = self.pet
         pet.switch_role("予愿安洁莉娜")
+        # Switching a walking character now aligns it to the screen edge.
+        # Keep all three hit-test regions over the receiving window.
+        self.center_over_back_window()
         back = cocoa_window(self.back)
         window = cocoa_window(pet)
         level = cocoa_message(window, b"level", ct.c_long)
