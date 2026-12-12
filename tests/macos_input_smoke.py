@@ -2,8 +2,6 @@
 import ctypes as ct
 from functools import lru_cache
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -118,11 +116,14 @@ class MacOSInputSmoke(unittest.TestCase):
 
     def until(self, check, message, timeout=3.):
         deadline = time.monotonic()+timeout
-        while time.monotonic() < deadline:
-            if check():
-                return
+        # A Cocoa paint can finish after the deadline. Always inspect the
+        # result of the last event dispatch before declaring a timeout.
+        while not check():
+            if time.monotonic() >= deadline:
+                pet = self.pet
+                self.fail(f"{message} (mode={pet.mode}, lifted={pet.pin_lifted}, "
+                          f"origin={pet.pin_hold.origin}, elapsed={time.monotonic()-pet.pin_hold.since:.2f})")
             QTest.qWait(20)
-        self.fail(message)
 
     def move_pointer(self, point):
         self.cursor = QPoint(point)
@@ -143,6 +144,9 @@ class MacOSInputSmoke(unittest.TestCase):
         QTest.mouseRelease(self.pet, Qt.LeftButton, pos=self.pet.mapFromGlobal(self.cursor))
 
     def lift(self):
+        # Resolve Chinese fallback glyphs before timing the first countdown
+        # frame on a fresh macOS runner. Keep the actual hold on the real clock.
+        self.pet.fontMetrics().horizontalAdvance("固定位置 2.0s")
         self.press_actor()
         self.move_pointer(self.cursor-QPoint(0, 120))
         self.assertFalse(cocoa_ignores_mouse(self.pet))
@@ -355,11 +359,4 @@ class MacOSInputSmoke(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    # Use the real Cocoa and Qt event loops, but never replay a previous
-    # window's pending mouse moves into the next test's hold countdown.
-    cases = unittest.defaultTestLoader.getTestCaseNames(MacOSInputSmoke)
-    if not cases:
-        raise SystemExit("No Cocoa input tests discovered")
-    for name in cases:
-        case = f"tests.macos_input_smoke.MacOSInputSmoke.{name}"
-        subprocess.run([sys.executable, "-m", "unittest", "-v", case], check=True)
+    unittest.main()
