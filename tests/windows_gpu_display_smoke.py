@@ -75,8 +75,26 @@ def check(actor, backdrop):
     sample = captured.pixelColor(physical(body))
     assert sample.alpha() == 255
     expected = (0x2b6e1d, sample.red() | sample.green() << 8 | sample.blue() << 16)
-    wait_for(lambda: desktop_pixels([origin + physical(blank), origin + physical(body)]) == expected,
+    sample_points = (origin + physical(blank), origin + physical(body))
+    wait_for(lambda: desktop_pixels(sample_points) == expected,
              "The hardware-rendered frame did not reach the desktop")
+
+    actor.set_character_opacity(50)
+    assert window.grabWindow() == captured, "Opacity changed the composition inside the rendered sprite"
+    # GDI returns a COLORREF, with channels ordered red, green, blue.
+    background, foreground = expected
+    blended = tuple((((background >> shift) & 255) + ((foreground >> shift) & 255)) / 2
+                    for shift in (0, 8, 16))
+
+    def correct_opacity():
+        blank_pixel, body_pixel = desktop_pixels(sample_points)
+        return blank_pixel == background and all(abs(((body_pixel >> shift) & 255)-value) <= 2
+                                                 for shift, value in zip((0, 8, 16), blended))
+
+    wait_for(correct_opacity, "Windows did not blend the final sprite at half opacity")
+    assert int(window.winId()) == canvas and hit(pet, body)
+    actor.set_character_opacity(100)
+    wait_for(lambda: desktop_pixels(sample_points) == expected, "The sprite did not return to full opacity")
 
     actor.mode = "hover"
     actor.hover_time = 1.2
