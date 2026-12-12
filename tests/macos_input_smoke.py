@@ -2,6 +2,8 @@
 import ctypes as ct
 from functools import lru_cache
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -145,6 +147,7 @@ class MacOSInputSmoke(unittest.TestCase):
         self.move_pointer(self.cursor-QPoint(0, 120))
         self.assertFalse(cocoa_ignores_mouse(self.pet))
         self.pet.timer.start()
+        self.until(lambda: self.pet.pin_hold.origin is not None, "拎起后未开始计时")
         self.until(lambda: self.pet.pin_hold.progress is not None, "拎起后未显示固定倒计时")
 
     def test_mask_respects_transparency_with_both_facings_and_carrying_states(self):
@@ -352,4 +355,11 @@ class MacOSInputSmoke(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # Use the real Cocoa and Qt event loops, but never replay a previous
+    # window's pending mouse moves into the next test's hold countdown.
+    cases = unittest.defaultTestLoader.getTestCaseNames(MacOSInputSmoke)
+    if not cases:
+        raise SystemExit("No Cocoa input tests discovered")
+    for name in cases:
+        case = f"tests.macos_input_smoke.MacOSInputSmoke.{name}"
+        subprocess.run([sys.executable, "-m", "unittest", "-v", case], check=True)
