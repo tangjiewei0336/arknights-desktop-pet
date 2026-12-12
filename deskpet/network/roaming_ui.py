@@ -16,6 +16,7 @@ from deskpet.animation.policy import ActionReceipt, GESTURES, MAX_POLICY_BYTES, 
 from deskpet.animation.policy_source import load_policy_source
 from deskpet.animation.role_assets import installed_roles, role_available
 from deskpet.desktop.displays import display_distance, display_neighbor
+from deskpet.desktop.screen_edges import DOWN, WALK_DIRECTION, edge_distance
 from deskpet.desktop.social import SocialDirector
 from deskpet.desktop.updates import ReleaseChecker
 from deskpet.network.file_courier import FileCourier
@@ -276,12 +277,17 @@ class RoamingDesktop:
             return
         guest.local_guest = True
         guest.desktop = self
+        guest.gravity_direction = self.home.gravity_direction
+        guest.orbit_enabled = self.home.orbit_enabled
         guest.timer.set_frame_rate(self.frame_rate)
         self.local_guests[guest] = now + random.uniform(90., 180.)
         guest.sendHome.connect(lambda: self.end_local_visit(guest))
         guest.interactionStarted.connect(lambda: self.drop_duet(guest))
         guest.interactionStarted.connect(lambda: self.interrupt_actions(guest))
-        guest.enter_screen(random.choice((-1, 1)), screen=self.home.display)
+        surface = self.home.surface
+        axis = WALK_DIRECTION[surface]
+        directions = tuple(WALK_DIRECTION) if guest.orbit_enabled else (-axis, axis)
+        guest.enter_screen(random.choice(directions), screen=self.home.display, surface=surface)
 
     def end_local_visit(self, guest):
         """让单机访客走出当前屏幕，并安排离场后的清理。"""
@@ -301,8 +307,10 @@ class RoamingDesktop:
             finished()
         else:
             guest.walkedOut.connect(finished)
-            center = guest.display.availableGeometry().center().x()
-            guest.start_exit(1 if guest.root.x() >= center else -1)
+            area = guest.display.availableGeometry()
+            axis = WALK_DIRECTION[guest.surface]
+            direction = min((axis, -axis), key=lambda edge: edge_distance(area, guest.root, edge))
+            guest.start_exit(direction)
 
     def set_enabled(self, enabled):
         """根据用户设置启动或停止局域网穿屏，并同步设置和界面。"""
@@ -333,8 +341,8 @@ class RoamingDesktop:
     def walk_pose(pet, direction):
         """打包角色跨屏时的步态相位与距指定边缘的距离。"""
         area = pet.display.availableGeometry()
-        edge = area.right()+1 if direction > 0 else area.left()
-        return dict(phase=pet.rig.walk_phase(), distance=min(240., max(0., direction*(edge-pet.root.x()))))
+        return dict(phase=pet.rig.walk_phase(), surface=pet.surface,
+                    distance=min(240., max(0., edge_distance(area, pet.root, direction))))
 
     def waiting_at_wall(self, pet):
         """判断桌宠是否正等待串门交接或舞伴，需要暂留屏幕边缘。"""
@@ -572,7 +580,7 @@ class RoamingDesktop:
         """检查角色是否可见、处于可用状态且没有需要优先处理的交互。"""
         link = getattr(pet, "visit_link", None)
         departing = allow_departing and pet.visible_departure()
-        return ((pet.mode in modes or departing) and (pet.exit_direction is None or departing)
+        return (pet.surface == DOWN and (pet.mode in modes or departing) and (pet.exit_direction is None or departing)
                 and not pet.rig.carrying and not pet.file_drag_over
                 and not (pet.desktop and pet in pet.desktop.files.fallen_packets)
                 and (departing or not (link and (link.wait_for_handoff or link.closed)))
@@ -753,6 +761,8 @@ class RoamingDesktop:
             return
         guest.visit_link = link
         guest.desktop = self
+        guest.gravity_direction = self.home.gravity_direction
+        guest.orbit_enabled = self.home.orbit_enabled
         guest.timer.set_frame_rate(self.frame_rate)
         self.guests[link] = guest
         def visit_wall(direction):
@@ -812,7 +822,7 @@ class RoamingDesktop:
             self.files.guest_left(guest)
             self.drop_duet(guest)
             portal_exit = link.offer and link.offer.get("delivery") and guest.mode in ("walk", "hover")
-            wall_exit = guest.mode == "walk" and guest.wall_attempt == guest.facing
+            wall_exit = guest.mode == "walk" and guest.wall_attempt == guest.travel_direction
             replaced = any(other.live and other.peer == link.peer for other in self.net.incoming)
             if self.net.identity and not replaced and (portal_exit or wall_exit):
                 guest.setAcceptDrops(False)
@@ -825,7 +835,7 @@ class RoamingDesktop:
                 if portal_exit:
                     guest.start_portal_exit()
                 else:
-                    guest.start_exit(guest.facing)
+                    guest.start_exit(guest.travel_direction)
             else:
                 self.dispose_pet(guest)
 

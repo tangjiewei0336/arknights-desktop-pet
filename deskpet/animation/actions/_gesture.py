@@ -3,6 +3,7 @@ from abc import abstractmethod
 from functools import partial
 
 from deskpet.animation.actions._base import PolicyAction
+from deskpet.desktop.screen_edges import DOWN, WALK_DIRECTION, grounded_point, project, surface_floor
 
 
 def _can_animate(pet):
@@ -43,6 +44,8 @@ class GestureAction(PolicyAction):
         self.rig = actor.rig
         self.screen = actor.display
         self.area = self.screen.availableGeometry()
+        self.surface = getattr(actor, "surface", DOWN)
+        self.floor = surface_floor(self.area, self.surface)
         self.size = actor.size_percent
         self.mode, self.facing = actor.mode, actor.facing
         self.walk_phase = self.rig.walk_phase()
@@ -51,7 +54,7 @@ class GestureAction(PolicyAction):
         self.clipboard_dropped = self.rig.clipboard_dropped
         self.elapsed = 0.
         if target is not None:
-            dx = target.root.x()-actor.root.x()
+            dx = project(target.root-actor.root, WALK_DIRECTION[self.surface])
             if abs(dx) > 1.:
                 actor.facing = 1 if dx > 0 else -1
         self.rig.walk(False)
@@ -72,7 +75,11 @@ class GestureAction(PolicyAction):
         pet = self.actor
         impact, face = pet.reaction(dt)
         self.rig.step(dt, pet.side, 0., pet.angle*pet.facing, impact=impact, face=face, redraw=False)
-        pet.root.setY(self.screen.availableGeometry().bottom()-6+pet.ground_offset())
+        self.align_feet()
+
+    def align_feet(self):
+        pet = self.actor
+        pet.root = grounded_point(pet.root, self.surface, self.floor, pet.ground_offset())
 
     @abstractmethod
     def pose(self):

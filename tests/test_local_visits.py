@@ -20,6 +20,7 @@ from deskpet.animation.contacts import world_anchor
 from deskpet.animation.music import Rhythm
 from deskpet.animation.policy import validate_policy
 from deskpet.animation.rig import CHEST
+from deskpet.desktop.screen_edges import DOWN, LEFT, RIGHT, UP, along, edge_distance
 from deskpet.network.roaming_ui import RoamingDesktop
 from pet import Amiya, visible_region
 
@@ -95,6 +96,50 @@ class LocalVisitsTest(unittest.TestCase):
         leaving.root.setX(edge + leaving.facing * leaving.edge_span())
         leaving.advance_crossing(.04)
         self.assertTrue(self.desk.has_local_visitor_room())
+
+    def test_gravity_settings_land_on_each_of_the_four_edges(self):
+        pet = self.home
+        area = self.use_wide_display(pet)
+        dialog = pet.show_settings()
+        for direction in (UP, RIGHT, LEFT, DOWN):
+            with self.subTest(direction=direction):
+                dialog.gravity.setCurrentIndex(dialog.gravity.findData(direction))
+                self.assertEqual(self.settings.value("gravityDirection", type=int), direction)
+                pet.root = QPointF(area.center())
+                self.assertEqual(pet.mode, "fall")
+                with patch("pet.QCursor.pos", return_value=QPoint(-10000, -10000)):
+                    for _ in range(70):
+                        pet.last_time -= .04
+                        pet.tick()
+                        if pet.mode == "land":
+                            break
+                self.assertEqual((pet.mode, pet.surface), ("land", direction))
+                sole = pet.root - along(direction, pet.ground_offset())
+                self.assertAlmostEqual(edge_distance(area, sole, direction), 7 if direction > 0 else 6)
+
+    def test_orbit_visits_all_four_walls_and_can_be_disabled(self):
+        pet = self.home
+        area = self.use_wide_display(pet)
+        dialog = pet.show_settings()
+        dialog.orbit.click()
+        self.assertTrue(self.settings.value("orbitEnabled", type=bool))
+        self.assertTrue(pet.orbit_enabled)
+        hit = []
+        pet.wallHit.connect(hit.append)
+        for direction in (RIGHT, UP, LEFT, DOWN, RIGHT):
+            self.assertEqual(pet.travel_direction, direction)
+            pet.root += along(direction, edge_distance(area, pet.root, direction)-pet.corner_margin(area))
+            pet.walk_across_displays(area, 1)
+            self.assertEqual((pet.surface, pet.mode), (direction, "corner"))
+            for _ in range(10):
+                pet.advance_corner(.04)
+                outline = pet.basis().map(pet.silhouette()).boundingRect().translated(pet.root.toPoint())
+                self.assertTrue(area.contains(outline), outline)
+            self.assertEqual(pet.mode, "walk")
+        self.assertEqual(hit, [RIGHT, UP, LEFT, DOWN, RIGHT])
+        dialog.orbit.click()
+        self.assertFalse(pet.orbit_enabled)
+        self.assertEqual((pet.mode, pet.surface), ("fall", DOWN))
 
     def test_population_setting_trims_only_the_excess_local_visitors(self):
         dialog = self.home.show_settings()

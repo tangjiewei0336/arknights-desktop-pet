@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 from deskpet.animation.operator_effects import TALULAH
 from deskpet.animation.rig import CHEST
 from deskpet.animation.roster import ROSTER
+from deskpet.desktop.screen_edges import UP
 from pet import Amiya, SIZE_OPTIONS
 from tests.courier_process_smoke import windows_window_probe
 
@@ -136,6 +137,18 @@ class MediaControlsTest(unittest.TestCase):
             self.assertTrue(pet.layout_media(area).isEmpty())
             self.assertTrue(pet.media_hover_bridge.isEmpty())
             self.assertTrue(all(b.isHidden() for b in pet.buttons))
+
+    def test_ceiling_visitor_keeps_the_buttons_and_badge_below_the_head(self):
+        with self.open_pet(owner="访客") as pet:
+            pet.set_gravity_direction(UP)
+            pet.enter_screen(0, screen=pet.display)
+            pet.timer.stop()
+            self.hover_at(pet, self.chest(pet), 34)
+            self.assertTrue(all(button.isVisible() for button in pet.buttons))
+            row = pet.buttons[0].geometry()
+            self.assertGreater(row.top(), pet.body_region.boundingRect().bottom())
+            self.assertGreater(pet.name_rect.top(), row.bottom())
+            self.assertTrue(pet.display.availableGeometry().contains(pet.name_rect.translated(pet.pos())))
 
     def test_slow_approach_padded_clicks_and_leave(self):
         """验证慢速移向按钮仍可点击透明边缘，离开后恢复走路。"""

@@ -12,6 +12,7 @@ from deskpet import SUPPORT_GROUP
 from deskpet.animation.music import FOOTWORK_MOVES, REAR_MOVES, REFERENCE_MOVES, SOFT_MOVES, STAGE_MOVES
 from deskpet.desktop import autostart
 from deskpet.desktop.frame_rate import FRAME_RATES
+from deskpet.desktop.screen_edges import EDGE_LABELS
 from deskpet.desktop.updates import REPOSITORY_URL, ReleaseChecker
 from deskpet.network.file_widgets import DIALOG_STYLE, TrustPanel, label
 
@@ -221,6 +222,12 @@ class SettingsDialog(QDialog):
             row(layout, "渲染 GPU", self.gpu, self.gpu_status)
         self.seating = Switch(home.window_seating_enabled, home.set_window_seating_enabled)
         row(layout, "允许坐上窗沿", self.seating)
+        self.gravity = choice(EDGE_LABELS, home.gravity_direction, home.set_gravity_direction)
+        row(layout, "重力方向", self.gravity)
+        self.orbit = Switch(home.orbit_enabled, home.set_orbit_enabled)
+        detail = label("沿屏幕四边行走，抵达外侧边缘时可触发局域网串门", self, 12)
+        detail.setWordWrap(True)
+        row(layout, "环绕模式", self.orbit, detail)
         if self.desk:
             self.pet_limit = choice(((f"{limit} 人", limit) for limit in self.desk.PET_LIMITS),
                                     self.desk.desktop_pet_limit, self.desk.set_desktop_pet_limit)

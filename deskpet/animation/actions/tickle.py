@@ -92,4 +92,4 @@ class Tickle(GestureAction):
     def pose(self):
         tickle_pose(self.rig, self.elapsed/self.duration, self.intensity,
                     smile=self.actor.face_override is None)
-        self.actor.root.setY(self.area.bottom()-6+self.actor.ground_offset())
+        self.align_feet()

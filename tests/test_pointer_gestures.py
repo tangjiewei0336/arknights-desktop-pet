@@ -19,6 +19,7 @@ from deskpet.animation.policy_source import load_policy_source
 from deskpet.animation.rig import CHEST, HAND, LEG
 from deskpet.desktop.pinned_pose import PinnedPose
 from deskpet.desktop.pointer_motion import TickleMotion
+from deskpet.desktop.screen_edges import LEFT, UP, edge_distance
 from pet import Amiya
 
 
@@ -76,6 +77,33 @@ class PointerGesturesTest(unittest.TestCase):
         pet.unpin()
         self.assertEqual(pet.mode, "fall")
         self.assertIsNone(pet.pin)
+
+    def test_drag_from_orbit_releases_toward_selected_gravity(self):
+        pet = self.pet()
+        pet.set_orbit_enabled(True)
+        pet.set_gravity_direction(LEFT)
+        area = pet.display.availableGeometry()
+        pet.mode, pet.surface = "walk", UP
+        pet.root = QPointF(area.center())
+        pet.align_to_surface(area, pet.ground_offset())
+        pet.redraw()
+        chest = pet.origin + pet.basis().map(pet.rig.grip_point(CHEST, 0))
+        press = QMouseEvent(QMouseEvent.MouseButtonPress, chest, chest+QPointF(pet.pos()),
+                            Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+        pet.mousePressEvent(press)
+        self.assertEqual(pet.mode, "held")
+        target = QPointF(area.center()) + QPointF(80, 0)
+        release = QMouseEvent(QMouseEvent.MouseButtonRelease, target-QPointF(pet.pos()), target,
+                              Qt.LeftButton, Qt.NoButton, Qt.NoModifier)
+        pet.mouseReleaseEvent(release)
+        self.assertEqual((pet.mode, pet.surface), ("fall", LEFT))
+        for _ in range(60):
+            pet.last_time -= .04
+            pet.tick()
+            if pet.mode == "land":
+                break
+        self.assertEqual(pet.mode, "land")
+        self.assertAlmostEqual(edge_distance(area, pet.root, LEFT)+pet.ground_offset(), 6.)
 
     def test_pinned_free_hand_aims_without_moving_the_contact(self):
         pet = self.pet()
