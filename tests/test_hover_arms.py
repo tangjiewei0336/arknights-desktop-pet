@@ -10,13 +10,14 @@ from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtGui import QBitmap, QColor, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
 
+from deskpet.animation.outfits import outfit_choices
 from deskpet.animation.rig import DENSITY, Rig, ROOT
 from deskpet.animation.roster import ROSTER
 
 
 def atlas_region(rig, name):
     """取得图集块在原纹理中的矩形。"""
-    asset = ROSTER[rig.name].asset
+    asset = rig.profile.motion_asset or rig.profile.asset
     atlas = (ROOT / "assets" / f"{asset}.atlas").read_text()
     fields = re.search(rf"^{re.escape(name)}\n  rotate: (\w+)\n  xy: (\d+), (\d+)\n  size: (\d+), (\d+)",
                        atlas, re.MULTILINE)
@@ -86,11 +87,53 @@ class HoverArmsTest(unittest.TestCase):
         """创建供骨骼和图像测试使用的 Qt 应用。"""
         cls.app = QApplication.instance() or QApplication([])
 
-    def rig(self, role, size=1.):
+    def rig(self, role, size=1., *, outfit=""):
         """载入指定干员，并登记测试结束时释放骨骼资源。"""
-        rig = Rig(role, size)
+        rig = Rig(role, size, outfit=outfit)
         self.addCleanup(rig.close)
         return rig
+
+    def test_exusiai_lute_and_fingering_survive_the_playing_loops(self):
+        """检查琴身、琴弦和四根按弦手指在实际渲染帧中的覆盖。"""
+        outfit = next(key for key, label in outfit_choices("新约能天使") if label == "寻翼之歌")
+        rig = self.rig("新约能天使", outfit=outfit)
+        original = rig.texture
+        for piece in ("C_Lute_A", "C_Lute_B", "C_Lute_C", "C_LuteFinger_B",
+                      "C_LuteFinger_C", "C_LuteFinger_D", "C_LuteFinger_E"):
+            rig.texture = original
+            keep_atlas_region(rig, piece)
+            for mesh in (False, True):
+                rig.mesh_enabled = mesh
+                rig.set_render_density(1.)
+                for motion in ("Move", "Relax", "Sit"):
+                    with self.subTest(piece=piece, mesh=mesh, motion=motion):
+                        if motion == "Sit":
+                            rig.sit()
+                        else:
+                            rig.walk(motion == "Move")
+                        for dt in (.43, .67):
+                            rig.step(dt, 0, 0., 0.)
+                            frame = rig.frame.copy(rig.paint_region)
+                            self.assertGreater(sum(frame.constBits()[3::4]), 15*255)
+                            self.assertEqual(rig.mesh_frame is not None, mesh)
+
+    def test_lute_fades_when_hands_leave_and_returns_to_the_same_pose(self):
+        outfit = next(key for key, label in outfit_choices("新约能天使") if label == "寻翼之歌")
+        rig = self.rig("新约能天使", outfit=outfit)
+        keep_atlas_region(rig, "C_Lute_A")
+        rig.walk(False)
+        rig.step(.55, 0, 0., 0.)
+        original = rig.frame.copy()
+        self.assertTrue(any(original.constBits()[3::4]))
+        for pose in (dict(hands=1.), dict(flip=(10., 46., -41., 128., 148., .85)),
+                     dict(dance=(.45, 1., 1., .9, 0., 1.)), {}):
+            with self.subTest(pose=pose):
+                rig.step(0., 0, 0., 0., **pose)
+                if not pose:
+                    rig.aim_hand(0, rig.shoulder(0)+QPointF(25., -10.))
+                self.assertFalse(any(rig.frame.constBits()[3::4]))
+                rig.step(0., 0, 0., 0.)
+                self.assertEqual(rig.frame, original)
 
     def test_mon3tr_raises_the_hand_with_the_coat_panel_in_place(self):
         rig = self.rig("Mon3tr")

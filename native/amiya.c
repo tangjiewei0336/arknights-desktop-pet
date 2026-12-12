@@ -272,8 +272,17 @@ static int descends_from(const spBone *bone, const spBone *joint) {
     return 0;
 }
 
+static int lute_slot(const spSlot *slot) {
+    // Exusiai's lute, fretting fingers and alternate hand-held lute use
+    // C_Weapon* controllers. Let the animation choose the active set.
+    const char *name = slot->data->name;
+    return !strncmp(name, "C_Lute_", 7) || !strncmp(name, "C_LuteFinger_", 13) ||
+           !strncmp(name, "F_C_Lute_", 9);
+}
+
 static int dance_prop(spSlot *slot, int weaponPack) {
     const char *name = slot->data->name;
+    if (lute_slot(slot)) return 0;
     if (strstr(name,"Weapon") || strstr(name,"weapon") || strstr(name,"Railgun") ||
         strstr(name,"Shield") || strstr(name,"_Um_") || !strncmp(name,"F_Wepaon_",9) ||
         !strcmp(name,"F_Katana") || !strcmp(name,"F_Scabbard")) return 1;
@@ -734,7 +743,7 @@ Model *model_open(const char *atlas, int atlasLength, const unsigned char *skel,
     spBone *extraHand = flowers ? spSkeleton_findBone(m->s, "F_L_Hand_A") : NULL;
     for (int i=0; i<m->s->slotsCount; ++i) {
         spSlot *slot = m->s->slots[i];
-        if (((bag && descends_from(slot->bone, bag)) || (tripod && descends_from(slot->bone, tripod)) ||
+        if ((lute_slot(slot) || (bag && descends_from(slot->bone, bag)) || (tripod && descends_from(slot->bone, tripod)) ||
              (flowers && descends_from(slot->bone, flowers)) || (extraHand && descends_from(slot->bone, extraHand)))
              && !dance_prop(slot, weaponPack))
             m->danceProps[m->freePropStart + m->freePropCount++] = slot;
@@ -2079,7 +2088,7 @@ void model_step(Model *m, float dt, int side, float weight, float lean,
     }
     if (clipboardDropped && m->clipboard)
         for (int j=m->weaponCount; j<m->propCount; ++j) spSlot_setAttachment(m->danceProps[j], NULL);
-    fade_free_props(m, fmaxf(weight, greeting));
+    fade_free_props(m, fmaxf(fmaxf(weight, greeting), flip ? flip->reach : 0.f));
     spSkeleton_updateWorldTransform(m->s);
     capture_drapes(m);
     m->autoDanceFace = face == DANCE_AUTO_FACE;
