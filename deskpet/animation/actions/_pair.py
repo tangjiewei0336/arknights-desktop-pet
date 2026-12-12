@@ -6,7 +6,7 @@ import math
 from PySide6.QtCore import QPointF
 
 from deskpet.animation.actions._base import PolicyAction, ease
-from deskpet.animation.contacts import world_anchor
+from deskpet.animation.contacts import free_hands, world_anchor
 from deskpet.animation.recovery import GroundRise
 
 
@@ -171,7 +171,8 @@ class TransportAction(PairAction):
         edge = lo if self.toward > 0 else hi
         self.distance = min(abs(edge-self.staging_x), .64*self.height) if hi > lo else 0.
         self.travel_time = max(.62, self.distance/max(1., actor.rig.walk_speed*.75))
-        self.can_start = hi >= lo if self.manual else self.distance >= .20*self.height
+        self.grip_hands = free_hands(actor.rig)
+        self.can_start = bool(self.grip_hands) and (hi >= lo if self.manual else self.distance >= .20*self.height)
         self.elapsed = None
         self.hand = 0
         self.passenger_start = QPointF(passenger.root)
@@ -231,7 +232,7 @@ class TransportAction(PairAction):
             self.elapsed = 0.
             actor.facing = -self.toward
             self.prepare_passenger()
-            self.hand = max(actor.rig.profile.hand_sides,
+            self.hand = max(self.grip_hands,
                             key=lambda side: self.toward*world_anchor(actor, "hand", side).x())
             self.passenger_start = QPointF(passenger.root)
         return True

@@ -54,7 +54,7 @@ class Drag(TransportAction):
         self.angle = self.toward*self.passenger_tilt
         self.distance = self.route.distance
         self.travel_time = max(.62, self.distance/max(105., actor.rig.walk_speed*1.15))
-        self.can_start = self.distance >= .20*self.height
+        self.can_start = bool(self.grip_hands) and self.distance >= .20*self.height
 
     def still_available(self):
         return super().still_available() and (self.route is None or self.route.valid(QApplication.screens()))

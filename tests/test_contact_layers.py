@@ -6,6 +6,10 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QTransform
 
+from deskpet.animation.actions.carry import Carry
+from deskpet.animation.actions.drag import Drag
+from deskpet.animation.actions.hand_run import HandRun
+from deskpet.animation.actions.high_five import HighFive
 from deskpet.animation.actions.hug import Hug
 from deskpet.animation.contact_layers import contact_layers, paint_contact
 from deskpet.animation.contacts import world_anchor
@@ -122,6 +126,37 @@ class ContactLayerTests(unittest.TestCase):
             left, right = (p.root+p.basis().map(p.rig.mouth()) for p in pair.pets)
             self.assertGreater(right.x()-left.x(), .15*min(pair.heights))
             pair.release()
+
+    def test_clipboard_stays_out_of_grips_even_when_turning(self):
+        screen = SimpleNamespace(availableGeometry=lambda: QRect(0, 0, 1200, 700))
+        for action in (HighFive, HandRun, Carry, Drag):
+            with self.subTest(action=action.action):
+                a = PosedPet("缪尔赛思", 100, screen, 470.)
+                b = PosedPet("塞雷娅", 100, screen, 650.)
+                self.addCleanup(a.rig.close)
+                self.addCleanup(b.rig.close)
+                a.control = SimpleNamespace(steers=lambda key: key in ("drag", "carry"))
+                empty = min(a.rig.profile.hand_sides, key=lambda s: a.rig.shoulder(s).x())
+                pair = action(a, b)
+                self.assertTrue(pair.can_start)
+                if action in (Carry, Drag):
+                    for _ in range(150):
+                        pair.advance(1/30)
+                        if pair.elapsed is not None:
+                            break
+                    self.assertIsNotNone(pair.elapsed)
+                    self.assertEqual(pair.hand, empty)
+                elif action is HandRun:
+                    self.assertEqual(pair.hands[0], empty)
+                    pair.direction *= -1
+                    self.assertEqual(pair._inside_hands()[0], empty)
+                else:
+                    self.assertEqual(pair.hands[0], empty)
+                    while pair.elapsed < pair.approach_time+pair.contact_start:
+                        pair.advance(1/30)
+                    palm = world_anchor(a, "hand", empty)
+                    self.assertLess((palm-world_anchor(b, "hand", pair.hands[1])).manhattanLength(), 2.)
+                    self.assertGreater(palm.y(), (a.root+a.basis().map(a.rig.mouth())).y())
 
     @patch('deskpet.animation.actions.hug.ContactOverlay')
     def test_newsboy_hug_keeps_the_mouth_visible_in_both_directions(self, overlay):

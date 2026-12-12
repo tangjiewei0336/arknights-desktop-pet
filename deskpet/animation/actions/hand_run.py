@@ -6,7 +6,7 @@ from PySide6.QtCore import QPointF
 from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._pair import PairAction, step_grounded
 from deskpet.animation.actions._running import pose_running
-from deskpet.animation.contacts import reach_hand, world_anchor
+from deskpet.animation.contacts import free_hands, reach_hand, world_anchor
 
 
 def run_progress(time, duration, ramp):
@@ -40,6 +40,10 @@ class HandRun(PairAction):
 
     def __init__(self, actor, passenger):
         super().__init__(actor, passenger)
+        self.available_hands = tuple(free_hands(pet.rig) for pet in self.pets)
+        if not all(self.available_hands):
+            self.can_start = False
+            return
         self.direction = -self.toward
         height = max(pet.rig.standing_height for pet in self.pets)
         self.gap = .36*min(pet.rig.standing_height for pet in self.pets)
@@ -70,8 +74,8 @@ class HandRun(PairAction):
 
     def _inside_hands(self):
         choices = (min, max) if self.direction == -self.toward else (max, min)
-        return tuple(choose(pet.rig.profile.hand_sides, key=lambda side: pet.rig.shoulder(side).x())
-                     for pet, choose in zip(self.pets, choices))
+        return tuple(choose(sides, key=lambda side: pet.rig.shoulder(side).x())
+                     for pet, sides, choose in zip(self.pets, self.available_hands, choices))
 
     @property
     def can_jump(self):
@@ -131,7 +135,7 @@ class HandRun(PairAction):
                 local_phase = phase+.11*i
                 pose_running(pet, local_phase, self.stride, center, self.floor, run_weight, scale=scale)
                 hand = 1-self.hands[i]
-                if hand in pet.rig.profile.hand_sides:
+                if hand in self.available_hands[i]:
                     shoulder = pet.rig.shoulder(hand)
                     span = pet.rig.arm_span(hand)
                     swing = math.cos(math.tau*(local_phase+.5*hand))

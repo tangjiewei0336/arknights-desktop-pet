@@ -285,10 +285,25 @@ class LocalVisitsTest(unittest.TestCase):
             self.assertTrue(parcel.local_only)
             self.assertEqual(parcel.paths[0].read_text(encoding="utf-8"), "单机暂存")
 
+    def spawn_bench_guest(self):
+        # Bench transitions require a standing rig. Lemuen has her own
+        # chair and deliberately declines start_rest even on an empty seat.
+        with patch("deskpet.network.roaming_ui.installed_roles", return_value=("塞雷娅", "伊芙利特")):
+            return self.spawn()
+
+    def test_visit_with_a_wheelchair_leaves_the_bench_to_its_sitter(self):
+        guest = self.pair_on_desktop("蕾缪安")
+        self.home.start_rest()
+        bench = self.home.bench
+        guest.start_rest(bench, automatic=True)
+        self.assertIsNone(guest.bench)
+        self.assertEqual(guest.mode, "walk")
+        self.assertEqual(list(bench.occupants.values()), [self.home])
+
     def test_visit_expiry_lets_the_guest_finish_resting(self):
         """验证访客停留期到了仍能完成当前的休息。"""
         self.desk.set_local_visits(True)
-        guest = self.spawn()
+        guest = self.spawn_bench_guest()
         self.home.start_rest()
         bench = self.home.bench
         guest.root.setX(bench.seat_x(-self.home.facing))
@@ -419,7 +434,7 @@ class LocalVisitsTest(unittest.TestCase):
         """验证相邻板凳在体型变化和起身时保持间隔。"""
         self.desk.set_local_visits(True)
         with patch("pet.QSettings", return_value=self.settings):
-            guest = self.spawn()
+            guest = self.spawn_bench_guest()
         area = self.use_wide_display(self.home, guest)
         guest.facing = self.home.facing = 1
         guest.root.setX(self.home.root.x())
@@ -443,7 +458,7 @@ class LocalVisitsTest(unittest.TestCase):
     def test_full_bench_does_not_stop_a_passing_automatic_rester(self):
         """验证已坐满的板凳不会使经过的自动休息角色停在原地。"""
         self.desk.set_local_visits(True)
-        sitter, walker = self.spawn(), self.spawn()
+        sitter, walker = self.spawn_bench_guest(), self.spawn_bench_guest()
         area = self.use_wide_display(self.home, sitter, walker)
         self.home.start_rest()
         sitter.start_rest(self.home.bench)
@@ -461,7 +476,7 @@ class LocalVisitsTest(unittest.TestCase):
     def test_smaller_display_shares_or_defers_instead_of_stacking_benches(self):
         """验证空间缩小时优先共享座位，无法安排时延后休息。"""
         self.desk.set_local_visits(True)
-        guest, walker = self.spawn(), self.spawn()
+        guest, walker = self.spawn_bench_guest(), self.spawn_bench_guest()
         area = QRect(-800, 0, 800, 600)
         display = SimpleNamespace(availableGeometry=lambda: area)
         for pet in (self.home, guest, walker):
@@ -488,7 +503,7 @@ class LocalVisitsTest(unittest.TestCase):
     def test_shared_bench_stays_in_one_layer_and_passes_to_remaining_sitter(self):
         """验证共坐角色层级相邻，首位角色离开后由另一位绘制板凳。"""
         self.desk.set_local_visits(True)
-        walker, guest = self.spawn(), self.spawn()
+        walker, guest = self.spawn_bench_guest(), self.spawn_bench_guest()
         area = self.home.rest_area()
         self.home.start_rest()
         self.home.advance_rest(.3, area)
@@ -524,7 +539,7 @@ class LocalVisitsTest(unittest.TestCase):
     def test_dismissed_sitter_stands_and_walks_to_edge_without_being_clipped(self):
         """验证坐着的访客被送走时先起身，再完整走向屏幕边缘。"""
         self.desk.set_local_visits(True)
-        guest = self.spawn()
+        guest = self.spawn_bench_guest()
         # The default offscreen Qt display is narrow enough for the original
         # edge viewport to reach the middle. Use a wider desktop here.
         area = QRect(0, 0, 1920, 1080)
@@ -651,6 +666,37 @@ class LocalVisitsTest(unittest.TestCase):
                 self.assertGreater(checked, 10)
                 self.assertIsNone(self.desk.pair_contact)
                 self.assertEqual((self.home.mode, guest.mode), ("walk", "walk"))
+
+    def test_newsboy_hug_window_wraps_the_guest_without_covering_her_face(self):
+        actor = self.home
+        outfit = next(key for key, label in outfit_choices("阿米娅") if label == "报童")
+        actor.switch_role("阿米娅", outfit)
+        guest = self.pair_on_desktop("凯尔希")
+        self.assertTrue(self.desk.run_policy("hug()", actor, guest))
+        pair = self.desk.pair_contact
+        self.assertIs(pair.pets[pair.front_index], guest)
+        samples = 0
+        for _ in range(200):
+            self.desk.advance_pair_contact(actor, 1/30)
+            if self.desk.pair_contact is None:
+                break
+            elapsed = pair.elapsed-pair.approach_time
+            if pair.contact_start+.15 < elapsed < pair.contact_end-.15:
+                overlay = pair.overlay
+                self.assertTrue(overlay.isVisible())
+                self.assertEqual(overlay.windowHandle().transientParent(), guest.windowHandle())
+                ratio = overlay.frame.devicePixelRatio()
+                mouth = guest.root+guest.basis().map(guest.rig.mouth())
+                hand = world_anchor(actor, "hand", pair.hands[0][0])
+                for point, visible in ((mouth, False), (hand, True)):
+                    pixel = ((point-QPointF(overlay.pos()))*ratio).toPoint()
+                    self.assertTrue(overlay.frame.rect().contains(pixel))
+                    self.assertEqual(overlay.frame.pixelColor(pixel).alpha() > 0, visible)
+                samples += 1
+        self.assertGreater(samples, 12)
+        self.assertIsNone(self.desk.pair_contact)
+        self.assertIsNone(pair.overlay)
+        self.assertFalse(overlay.isVisible())
 
     def test_hand_run_and_broom_ride_are_playable_and_release_both_pets(self):
         actor = self.home

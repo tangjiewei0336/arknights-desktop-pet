@@ -3,7 +3,7 @@ from PySide6.QtCore import QPointF
 
 from deskpet.animation.actions._base import ease
 from deskpet.animation.actions._pair import FaceToFaceAction, step_grounded
-from deskpet.animation.contacts import reach_hand, world_anchor
+from deskpet.animation.contacts import free_hands, reach_hand, world_anchor
 
 
 class HighFive(FaceToFaceAction):
@@ -21,13 +21,18 @@ class HighFive(FaceToFaceAction):
         super().__init__(actor, passenger)
         # Each pet faces inward once planted. Use its forward shoulder,
         # including characters which only expose one usable arm.
-        self.hands = tuple(max(pet.rig.profile.hand_sides,
-                               key=lambda side: pet.rig.shoulder(side).x())
-                           for pet in self.pets)
+        choices = tuple(free_hands(pet.rig) for pet in self.pets)
+        if not all(choices):
+            self.can_start = False
+            return
+        self.hands = tuple(max(sides, key=lambda side: pet.rig.shoulder(side).x())
+                           for pet, sides in zip(self.pets, choices))
+        self.reaching_across = any(len(sides) < len(pet.rig.profile.hand_sides)
+                                   for pet, sides in zip(self.pets, choices))
         front = sum(pet.rig.shoulder(side).x() for pet, side in zip(self.pets, self.hands))
         # Reserve space between both faces for raised palms and cuffs.
         reach = sum(pet.rig.arm_span(side) for pet, side in zip(self.pets, self.hands))
-        gap = max(.18*min(self.heights), front+.84*reach)
+        gap = max(.18*min(self.heights), front+(.90 if self.reaching_across else .84)*reach)
         self.plan_meeting(gap)
 
     def gesture(self, dt, elapsed):
@@ -57,9 +62,12 @@ class HighFive(FaceToFaceAction):
         lengths = [pet.rig.arm_span(side) for pet, side in zip(self.pets, self.hands)]
         fraction = lengths[0]/max(1., sum(lengths))
         meeting = shoulders[0]*(1.-fraction)+shoulders[1]*fraction
-        rise = .078*min(self.heights)-.05*abs(self.heights[0]-self.heights[1])
+        # If the leading hand holds a prop, the other hand has to reach
+        # across the chest. Meet just above the prop and below the eyes.
+        rise = (.04 if self.reaching_across else .078)*min(self.heights)-.05*abs(self.heights[0]-self.heights[1])
         meeting -= QPointF(0., max(0., rise))
         for pet, hand, shoulder, direction, height in zip(
                 self.pets, self.hands, shoulders, self.directions, self.heights):
-            ready = shoulder+QPointF(direction*.115*height, -.09*height)
+            offset = QPointF(direction*.165, -.02) if self.reaching_across else QPointF(direction*.115, -.09)
+            ready = shoulder+offset*height
             reach_hand(pet, hand, ready*(1.-strike)+meeting*strike, weight, redraw=False, elbow_down=True)
