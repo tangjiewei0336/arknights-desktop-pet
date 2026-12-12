@@ -14,7 +14,7 @@ from tools.build_operator_cards import materials, validate
 class OperatorCardsTest(unittest.TestCase):
     def test_roster_cards_have_unique_asset_ids_and_cited_stories(self):
         path = Path(__file__).resolve().parents[1] / "assets/social/operator_cards.json"
-        cards = json.loads(path.read_text())["cards"]
+        cards = json.loads(path.read_text(encoding="utf-8"))["cards"]
         by_id = {card["id"]: card for card in cards.values()}
         self.assertEqual(len(cards), len(by_id))
         for data in ROSTER.values():

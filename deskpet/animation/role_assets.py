@@ -29,9 +29,11 @@ SHARED_FILES = ("rest_bench.png", "hang/frames.json", *WHEELCHAIR_FILES,
                 *(f"portraits/{key}.png" for role in ROSTER for key, _ in outfit_choices(role) if key))
 ASSET_ROOT = ROOT / "assets"
 PACK_FORMAT = 1
-PACK_REPOSITORY_PATH = f"role-packs/v{PACK_FORMAT}"
+# Wardrobe ZIPs keep the manifest format but contain files older clients reject.
+PACK_CATALOG = 2
+PACK_REPOSITORY_PATH = f"role-packs/v{PACK_CATALOG}"
 _GITHUB_RAW = "https://raw.githubusercontent.com/tangjiewei0336/arknights-desktop-pet/"
-_PINNED_ASSETS = f"{_GITHUB_RAW}0ce04b2001b65733ad742ae1351a54a954f2b96d/assets/"
+_PINNED_ASSETS = f"{_GITHUB_RAW}c3cbc22b7affa83f13b7de1f90b9ec2de99c04a2/assets/"
 _MANIFEST = "manifest.json"
 _LIMIT = 64 * 1024 * 1024
 _MANIFEST_LIMIT = 32 * 1024
@@ -106,7 +108,7 @@ def role_files(role):
 
 
 def _cached_pack(role):
-    return pack_directory() / f".installed-v{PACK_FORMAT}" / pack_id(role)
+    return pack_directory() / f".installed-v{PACK_CATALOG}" / pack_id(role)
 
 
 def _check_manifest(manifest, role):
@@ -156,6 +158,10 @@ def role_asset_root(role, outfit=""):
     cached = _cached_pack(role)
     if _pack_ready(cached, role, required):
         return cached
+    # Use older offline installations without overwriting their cache on upgrade.
+    legacy = pack_directory() / ".installed-v1" / pack_id(role)
+    if _pack_ready(legacy, role, required):
+        return legacy
     manual = pack_directory() / pack_id(role)
     return manual if _pack_ready(manual, role, required) else None
 

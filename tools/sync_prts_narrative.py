@@ -94,7 +94,7 @@ def evidence(role, page, kind, synopsis, lines, info):
 
 
 def sync(root):
-    names = set(json.loads((root / "roster.json").read_text())["operators"].values())
+    names = set(json.loads((root / "roster.json").read_text(encoding="utf-8"))["operators"].values())
     out = root / "narrative"
     cache = Pages(out / "revisions")
     refs = cache.get([*INDEX, INFO])

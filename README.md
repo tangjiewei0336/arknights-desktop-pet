@@ -8,7 +8,7 @@ QQ群：978533157
 
 「设置 → 帮助与支持」可以复制 QQ 群号、打开 GitHub 仓库和查看发布版本。桌宠默认自动查询 GitHub 正式版，发现新版时提醒，点击提醒可打开发布页。
 
-**2.5 正式版**新增 GitHub 更新提醒、实时帧率、固定和挠痒互动，并改善 macOS 鼠标穿透与双人牵手跑。各平台的安装包预装阿米娅和新约能天使，其他干员可在「设置 → 常规 → 切换干员」内下载，下载后可离线使用。[下载最新版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) · [中文手册 PDF](output/pdf/桌宠使用说明.pdf)
+**2.6 正式版**提供 47 位角色和 59 套额外服装。可按职业筛选、预览和更换服装，体验轮椅推行、键盘操控和四向重力。各平台的安装包预装阿米娅和新约能天使，其他干员可在「设置 → 常规 → 切换干员」内下载，下载后可离线使用。[下载最新版](https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest) · [中文手册 PDF](output/pdf/桌宠使用说明.pdf)
 
 | 干员在桌面散步 | 串门后一起跳舞 | 帮忙送文件 |
 | :---: | :---: | :---: |
@@ -28,7 +28,7 @@ QQ群：978533157
 在下载目录执行以下命令，将示例版本号换成你下载的版本。解压后也可以在文件管理器里打开 `ArknightsDesktopPet` 目录，双击同名程序。程序自带 Python、Qt 和角色资源，移动时请保留整个目录。
 
 ```sh
-tar -xzf "Arknights-Desktop-Pet-2.5.3-Linux-$(uname -m).tar.gz"
+tar -xzf "Arknights-Desktop-Pet-2.6.0-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet
 ```
 
@@ -262,7 +262,7 @@ Qt 6 提供透明置顶窗口、鼠标事件与桌面坐标。画布按所在屏
 
 ### 构建发布包
 
-Windows、macOS 和 Linux 的安装包内置阿米娅、新约能天使及其服装，并随附全员头像预览、通用轮椅等共享资源。发行时，在仓库根目录运行 `python packaging/build-role-packs.py`，为每个角色生成一个 ZIP，包含该角色的默认服装、额外服装和对应的背面动作。产物默认位于 `build/role-packs/v1/`。将这些 ZIP 保留原名上传到 GitHub 仓库 `main` 分支的 `role-packs/v1/`，程序会优先下载整包。整包尚未发布时，程序会尝试从仓库固定版本下载素材并在本地组装角色包。也可以把打好的 ZIP 单独分发给用户手动复制。
+Windows、macOS 和 Linux 的安装包内置阿米娅、新约能天使及其服装，并随附全员头像预览、通用轮椅等共享资源。发行时，在仓库根目录运行 `python packaging/build-role-packs.py`，为每个角色生成一个 ZIP，包含该角色的默认服装、额外服装和对应的背面动作。产物默认位于 `build/role-packs/v2/`。将这些 ZIP 保留原名上传到 GitHub 仓库 `main` 分支的 `role-packs/v2/`，程序会优先下载整包。请保留 `role-packs/v1/` 下的旧包，供 2.5 及更早版本下载。整包尚未发布时，程序会尝试从仓库固定版本下载素材并在本地组装角色包。也可以把打好的 ZIP 单独分发给用户手动复制。
 
 新增角色或修改头像后，运行 `python packaging/build-portrait-previews.py` 更新安装包内的离线头像。
 

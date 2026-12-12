@@ -109,7 +109,7 @@ def make_card(source, names, cache, model):
                                               sort_keys=True).encode()).hexdigest()
     path = cache / (source["id"] + ".json")
     if path.is_file():
-        stored = json.loads(path.read_text())
+        stored = json.loads(path.read_text(encoding="utf-8"))
         if stored.get("fingerprint") == fingerprint:
             return stored["card"]
     if not any(text.strip() for text in sections.values()) and not doc["密录"]:
@@ -161,7 +161,7 @@ def scene_summary(name, record, model):
 SCENE_AUDIT = """对照资料逐项核实这条转述，输出 JSON。只有资料就是否发生、主客体、指代、因果、动机、结果、时间先后、说话对象和关系等都能直接支持时，才输出 {"supported":true}，否则输出 {"supported":false}。资料中角色提问、担心或谋划某事不等于事实已发生。人物及时出现不能用于推断其行动对象或阵营。不要补充百科以外的知识。"""
 
 # Preserve source checks for forms with ambiguous speaker names or historical narrators.
-REVIEWED = json.loads((Path(__file__).with_name("prts_reviewed_stories.json")).read_text())
+REVIEWED = json.loads((Path(__file__).with_name("prts_reviewed_stories.json")).read_text(encoding="utf-8"))
 
 
 def supported_scene(name, text, record, model):
@@ -188,7 +188,7 @@ def add_scenes(card, documents, cache, model):
         digest = hashlib.sha256(json.dumps([SCENE_PROMPT, record, model], ensure_ascii=False,
                                            sort_keys=True).encode()).hexdigest()
         path = cache / f"{card['id']}-{record['revid']}.json"
-        cached = json.loads(path.read_text()) if path.is_file() else {}
+        cached = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         if cached.get("fingerprint") == digest:
             text = cached["summary"]
         else:
@@ -242,17 +242,17 @@ def main():
     parser.add_argument("--workers", type=int, default=6, choices=range(1, 17))
     parser.add_argument("--model", default="qwen-plus")
     args = parser.parse_args()
-    roster = json.loads((args.input / "roster.json").read_text())
+    roster = json.loads((args.input / "roster.json").read_text(encoding="utf-8"))
     names = set(roster["operators"].values())
     if len(names) != len(roster["operators"]) or not names:
         parser.error("名录为空或有重名条目。")
-    narratives = json.loads((args.input / "narrative/operators.json").read_text())
+    narratives = json.loads((args.input / "narrative/operators.json").read_text(encoding="utf-8"))
     cache = args.input / "card-cache"
     cards = {}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         jobs = {}
         for operator_id, name in roster["operators"].items():
-            src = json.loads((args.input / "sources" / (operator_id + ".json")).read_text())
+            src = json.loads((args.input / "sources" / (operator_id + ".json")).read_text(encoding="utf-8"))
             if (src["id"], src["name"]) != (operator_id, name):
                 parser.error(f"来源不匹配 {operator_id}")
             jobs[pool.submit(process, src, names, cache, args.model, narratives.get(name, []))] = name
