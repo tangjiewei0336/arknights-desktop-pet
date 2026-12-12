@@ -18,6 +18,12 @@ Windows 与 Linux 安装包使用 cryptography 生成局域网文件传输的临
 
 Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库和依赖 six 的许可随 Linux 包分发。[python-xlib 源码](https://github.com/python-xlib/python-xlib) · [six 源码](https://github.com/benjaminp/six)
 
+## 《重返未来：1999》十四行诗、牙仙和 37
+
+角色形象、原始骨骼、纹理和游戏动作归深蓝互动及相应权利人。项目使用本地提供的[十四行诗](https://github.com/myssal/Reverse-1999-CN-Asset/tree/0d58a3479ea7ebe8641bd54d010e6701253da4d0/roles/302301_shisihangshi)、[牙仙](https://github.com/myssal/Reverse-1999-CN-Asset/tree/0d58a3479ea7ebe8641bd54d010e6701253da4d0/roles/305301_yaxian)和 [37](https://github.com/myssal/Reverse-1999-CN-Asset/tree/0d58a3479ea7ebe8641bd54d010e6701253da4d0/roles/v1a4_306601_37) 的默认服装素材，将荒原模型的 Spine 4.2 骨架和图集转换为适配本项目 Spine 3.8 运行时的资源，文件名以 `re1999_` 开头。
+
+头像取自待机姿势。十四行诗和牙仙的背面由模型分件重新组合，37 的背面使用战斗模型中的背面分件。背身舞步和扒窗动作为桌宠单独编排。项目代码许可证不涵盖原游戏素材。
+
 ## PRTS 角色卡
 
 `assets/social/operator_cards.json` 依据 PRTS 贡献者整理的干员条目、密录和剧情索引，由千问生成中文摘要。每张卡附有来源修订链接，性格栏为桌宠互动使用的推断。角色设定及游戏原文归上海鹰角网络科技有限公司及相应权利人。PRTS 贡献者编写的内容及本项目对这些内容的改编按 CC BY-NC-SA 4.0 署名、非商业性使用、相同方式共享。[PRTS 干员一览](https://prts.wiki/w/干员一览) · [PRTS 剧情索引](https://prts.wiki/w/干员剧情一览) · [许可全文](https://creativecommons.org/licenses/by-nc-sa/4.0/)

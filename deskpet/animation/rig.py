@@ -13,7 +13,7 @@ from shiboken6 import VoidPtr
 from deskpet import ROOT
 from deskpet.animation.blink import BLINK_DURATION, BLINK_WINDOWS, CLOSED_PHASE, blink_phase, eyelid_closure
 from deskpet.animation.role_assets import role_asset_root
-from deskpet.animation.roster import ROSTER
+from deskpet.animation.roster import DRAPES, ROSTER
 
 DENSITY = 2
 DESKTOP_BASE_SCALE = .5
@@ -110,6 +110,7 @@ def load_library():
         ("model_halo", i, [ptr, i, ct.POINTER(f)]),
         ("model_layout", None, [ptr, ct.POINTER(f)]),
         ("model_close", None, [ptr]),
+        ("model_bind_drape", i, [ptr, ct.c_char_p, ct.c_char_p]),
         ("model_dance", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f]),
         ("model_dance_footwork", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f, f, f]),
         ("model_dance_soft", f, [ptr, f, f, f, f, f, f, ct.POINTER(f), f, f, f, f, f, f]),
@@ -243,6 +244,11 @@ class Rig:
                                           bindings, gait, g.keep_authored_pose, profile.foreground_dance_arm)
         if not self.handle:
             raise RuntimeError(f"无法加载{name}的模型或骨骼绑定")
+        for anchor, slots in DRAPES.get(name, {}).items():
+            for slot in slots:
+                if not self.api.model_bind_drape(self.handle, slot.encode(), anchor.encode()):
+                    self.close()
+                    raise RuntimeError(f"无法绑定{name}的衣料插槽 {slot}")
         if separate_broom and self.has_walk_broom:
             self.api.model_separate_broom(self.handle)
         window = BLINK_WINDOWS.get(profile.asset)

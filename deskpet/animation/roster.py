@@ -370,7 +370,59 @@ ROSTER = {
         foreground_dance_arm=True,
         dance=DanceStyle(stance=29., sway=.88, dip=.92, jump=.94, arm_open=2., smile=.82),
     ),
+    "牙仙": Character(
+        "re1999_305301_toothfairy",
+        Gait(1, .25, 151.04, -6.05,
+             Sole(39.68, 84.32, 2.21, -100.56), Sole(40.06, 56.96, -44.81, -92.42),
+             keep_authored_pose=True),
+        ("305301_shou4", "305301_shou4", "305301_jiao1", "305301_liqun14", "305301_liqun15"),
+        ("305301_shou5", "305301_shou2_1", "305301_jiao2", "305301_liqun16", "305301_liqun17"),
+        walk="walk", idle="idle", head="305301_bozi", waist="305301_liqun",
+        dance=DanceStyle(stance=24., sway=.74, dip=.75, jump=.90, arm_open=4.,
+                         ready_dip=6., cheer_pitch=3.),
+    ),
+    "37": Character(
+        "re1999_306601_37",
+        Gait(2, .75, 328.68, -12.81,
+             Sole(1.62, 43.08, -2.09, -89.46), Sole(34.95, 51.81, -3., -50.35),
+             keep_authored_pose=True),
+        ("306601_z_zuoshou1", "306601_z_zuoshou1", "306601_z_zuoxiaotui",
+         "306601_z_youdatui2", "306601_z_youdatui3"),
+        ("306601_z_youbi1_2", "306601_z_youbi1_2", "306601_z_youxiaotui",
+         "306601_z_youdatui", "306601_z_youdatui4"),
+        walk="walk", idle="idle", head="306601_z_bozi", waist="306601_z_shangshen",
+        dance=DanceStyle(stance=28., sway=.76, dip=.80, jump=.92, arm_open=4.,
+                         ready_dip=6., cheer_pitch=3.),
+    ),
+    "十四行诗": Character(
+        "re1999_302301_sonetto",
+        # The side-on walk uses different shoe meshes and IK axes from idle.
+        # Keep the two authored strides and calibrate contact points on idle.
+        Gait(2, .25, 288., -1.,
+             Sole(20.63, 66.81, .60, -81.91), Sole(-24.68, 57.30, -3.15, -138.49),
+             keep_authored_pose=True),
+        ("shou1", "shou2_1", "z_youjiao", "z_youtui2", "z_youtui3"),
+        ("shou3", "shou3", "z_zuojiao", "z_zuotui1", "z_zuotui2"),
+        walk="walk", idle="idle", head="z_lian", waist="z_shenti",
+        dance=DanceStyle(stance=28., sway=.76, dip=.80, jump=.92, arm_open=4.,
+                         ready_dip=6., cheer_pitch=3.),
+    ),
 }
 
 # The whale maid wears project-drawn parts on the existing two-arm motion rig.
 ROSTER["大肥鱼"] = replace(ROSTER["塞雷娅"], asset="dafeiyu", motion_asset=ROSTER["塞雷娅"].asset)
+
+
+# Cloth slots grouped by fastening bone. An empty name pins the panel to
+# the trunk. Keep the real sleeves, glove layers and finger IK on the arm.
+DRAPES = {
+    "37": {
+        "": ("306601_z_youshoubai_xia3", "306601_z_youbidi", "306601_z_youshoubai_xia2",
+             "306601_z_youshoubai_xia1", "306601_z_youbi1_4", "306601_z_youbi1_1",
+             "306601_z_zuojiandai", "306601_z_zuojiandai2"),
+    },
+    "十四行诗": {
+        "": ("z_jianpihou", "z_zuojianpi1", "z_zuojianpi2", "z_zuojianpikou",
+             "z_youjianpi1", "z_youjianpi2", "z_youjianpikou"),
+    },
+}
