@@ -107,7 +107,7 @@ class RoomDialogTest(unittest.TestCase):
         dlg.search.setText("纯色")
         dlg.desktop_button.click()
         self.assertEqual(dlg.result(), QDialog.Accepted)
-        self.assertTrue(dlg.edit_on_desktop)
+        self.assertTrue(dlg.show_on_desktop)
         self.assertEqual(store.selected(), preset("white"))
 
     def test_yellow_outline_follows_recessed_edge_and_clears_on_blank_click(self):

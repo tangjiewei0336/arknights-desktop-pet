@@ -116,6 +116,21 @@ def visible_region(image, logical_size=None, bounds=None):
     return QRegion(QBitmap.fromImage(alpha, Qt.ThresholdDither))
 
 
+def region_area(region):
+    """累计区域覆盖的逻辑像素数，用于比较两个遮罩的大小。"""
+    return sum(rect.width()*rect.height() for rect in region)
+
+
+def visible_occlusion(hidden, body):
+    """家具几乎遮住整个人时取消遮挡，避免干员彻底消失后找不回来。"""
+    if hidden.isEmpty() or body.isEmpty():
+        return hidden
+    # 只剩下不到 5% 的轮廓时，看起来已经和完全消失无异；此时把干员画在家具上方。
+    if region_area(hidden.intersected(body)) * 20 >= region_area(body) * 19:
+        return QRegion()
+    return hidden
+
+
 def set_visible_shape(widget, pixels):
     """将窗体命中范围限制到可见像素，空画面时将命中区域移出窗体。"""
     # An empty mask resets a QWidget to its full rectangle. Park the mask
@@ -1095,17 +1110,24 @@ class Amiya(QWidget):
             body_bounds = front.intersected(drag_clip)
         else:
             self.descent.paint(painter, self, corner)
+        hidden = QRegion()
         if self.control.room and self.control.depth > 0:
             # Clear the same pixels in the input and display frame. Name badges
             # are painted later so the player can still find a hidden operator.
             contact = self.control.furniture
             depth = contact.visible_depth if contact else self.control.depth/self.control.span
             hidden = self.control.room.occluded(self.geometry(), depth)
-            if not hidden.isEmpty():
-                painter.setClipRegion(hidden)
-                painter.setCompositionMode(QPainter.CompositionMode_Clear)
-                painter.fillRect(self.rect(), Qt.transparent)
         painter.end()
+        if not hidden.isEmpty():
+            # 家具几乎盖住整个人时改为画在家具上方，保证还能看到并点回干员。
+            body = visible_region(self.frame, self.size(), body_bounds)
+            hidden = visible_occlusion(hidden, body)
+            if not hidden.isEmpty():
+                cutter = QPainter(self.frame)
+                cutter.setClipRegion(hidden)
+                cutter.setCompositionMode(QPainter.CompositionMode_Clear)
+                cutter.fillRect(self.rect(), Qt.transparent)
+                cutter.end()
         self._body_bounds = body_bounds
         self._logical_hit_image = None
         self._body_region = None
@@ -2249,17 +2271,17 @@ class Amiya(QWidget):
             QMessageBox.warning(self, "基建宿舍", str(error))
             return
         if dialog.exec() == QDialog.Accepted:
-            if dialog.edit_on_desktop:
-                # Let the context menu release the pet before activating keyboard control.
-                QTimer.singleShot(0, self.enter_room_editor)
+            if dialog.show_on_desktop:
+                # 让右键菜单先释放桌宠，再直接把房间铺到桌面。
+                QTimer.singleShot(0, self.enter_room)
             else:
                 message = "已应用宿舍，双击主控干员进入" if store.selected() else "已关闭宿舍"
                 QToolTip.showText(QCursor.pos(), message, self)
         dialog.deleteLater()
 
-    def enter_room_editor(self):
-        if self.control.start() and self.control.room:
-            self.control.edit_room()
+    def enter_room(self):
+        if self.control.start():
+            self.control.hint.set_status("宿舍已铺到桌面 · 按 E 布置家具")
         else:
             QToolTip.showText(QCursor.pos(), "宿舍已应用，双击主控后按 E 布置家具", self)
 

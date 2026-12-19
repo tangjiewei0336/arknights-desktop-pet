@@ -17,6 +17,13 @@ class WindowEdge(NamedTuple):
     seatable: bool = True
 
 
+def x11_bypasses_window_manager():
+    """XWayland 下需要精确位置和层级的浮层改为非托管窗口。"""
+    return (sys.platform.startswith("linux") and QGuiApplication.platformName() == "xcb"
+            and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET")
+                 or os.environ.get("XDG_SESSION_TYPE") == "wayland"))
+
+
 class _MacWindow(ct.Structure):
     _fields_ = [("id", ct.c_uint32), ("x", ct.c_int), ("y", ct.c_int),
                 ("width", ct.c_int), ("height", ct.c_int), ("seatable", ct.c_int)]

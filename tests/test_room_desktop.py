@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog
 
 from deskpet.rooms import scene, store
+from deskpet.rooms.desktop import DesktopEditor
 from pet import Amiya
 
 
@@ -123,6 +124,16 @@ class DesktopRoomTest(unittest.TestCase):
         QTest.keyClick(c.hint, Qt.Key_Escape)
         self.assertFalse(c.active)
         self.assertIsNone(c.edit_button)
+
+    def test_xwayland_editor_is_an_unmanaged_focused_overlay(self):
+        """布置层与桌宠同为非托管窗口，压在桌宠上方并保留键盘焦点。"""
+        with patch("deskpet.rooms.desktop.x11_bypasses_window_manager", return_value=True):
+            editor = DesktopEditor(self.control.room, .5)
+        self.addCleanup(editor.deleteLater)
+        flags = editor.windowFlags()
+        self.assertTrue(flags & Qt.X11BypassWindowManagerHint)
+        self.assertTrue(flags & Qt.WindowStaysOnTopHint)
+        self.assertFalse(flags & Qt.WindowDoesNotAcceptFocus)
 
     def test_blocked_step_and_drag_do_not_change_history_or_selection(self):
         ed = self.enter()

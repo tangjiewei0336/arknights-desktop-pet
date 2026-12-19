@@ -7,8 +7,8 @@ import math
 import struct
 from zipfile import BadZipFile, ZipFile
 
-from PySide6.QtCore import QRect, QRectF
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtGui import QBitmap, QColor, QImage, QPainter, QRegion
 
 from . import placement, store, raster
 from .placement import CEILING, HEIGHT, WALL, footprint as _footprint
@@ -305,7 +305,7 @@ def _order(batch):
     return {"shadow": 1, "blend": 2, "light": 3}.get(batch[4], 0), batch[3]
 
 
-def _batches(layout, projection, skip=None):
+def _batches(layout, projection, skip=None, frame=True):
     theme = layout["theme"]
     packs = {tid: _pack(tid) for tid in {theme, *(i["pack"] for i in layout["items"])}}
     inventory = {tid: data["furniture"] for tid, (data, _) in packs.items()}
@@ -324,6 +324,9 @@ def _batches(layout, projection, skip=None):
     shell, blob = packs[theme]
     batches.extend(_model_batches(0, dict(x=0, y=0, dir=0), {"location": "ROOM"}, shell["shell"],
                                   blob, paths[theme], projection, surfaces))
+    if not frame:
+        # 房间外圈的黑框是外壳装饰件，桌面模式下跳过它，露出后面的墙和天花板。
+        batches = [batch for batch in batches if batch[4] != "frame"]
     return sorted(batches, key=_order)
 
 
@@ -339,7 +342,7 @@ def _coverage(batches):
     return rect
 
 
-def _render(layout, width, far_scale, span, foreground, drag):
+def _render(layout, width, far_scale, span, foreground, drag, frame=True):
     if not 0 < far_scale < 1 or not 0 < span < 1:
         raise ValueError("房间透视参数无效")
     across, depth = _dimensions(layout)
@@ -350,16 +353,32 @@ def _render(layout, width, far_scale, span, foreground, drag):
     projection = across, depth, width, near, far_scale, span*width
     if drag is not None:
         return drag.render_frame(layout, projection, height, foreground)
-    batches = _batches(layout, projection)
+    batches = _batches(layout, projection, frame=frame)
     return Frame(*raster.draw(width, height, batches, far_scale=far_scale, foreground=foreground+1),
                  near, foreground, projection)
 
 
-def render(layout, width=1200, *, far_scale=FAR_SCALE, span=SPAN, foreground=-1, drag=None):
+def render(layout, width=1200, *, far_scale=FAR_SCALE, span=SPAN, foreground=-1, drag=None, frame=True):
     try:
-        return _render(layout, int(width), far_scale, span, foreground, drag)
+        return _render(layout, int(width), far_scale, span, foreground, drag, frame)
     except _ERRORS as error:
         raise store.RoomError(f"无法绘制当前房间：{error}") from error
+
+
+def opaque_region(image, size):
+    """把一帧房间的非透明像素换算成逻辑坐标下的遮罩区域。
+
+    房间外沿留有透明边距，叠在桌面上的浮层若整块参与合成，缺少
+    合成器时这些边距会显示成黑色，并挡住下面的窗口和干员。
+    """
+    if image is None or image.isNull() or size.isEmpty():
+        return QRegion()
+    mask = image.createAlphaMask(Qt.ThresholdDither)
+    if mask.size() != size:
+        mask = mask.scaled(size, Qt.IgnoreAspectRatio, Qt.FastTransformation)
+    # 黑像素表示保留，白像素表示透明。
+    mask.setColorTable([0xffffffff, 0xff000000])
+    return QRegion(QBitmap.fromImage(mask))
 
 
 class Drag:

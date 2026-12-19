@@ -96,7 +96,7 @@ class Room:
         _, far_scale, span = scene.VIEWS[self.view_index]
         self.camera = Camera(area, store.catalog()[layout["theme"]]["width"], far_scale=far_scale, span=span)
         width = min(3072, max(1200, round(self.camera.width*density)))
-        self.frame = scene.render(layout, width, **self.camera.projection)
+        self.frame = scene.render(layout, width, frame=False, **self.camera.projection)
         self.rect = QRectF()
 
     def position(self, base):

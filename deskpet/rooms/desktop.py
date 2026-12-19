@@ -5,6 +5,8 @@ from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QRegion
 from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
+from deskpet.desktop.window_edges import x11_bypasses_window_manager
+
 from . import scene, store
 from .toolbar import EditBar
 
@@ -48,7 +50,12 @@ class DesktopEditor(QWidget):
     finished = Signal(bool)
 
     def __init__(self, room, fraction):
-        super().__init__(None, _TOOL)
+        # XWayland 下桌宠是非托管窗口，编辑层也必须非托管并压在桌宠之上，
+        # 才能像 Windows 的分层窗口一样既透出干员又接收家具上的点击。
+        flags = (Qt.Window | Qt.X11BypassWindowManagerHint
+                 if x11_bypasses_window_manager() else Qt.Tool) \
+            | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint
+        super().__init__(None, flags)
         self.setWindowTitle("桌面布置")
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setMouseTracking(True)
@@ -62,6 +69,8 @@ class DesktopEditor(QWidget):
         self.index = -1
         self.drag = self.pan = None
         self.target = QRectF()
+        self._mask_key = None
+        self._mask_shape = QRegion()
         self.name = next((n for n, saved in store.layouts().items() if saved == room.layout), "")
         self.bar = EditBar(self, room.layout)
         self.bar.picked.connect(self.pick)
@@ -94,6 +103,18 @@ class DesktopEditor(QWidget):
         self._place(self.minimum, area.left())
         self.message()
 
+    def _room_mask(self):
+        """房间图片的可见像素，避免透明边距在 Linux 上发黑。"""
+        rect = self.view.rect.translated(-self.pos()).toAlignedRect()
+        image = self.view.frame.image
+        if rect.isEmpty() or image.isNull():
+            return QRegion()
+        key = (id(image), rect.width(), rect.height())
+        if key != self._mask_key:
+            self._mask_shape = scene.opaque_region(image, rect.size())
+            self._mask_key = key
+        return self._mask_shape.translated(rect.topLeft())
+
     def _place(self, width, left):
         cam = self.view.camera
         cam.zoom = width / cam.rest_width
@@ -112,7 +133,7 @@ class DesktopEditor(QWidget):
         self.target = self.view.rect.translated(-self.pos())
         # Nonzero alpha is needed for hit testing on layered Windows windows.
         # Keep the rest of the desktop, including the side gutters, accessible.
-        region = QRegion(room.translated(-self.pos())) | self.bar.geometry() | self.hint.geometry()
+        region = self._room_mask() | self.bar.geometry() | self.hint.geometry()
         if self.mask() != region:
             self.setMask(region)
         self.changed.emit()
@@ -148,7 +169,8 @@ class DesktopEditor(QWidget):
         if draft != self.view.layout:
             # Bound the interactive raster cost, then redraw at full density on commit.
             frame = (self.original.frame if draft == self.original.layout else
-                     scene.render(draft, min(1280, self.original.frame.image.width()), **self.view.camera.projection))
+                     scene.render(draft, min(1280, self.original.frame.image.width()), frame=False,
+                                  **self.view.camera.projection))
             self._display(draft, frame)
 
     def _display(self, layout, frame):
@@ -204,7 +226,7 @@ class DesktopEditor(QWidget):
                     width = self.original.frame.image.width()
                     frame = self.view.frame
                     if frame.image.width() != width:
-                        frame = scene.render(layout, width, **self.view.camera.projection)
+                        frame = scene.render(layout, width, frame=False, **self.view.camera.projection)
                     store.select(layout)
                     self.original.layout, self.original.frame = layout, frame
                 self.finished.emit(True)
