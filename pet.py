@@ -21,6 +21,7 @@ from deskpet.animation.interaction_props import INTERACTION_PROPS
 from deskpet.animation.policy import TICKLE_DURATION
 from deskpet.desktop.background import BackgroundLayer
 from deskpet.desktop.displays import adjacent_display, display_neighbor
+from deskpet.desktop.encounter import add_encounter_action, open_encounter
 from deskpet.desktop.frame_rate import FrameTimer, log_render_error
 from deskpet.desktop import head_badge
 from deskpet.desktop.macos_pointer import cocoa_pointer_router
@@ -2134,6 +2135,7 @@ class Amiya(QWidget):
                 cup = menu.addAction("圆凳竞赛")
             menu.addAction("基建宿舍…", self.show_room_picker)
             menu.addAction("设置", self.show_settings)
+            add_encounter_action(menu)
             if self.desktop:
                 self.desktop.add_recall_action(menu)
             menu.addAction("退出桌宠", QApplication.quit)
@@ -3870,6 +3872,8 @@ if __name__ == "__main__":
         studio = Studio()
         studio.show()
         sys.exit(app.exec())
+    if sys.argv[1:] in (["--encounter"], ["--encounter", "--demo"]):
+        sys.exit(0 if open_encounter(demo="--demo" in sys.argv) else 1)
     if sys.platform.startswith("linux"):
         app.setDesktopFileName(APP_ID)
     if sys.argv[1:] == ["--check-linux-desktop"]:
