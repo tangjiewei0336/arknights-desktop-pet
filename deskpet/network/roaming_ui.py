@@ -21,6 +21,7 @@ from deskpet.animation.role_assets import installed_roles, role_available
 from deskpet.animation.roster import ROSTER
 from deskpet.desktop.depth_order import raise_on_fullscreen
 from deskpet.desktop.displays import display_distance, display_neighbor
+from deskpet.desktop.encounter import add_encounter_action
 from deskpet.desktop.fullscreen import fullscreen_screens
 from deskpet.desktop.residents import MAX_RESIDENTS, RESIDENTS_KEY, place_resident, saved_companions, validate_roster
 from deskpet.desktop.screen_edges import DOWN, WALK_DIRECTION, along, edge_distance
@@ -132,6 +133,7 @@ class RoamingDesktop(QObject):
         if sys.platform == "win32":
             self.tray_menu.addAction("动捕直播间…", self.show_studio)
         self.tray_menu.addAction("设置", lambda: self.home.show_settings())
+        add_encounter_action(self.tray_menu)
         self.tray_menu.addAction("退出桌宠", QApplication.quit)
         self.tray.setContextMenu(self.tray_menu)
         self.tray.setToolTip("明日方舟桌宠")

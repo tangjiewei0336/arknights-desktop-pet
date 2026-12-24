@@ -70,6 +70,10 @@ Linux 版通过 python-xlib 读取 X11 窗口的边框和堆叠顺序。该库�
 
 圣约送葬人、蕾缪安、玛恩纳、棘刺、烛煌、妮芙、伊芙利特、荒芜拉普兰德、凯尔希、酒神、锏、白金、望和可露希尔使用本地提供的 [Ark-Models 默认基建模型](https://github.com/isHarryh/Ark-Models/tree/40f15061a722e2d7afbc743c75d991b4db3c0203/models) 和 [ArknightsResource 战斗背面模型](https://github.com/fexli/ArknightsResource/tree/97d32049b27929a9d5f4a18018a396d69b5e99d2/spine)。头像和离线预览取自基建待机姿势，转身、背身舞步和扒窗图集由背面模型渲染。
 
+## 3D 会客室
+
+[会客室](docs/development/encounter.md)是单独维护的可选程序。模型和语音由使用者在本地提供，权利归各自原权利人。会客室的渲染、识别依赖与许可随独立应用提供。
+
 ## 大肥鱼与塔露拉火雨
 
 大肥鱼是 DeepSeek 社区的鲸鱼娘。原型「溟月」由上善无形创作，鲸鱼女仆二次设计出自 ZipZipPipe。角色资料参照 YunYueSama 和 xiaoweigen 整理的设定。项目使用内置 ImageGen 参照女仆版六视图绘制了透明部件，包括正背头部、后发、鲸尾、正背裙装、上臂、袖口、手、大腿、白袜和鞋。正面复用塞雷娅的双臂骨骼。背面帧图用独立部件合成，包含一体绘制的背面长发和带白袜的后跟。头像、背身舞步和扒窗动作的生成过程见[大肥鱼的素材与动画实现](docs/大肥鱼素材与动画实现.md)。这组角色美术及其衍生帧采用 CC BY-NC-SA 4.0。[设定与署名记录](https://github.com/xiaoweigen/deepseek-dafeiyu-assets/blob/main/NOTICE.md) · [YunYueSama 角色设定](https://github.com/YunYueSama/codex-deepseek-pet) · [许可全文](https://creativecommons.org/licenses/by-nc-sa/4.0/)

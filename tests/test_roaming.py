@@ -20,6 +20,7 @@ from deskpet.network.lan import Roaming
 from deskpet.animation.music import Rhythm
 from deskpet.animation.outfits import saved_outfit
 from deskpet.animation.rig import CHEST
+from deskpet.desktop.encounter import encounter_path
 from deskpet.desktop.screen_edges import LEFT, UP, DOWN, along, edge_distance
 from pet import Amiya, display_neighbor
 from deskpet.network.roaming_ui import RoamingDesktop
@@ -122,6 +123,8 @@ class RoamingTest(unittest.TestCase):
                 groups["动捕直播间…"].trigger()
                 studio.assert_called_once_with(self.host.home)
                 self.assertEqual(studio.return_value.showNormal.call_count, 2)
+        if encounter_path():
+            expected.add("3D 会客室")
         self.assertEqual(set(groups), expected)
         self.assertIsNone(groups["设置"].menu())
         groups["设置"].trigger()
