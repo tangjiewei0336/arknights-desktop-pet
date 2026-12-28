@@ -1,4 +1,4 @@
-"""Exercise the IPv6 dialog without opening a socket or using the real clipboard."""
+"""Exercise embedded IPv6 controls without opening a socket or using the real clipboard."""
 import os
 import unittest
 from types import SimpleNamespace
@@ -6,11 +6,11 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject, Signal, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Signal, Qt
 from PySide6.QtWidgets import QApplication
 
 from deskpet.desktop.settings import SettingsDialog
-from deskpet.network.direct_ui import DirectDialog
+from deskpet.network.direct_ui import DirectPanel
 
 
 class FakeSession(QObject):
@@ -26,7 +26,7 @@ class FakeSession(QObject):
         self.stop = Mock()
 
 
-class DirectDialogTest(unittest.TestCase):
+class DirectPanelTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
@@ -34,8 +34,9 @@ class DirectDialogTest(unittest.TestCase):
 
     def setUp(self):
         self.factory = self.enterContext(patch("deskpet.network.direct_ui.DirectSession", side_effect=FakeSession))
-        self.dialog = DirectDialog()
+        self.dialog = DirectPanel()
         self.addCleanup(self.dialog.close)
+        self.addCleanup(self.dialog.stop)
         self.dialog.show()
 
     def connect_peer(self):
@@ -44,6 +45,7 @@ class DirectDialogTest(unittest.TestCase):
         session = self.dialog.session
         session.join.assert_called_once_with("FRIEND")
         session.notice.emit("connected", "desktop-1")
+        self.dialog.chat.click()
         return session
 
     def test_settings_can_close_and_reopen_with_lan_off(self):
@@ -55,27 +57,30 @@ class DirectDialogTest(unittest.TestCase):
         for method in ("general_page", "support_page", "refresh"):
             self.enterContext(patch.object(SettingsDialog, method))
         settings = SettingsDialog(home, {})
-        settings.direct.click()
-        direct = desk.direct_dialog
-        self.addCleanup(lambda: desk.direct_dialog and desk.direct_dialog.close())
+        settings.show()
+        direct = settings.direct
+        self.addCleanup(direct.deleteLater)
         self.factory.assert_not_called()
-        self.assertFalse(direct.isModal())
+        self.assertIs(direct.window(), settings)
+        self.assertIn("关闭设置后保持连接", direct.detail.text())
         direct.create.click()
         session = direct.session
         settings.close()
         settings.deleteLater()
-        self.assertTrue(direct.isVisible())
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertFalse(direct.isVisible())
+        session.notice.emit("code", "INVITATION")
         reopened = SettingsDialog(home, {})
         self.addCleanup(reopened.deleteLater)
-        reopened.direct.click()
-        self.assertIs(desk.direct_dialog, direct)
+        self.addCleanup(reopened.close)
+        reopened.show()
+        self.assertIs(reopened.direct, direct)
+        self.assertEqual(direct.code.text(), "INVITATION")
+        self.assertIs(direct.window(), reopened)
         session.stop.assert_not_called()
-        direct.reject()
-        self.assertIsNone(desk.direct_dialog)
+        direct.end.click()
         session.stop.assert_called_once()
-        reopened.direct.click()
-        self.assertIsNot(desk.direct_dialog, direct)
-        self.assertIsNone(desk.direct_dialog.session)
+        self.assertIsNone(direct.session)
 
     def test_create_copy_and_disconnect(self):
         dialog = self.dialog
@@ -185,6 +190,8 @@ class DirectDialogTest(unittest.TestCase):
             self.dialog.accept_file.click()
         session.answer.assert_not_called()
         self.dialog.close()
+        session.stop.assert_not_called()
+        self.dialog.stop()
         session.stop.assert_called_once()
 
     def test_long_filename_keeps_consent_controls_in_view(self):

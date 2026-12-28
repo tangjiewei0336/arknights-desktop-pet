@@ -112,7 +112,9 @@ if sys.platform.startswith("linux"):
             if license.is_file():
                 analysis.datas.append((f"Licenses/Ubuntu/common-licenses/{license.name}", str(license), "DATA"))
 archive = PYZ(analysis.pure)
+signing_identity = os.environ.get("PET_MACOS_SIGN_IDENTITY") if macos else None
 exe = EXE(archive, analysis.scripts, [], exclude_binaries=True, name="ArknightsDesktopPet",
+          codesign_identity=signing_identity,
           console=False, target_arch="universal2" if macos else None, icon=icon)
 files = COLLECT(exe, analysis.binaries, analysis.datas, name="ArknightsDesktopPet")
 if macos:
@@ -120,6 +122,6 @@ if macos:
     app = BUNDLE(files, name="Arknights Desktop Pet.app", icon=str(root / "build/release/Amiya.icns"),
                  bundle_identifier="io.github.tangjiewei0336.arknights-desktop-pet",
                  info_plist={"CFBundleDisplayName": "明日方舟桌宠", "CFBundleShortVersionString": release_version.split("-")[0],
-                             "CFBundleVersion": "45", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
+                             "CFBundleVersion": "46", "LSMinimumSystemVersion": "14.4", "LSUIElement": True,
                              "NSAudioCaptureUsageDescription": "开启随音乐起舞时，在本机分析系统音频的节拍和强弱，驱动桌宠跳舞。",
                              "NSLocalNetworkUsageDescription": "发现开启穿屏的桌宠，让角色在局域网电脑间串门，并向你选定的设备投递文件。"})

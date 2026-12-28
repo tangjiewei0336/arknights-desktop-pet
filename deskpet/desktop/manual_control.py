@@ -130,12 +130,13 @@ class ManualControl(QObject):
         self.area = pet.display.availableGeometry()
         height = surface_floor(self.area, DOWN)-(pet.root.y()-pet.ground_offset())
         from deskpet.rooms import store, viewport
+        from deskpet.rooms.interaction import FurnitureControl, STANDING_HEIGHT
         problem = ""
         try:
             self.room = viewport.open_selected(self.area, pet.devicePixelRatioF(),
-                                               view_name=pet.settings.value("room/view", ""))
+                                               view_name=pet.settings.value("room/view", ""),
+                                               cell_size=pet.rig.standing_height/STANDING_HEIGHT)
             if self.room:
-                from deskpet.rooms.interaction import FurnitureControl
                 self.furniture = FurnitureControl(self)
         except store.RoomError as error:
             self.room = None
@@ -242,7 +243,6 @@ class ManualControl(QObject):
             x = self.room.camera.follow(pet.root.x(), 0., editor.fraction, 0.)
             pet.root = QPointF(x, self.floor+pet.ground_offset())
             return
-        self.furniture.fit()
         if applied:
             self.furniture.refresh()
         self._move(0.)
@@ -320,7 +320,7 @@ class ManualControl(QObject):
             self.edit_button = None
         had_room = self.room is not None
         if self.furniture:
-            self.furniture.close()
+            self.furniture.wake()
             self.furniture = None
         self.room = None
         self.depth = 0.
@@ -588,7 +588,6 @@ class ManualControl(QObject):
             self.area = area
             if self.room:
                 self.room.camera.resize(area)
-                self.furniture.fit()
             self.depth = fraction*self.span
             self._show_guide()
             self._show_hint()

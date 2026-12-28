@@ -185,12 +185,12 @@ kbd{display:inline-block;background:#e8f1ec;border:1px solid #c1d8cf;border-bott
 <div class="rows">
 <div class="row"><div class="os">macOS<span class="sub">14.4 或更高</span></div><p>下载 <b>macOS-universal.dmg</b>，打开后把 <b>Arknights Desktop Pet</b> 拖进「应用程序」，再从那里启动。Intel 和 Apple 芯片使用同一份。</p></div>
 
-<div class="row"><div class="os">Windows<span class="sub">Intel / AMD 64 位</span></div><p>下载 <b>Windows-x64.zip</b>，选择「全部解压缩」。打开解压出的 <b>ArknightsDesktopPet</b> 文件夹，双击 <b>ArknightsDesktopPet.exe</b>。</p></div>
+<div class="row"><div class="os">Windows<span class="sub">Intel / AMD 64 位</span></div><p>从 <a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.9.1">2.9.1 发布页</a>下载 <b>Windows-x64.zip</b>，选择「全部解压缩」。打开解压出的 <b>ArknightsDesktopPet</b> 文件夹，双击 <b>ArknightsDesktopPet.exe</b>。</p></div>
 
-<div class="row"><div class="os">Linux<span class="sub">X11 / XWayland</span></div><p>在终端运行 <code>uname -m</code> 查看架构，再选对应的 <b>.tar.gz</b>。<br><b>x86_64</b> 对应 Intel / AMD（glibc 2.35 起）。<br><b>aarch64</b> 对应 ARM64（glibc 2.39 起）。</p></div></div>
+<div class="row"><div class="os">Linux<span class="sub">X11 / XWayland</span></div><p>新版请前往 <a href="https://github.com/Wintrew/arknights-desktop-pet-linux-fix.git">Linux 项目</a>。以下命令适用于 2.9.1。<br><b>x86_64</b> 对应 Intel / AMD（glibc 2.35 起）。<br><b>aarch64</b> 对应 ARM64（glibc 2.39 起）。</p></div></div>
 <div class="tagline"><h3>在 Linux 上启动</h3><p>在存放安装包的文件夹中打开终端，把示例版本号换成下载的版本。</p><div class="cmd">tar -xzf "Arknights-Desktop-Pet-2.9.1-Linux-$(uname -m).tar.gz"
 ./ArknightsDesktopPet/ArknightsDesktopPet</div><p class="small">也可以在文件管理器里双击同名程序。Linux 和 Windows 用户移动桌宠时，请保留解压后的整个文件夹，包括里面的 <code>_internal</code>。</p></div>
-<div class="startup"><h3>首次启动</h3><p><b>Mac</b>　此版尚未经过 Apple 公证。如果确认下载自本项目，遇到拦截时，可按苹果说明在「隐私与安全性」中选择「仍要打开」。<a href="https://support.apple.com/zh-cn/102445">苹果操作说明 ↗</a></p><p><b>Linux</b>　如果提示需要 X11，在 Wayland 桌面启用 XWayland，或在登录界面选用 X11 会话后再启动。</p></div><nav class="toc"><a href="#packs">02　资源安装</a><a href="#cleanup">03　清理压缩包</a><a href="#interact">04　鼠标与设置</a><a href="#control">05　常驻与键盘</a><a href="#room">06　进入宿舍</a><a href="#edit">07　布置与存档</a><a href="#play">08　彩蛋与动捕</a><a href="#perch">09　坐上窗沿</a><a href="#music">10　音乐与舞步</a><a href="#visit">11　跨屏与串门</a><a href="#delivery">12　暂存与发送</a><a href="#receive">13　接收与续传</a></nav>
+<div class="startup"><h3>首次启动</h3><p><b>Mac</b>　3.0.0 的 DMG 使用 Developer ID 签名。若系统提示文件已损坏，请从项目发布页重新下载并核对校验值。<a href="https://support.apple.com/zh-cn/102445">苹果操作说明 ↗</a></p><p><b>Linux</b>　如果提示需要 X11，在 Wayland 桌面启用 XWayland，或在登录界面选用 X11 会话后再启动。</p></div><nav class="toc"><a href="#packs">02　资源安装</a><a href="#cleanup">03　清理压缩包</a><a href="#interact">04　鼠标与设置</a><a href="#control">05　常驻与键盘</a><a href="#room">06　进入宿舍</a><a href="#edit">07　布置与存档</a><a href="#play">08　彩蛋与动捕</a><a href="#perch">09　坐上窗沿</a><a href="#music">10　音乐与舞步</a><a href="#visit">11　跨屏与串门</a><a href="#delivery">12　暂存与发送</a><a href="#receive">13　接收与续传</a></nav>
 
 <footer><span>桌面使用指南</span><span class="pg">01 / 13</span></footer></section>
 
@@ -259,7 +259,7 @@ kbd{display:inline-block;background:#e8f1ec;border:1px solid #c1d8cf;border-bott
 <figure class="capture"><img src="images/room.png" alt="基建宿舍的已下载列表、纯色简约家居预览和应用按钮"><figcaption>「已下载」只列出本机已有的主题。「我的方案」里能找到自己保存的布置。</figcaption></figure>
 <div class="panel"><h3>先住进去，还是先布置？</h3><p>点「应用宿舍」，再双击主控进入房间。想直接挪家具，点「应用并布置」。已经进入房间时，按 E 也能<a href="#edit">开始布置</a>。</p></div>
 <div class="data">
-<div><b>走动与跳跃</b><span>进房间后干员会自动调整大小。落地家具会挡路，地毯和墙饰可以穿过。按空格能跳上够得着的桌面、床垫或坐垫。</span></div>
+<div><b>走动与跳跃</b><span>家具按主控的桌面身高缩放，其他干员保持原大小。落地家具会挡路，地毯和墙饰可以穿过。按空格能跳上够得着的桌面、床垫或坐垫。</span></div>
 <div><b>坐下与躺卧</b><span>沙发旁按 5 坐下，按 F 躺下。床边按 F 躺下。椅子、凳子旁按 5 或 F 坐下。再按一次或移动即可起身。</span></div>
 <div><b>视角与窄屏</b><span>按 P 轮换六种视角。窄屏会跟随干员移动，走动时适当缩小，停稳后恢复。按 Esc 离开房间，角色恢复桌面大小。</span></div></div>
 <p class="note">在宿舍列表中点「关闭宿舍」，下次进入键盘控制时就会恢复桌面的透视线。已保存的个人方案仍在。</p>
@@ -339,7 +339,7 @@ kbd{display:inline-block;background:#e8f1ec;border:1px solid #c1d8cf;border-bott
 <div class="title"><p class="eyebrow">多屏与多人</p><h2>走到另一块屏幕上</h2><p class="lead">接上扩展屏，她就能在几块屏幕之间走动。想去朋友的电脑，两台电脑都要开启局域网穿屏。</p></div>
 <div class="panel"><h3>一台电脑接了多个显示器</h3><p>在系统显示设置中选择扩展桌面。桌宠走到边缘会从下一块屏幕走进来，也可以用鼠标直接把她拎过去。镜像显示时，两块屏幕呈现同一桌面。</p></div>
 <div class="visit"><h3>让两台电脑互相串门</h3><div class="steps" style="margin:1.8mm 0">
-<div class="step"><span class="index">01</span><div>把两台电脑连到同一局域网。在<b>各自的桌宠</b>上右键，打开「设置 → 局域网与互信」，再打开「开启局域网穿屏」。</div></div>
+<div class="step"><span class="index">01</span><div>把两台电脑连到同一局域网。在<b>各自的桌宠</b>上右键，打开「设置 → 设备与互信」，再打开「开启局域网穿屏」。</div></div>
 <div class="step"><span class="index">02</span><div>在同一页查看已发现的电脑数，并在「我的名字」填入昵称。出门后，这个名字会显示在角色头顶，默认是电脑账号名。</div></div>
 <div class="step"><span class="index">03</span><div>让角色自由走动。走到本机整条屏幕路线的尽头时，有 <b>25%</b> 的机会随机去一台开启局域网穿屏的电脑串门。</div></div></div></div>
 <div class="duet"><img src="images/duet.webp" alt="缪尔赛思与阿米娅面对面跳舞"><div><h3>访客来了，可以一起做什么？</h3><p>接待方开启「随音乐起舞」，自己和一位走动中的访客会靠近、面对面跟同一拍跳。休息时一张凳子能背靠背坐两人。访客会坐 1 至 5 分钟。</p></div></div>
@@ -351,14 +351,14 @@ kbd{display:inline-block;background:#e8f1ec;border:1px solid #c1d8cf;border-bott
 <section class="sheet" id="delivery">
 <header><span>明日方舟桌宠　/　使用指南</span><span>暂存与发送</span></header>
 
-<div class="title"><p class="eyebrow">文件投递</p><h2>先信任电脑，再交给桌宠</h2><p class="lead">双方都需要支持「文件传输信任」的版本。两台电脑都开启局域网穿屏，由其中一台发起申请。</p></div>
-<div class="pairing"><figure><img src="images/device-trust.webp" alt="在线电脑和申请互信按钮示意"><figcaption><b>申请方</b>　打开「设置 → 局域网与互信」，选中在线电脑，点击「申请互信」。</figcaption></figure><figure><img src="images/trust-request.webp" alt="对方桌宠收到申请，显示双方名称和设备 ID，提供拒绝与同意互信按钮"><figcaption><b>接收方</b>　申请窗口会显示双方的名称和设备 ID。确认是预期的申请后点「同意互信」。两端都会保存这段关系。</figcaption></figure></div>
+<div class="title"><p class="eyebrow">文件投递</p><h2>选择设备，交给桌宠送件</h2><p class="lead">局域网送件先开启穿屏并互信。跨网络可在「设备与互信」用邀请码建立 IPv6 直连，关闭设置后保持连接。</p></div>
+<div class="pairing"><figure><img src="images/device-trust.webp" alt="在线电脑和申请互信按钮示意"><figcaption><b>申请方</b>　打开「设置 → 设备与互信」，选中在线电脑，点击「申请局域网互信」。</figcaption></figure><figure><img src="images/trust-request.webp" alt="对方桌宠收到申请，显示双方名称和设备 ID，提供拒绝与同意互信按钮"><figcaption><b>接收方</b>　申请窗口会显示双方的名称和设备 ID。确认是预期的申请后点「同意互信」。两端都会保存这段关系。</figcaption></figure></div>
 <h3>拖入文件后，选择投递方式</h3>
 <div class="data">
 <div><b>本机暂存</b><span>没有互信设备也可以把文件拖到桌宠身上，之后从头顶或手中拖出。拖入右上角红色区域可清空暂存标记，原文件仍在。</span></div>
-<div><b>一台收件电脑</b><span>双方完成互信后，悬停头顶文件名可见「点击发送」。点击即可发送，传完前再点可取消。</span></div>
-<div><b>多台收件电脑</b><span>从已信任的在线设备中按头像和名字点选。单边授权时无法传送，对方也不会收到文件清单。</span></div></div>
-<p class="note"><b>信任的范围</b>　这台电脑以后可以直接发文件给你。软件不会扫描文件是否安全，打开前请核实来源和用途。每批最多 1,024 个普通文件，每个不超过 1 GB。</p>
+<div><b>局域网送件</b><span>互信后点击头顶文件名发送，多台设备可按名字选择。同一设备验证通过后合并显示，优先走已互信的局域网。</span></div>
+<div><b>IPv6 直连</b><span>每次可送一个文件，默认逐次确认。双方核对并同意互信后可自动收件。点击「断开」结束连接。</span></div></div>
+<p class="note"><b>信任的范围</b>　这台电脑以后可以直接发文件给你。软件不会扫描文件是否安全，打开前请核实来源和用途。局域网每批最多 1,024 个文件，单文件上限 1 GB。</p>
 <footer><span>下一页　自动接收、取走与续传</span><span class="pg">12 / 13</span></footer></section>
 
 <section class="sheet" id="receive">
@@ -375,7 +375,7 @@ kbd{display:inline-block;background:#e8f1ec;border:1px solid #c1d8cf;border-bott
 
 <div class="step"><span class="index">03</span><div><b>在下载目录找回文件。</b><p>接收的文件可在「下载／明日方舟桌宠」找到。暂存文件也可右键选「保存到下载」。</p></div></div>
 </div>
-<div class="panel soft recovery"><h3>传到一半断线了？</h3><p>网络恢复后会尝试续传。如果停在等待状态，发送方可右键头顶文件名，选「继续发送」。重启程序后，重新投递同一批未改动的文件，双方信任仍有效时可复用已传的部分。</p><p>连续 7 天没有成功收发文件，信任会自动到期。要提前撤回，可在「设置 → 局域网与互信」中操作。</p></div>
+<div class="panel soft recovery"><h3>局域网送件中途断线了？</h3><p>网络恢复后会尝试续传。如果停在等待状态，发送方可右键头顶文件名，选「继续发送」。重启程序后，重新投递同一批未改动的文件，双方信任仍有效时可复用已传的部分。</p><p>连续 7 天没有成功收发文件，信任会自动到期。要提前撤回，可在「设置 → 设备与互信」中操作。</p></div>
 
 
 <footer><span><a href="https://github.com/tangjiewei0336/arknights-desktop-pet/releases/latest">下载最新正式版 ↗</a></span><span class="pg">13 / 13</span></footer></section>

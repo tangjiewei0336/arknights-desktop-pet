@@ -107,6 +107,11 @@ class ResourceImportTest(unittest.TestCase):
         self.assertIsNone(self.ui.prompt)
         self.assertTrue(self.source.is_file())
         QTest.keyClick(self.prompt(), Qt.Key_Escape)
+        # Qt on macOS animates the Escape button before emitting finished.
+        deadline = monotonic()+1.
+        while self.ui.prompt is not None and monotonic() < deadline:
+            self.app.processEvents()
+            sleep(.005)
         self.drain()
         self.assertIsNone(self.ui.prompt)
         self.assertTrue(self.source.is_file())

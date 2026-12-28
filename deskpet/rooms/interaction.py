@@ -3,7 +3,6 @@ import math
 
 from PySide6.QtCore import QPointF
 
-from deskpet.animation.rig import DESKTOP_BASE_SCALE
 from . import obstacles, scene, store, surfaces
 from .navigation import FloorPlan
 from .seating import Sitting
@@ -24,7 +23,6 @@ class FurnitureControl:
         self.pose = None
         self.rows = store.catalog()[control.room.layout["theme"]]["depth"]
         self.refresh()
-        self.fit()
 
     @property
     def view(self):
@@ -34,13 +32,6 @@ class FurnitureControl:
     def camera(self):
         return self.control.room.camera
 
-    def fit(self):
-        # Resize only the live rig, never the user's size preference. The full
-        # standing rig is also used by the original bench, flip and pair solvers.
-        height = STANDING_HEIGHT * self.camera.rest_width * scene.NEAR / self.camera.columns
-        self.rig.set_scale(height/(self.rig.standing_reach*DESKTOP_BASE_SCALE))
-        self.rig.draw()
-
     def refresh(self):
         layout = self.control.room.layout
         self.surfaces = surfaces.build(layout)
@@ -49,12 +40,6 @@ class FurnitureControl:
         self.margin = 0.
         self.support = None
         self.elevation = self.velocity = self.last_lift = 0.
-
-    def close(self):
-        self.wake()
-        if self.pet.rig is self.rig:
-            self.rig.set_scale(self.pet.size_percent/100)
-            self.rig.draw()
 
     @property
     def fraction(self):

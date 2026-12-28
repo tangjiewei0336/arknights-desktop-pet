@@ -259,7 +259,7 @@ class DirectSession(QObject):
         if not self._stopped.is_set():
             try:
                 self.notice.emit(kind, value)
-            except RuntimeError:  # The dialog closed as the worker was finishing.
+            except RuntimeError:  # The desktop shut down as the worker was finishing.
                 self.stop()
 
     def _track(self, sock):
@@ -288,7 +288,7 @@ class DirectSession(QObject):
                 secure = connect_peer(listener, identity, local, peer, self._stopped, self._emit, self._track)
             self._listener = self._pending = None
             with secure:
-                self._channel = DirectChannel(secure, self._emit)
+                self._channel = DirectChannel(secure, self._emit, (identity.id, peer["id"]))
                 if not self._stopped.is_set():
                     self._emit("connected", peer["id"])
                     self._channel.run()
@@ -311,11 +311,17 @@ class DirectSession(QObject):
     def send_text(self, text):
         self._active().send_text(text)
 
-    def send_file(self, path):
-        self._active().send_file(path)
+    def send_file(self, path, **options):
+        self._active().send_file(path, **options)
 
-    def answer(self, accept, directory=""):
-        self._active().answer(accept, directory)
+    def cancel_delivery(self, job):
+        self._active().cancel_delivery(job)
+
+    def trust_message(self, data):
+        self._active().trust_message(data)
+
+    def answer(self, accept, directory="", *, token=None):
+        self._active().answer(accept, directory, token=token)
 
     def stop(self):
         self._stopped.set()

@@ -275,7 +275,7 @@ class LoginMenuTest(unittest.TestCase):
             "https://github.com/tangjiewei0336/arknights-desktop-pet/releases/tag/v2.5.0",
         ] * 3)
         home.show_settings(network=True)
-        self.assertEqual(dialog.tabs.tabText(dialog.tabs.currentIndex()), "局域网与互信")
+        self.assertEqual(dialog.tabs.tabText(dialog.tabs.currentIndex()), "设备与互信")
 
     def test_settings_persist_opacity_and_real_input_transparency(self):
         home = self.pet(size=60)

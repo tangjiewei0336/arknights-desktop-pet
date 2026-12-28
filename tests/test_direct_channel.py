@@ -1,5 +1,6 @@
 """Exercise only local sockets, including one mutually authenticated TLS pair."""
 import concurrent.futures
+import os
 from pathlib import Path
 import socket
 import tempfile
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 from deskpet.network.direct_channel import CONTROL_BURST, DirectChannel, MAX_TEXT, RECEIVE_TIMEOUT
 from deskpet.network.file_identity import FileIdentity
-from deskpet.network.file_transfer import CHUNK, MAX_FILE_SIZE, _recv, _send
+from deskpet.network.file_transfer import CHUNK, MAX_FILE_SIZE, _exact, _recv, _send
 
 
 def secure_pair():
@@ -180,6 +181,35 @@ class DirectChannelTest(unittest.TestCase):
         peer.thread.join(2)
         self.assertIsInstance(peer.error, ValueError)
         self.assertEqual(list(self.root.iterdir()), [])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX descriptor ownership")
+    def test_disconnect_interrupts_partial_read_before_worker_releases_descriptor(self):
+        peer, raw = self.raw()
+        _send(raw, dict(type="offer", name="partial.bin", size=4))
+        peer.wait("offer")
+        peer.channel.answer(True, self.folder)
+        self.assertEqual(_recv(raw), {"type": "accept"})
+        reading, resume = threading.Event(), threading.Event()
+
+        def interrupted(sock, length):
+            _exact(sock, 1)
+            reading.set()
+            resume.wait(3)
+            return _exact(sock, length-1)
+
+        with patch("deskpet.network.direct_channel._exact", side_effect=interrupted):
+            _send(raw, dict(type="data", size=4))
+            raw.sendall(b"x")
+            try:
+                self.assertTrue(reading.wait(2))
+                peer.channel.close()
+                self.assertGreaterEqual(peer.channel.sock.fileno(), 0)
+            finally:
+                resume.set()
+            peer.thread.join(2)
+        self.assertFalse(peer.thread.is_alive())
+        self.assertEqual(peer.channel.sock.fileno(), -1)
+        self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_incomplete_invalid_and_oversized_chunks_are_cleaned(self):
         for mode in ("disconnected", "checksum", "too-large", "closed"):

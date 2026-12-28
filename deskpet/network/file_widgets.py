@@ -74,9 +74,19 @@ class DeviceRow(QStyledItemDelegate):
         painter.setPen(QPen(ACCENT if active else QColor("#35464c"), 1))
         painter.setBrush(QColor("#294147" if active else "#233239"))
         painter.drawRoundedRect(QRectF(rect), 11, 11)
-        _, name, role, detail = index.data(Qt.UserRole)
+        identity, name, role, detail = index.data(Qt.UserRole)
+        if not option.state & QStyle.State_Enabled:
+            painter.setOpacity(.65)
         avatar = QRectF(rect.left()+9, rect.top()+7, 52, 52)
-        draw_avatar(painter, avatar, index.data(Qt.DecorationRole), name)
+        if identity.startswith("ipv6:"):
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#19474e"))
+            painter.drawRoundedRect(avatar, 12, 12)
+            painter.setPen(ACCENT)
+            painter.setFont(font_px(option.font, 15, True))
+            painter.drawText(avatar, Qt.AlignCenter, "IPv6")
+        else:
+            draw_avatar(painter, avatar, index.data(Qt.DecorationRole), name)
         text = rect.adjusted(74, 9, -30, -8)
         painter.setPen(INK)
         painter.setFont(font_px(option.font, 16, True))
@@ -116,7 +126,7 @@ def label(text, parent, size, bold=False):
 class DevicePicker(QDialog):
     chosen = Signal(str)
 
-    def __init__(self, devices, parent=None):
+    def __init__(self, devices, parent=None, *, direct_blocked=""):
         """建立以角色头像和设备名称为主的接收方选择器。"""
         super().__init__(parent)
         layout = dialog_layout(self)
@@ -131,29 +141,37 @@ class DevicePicker(QDialog):
         self.devices.itemClicked.connect(self.choose)
         self.devices.itemActivated.connect(self.choose)
         layout.addWidget(self.devices)
-        self.empty = label("正在等待开启局域网穿屏的设备…", self, 14)
+        self.empty = label("等待 IPv6 直连好友或已互信的局域网设备…", self, 14)
         layout.addWidget(self.empty)
         self._devices = None
         self._chosen = False
-        self.set_devices(devices)
+        self.set_devices(devices, direct_blocked=direct_blocked)
 
-    def set_devices(self, devices):
+    def set_devices(self, devices, *, direct_blocked=""):
         """刷新可接收设备列表，尽量保留仍有效的选择。"""
         devices = tuple(sorted(devices, key=lambda d: (d[1].casefold(), d[3], d[0])))
-        if self._devices == devices:
+        if self._devices == devices and self._direct_blocked == direct_blocked:
             return
+        self._direct_blocked = direct_blocked
+        self.setMinimumWidth(420 if any(d[0].startswith("ipv6:") or "IPv6" in d[3] for d in devices) else 350)
         self._devices = devices
         current = self.devices.currentItem()
         previous = current.data(Qt.UserRole)[0] if current else None
         self.devices.clear()
         for identity, name, role, address in devices:
-            detail = address
+            direct = identity.startswith("ipv6:")
+            detail = direct_blocked if direct and direct_blocked else address
             if sum(n == name and a == address for _, n, _, a in devices) > 1:
                 detail = f"{identity[:6]} · {address}"
             item = QListWidgetItem(name)
             item.setData(Qt.UserRole, (identity, name, role, detail))
             item.setData(Qt.DecorationRole, portrait(role))
-            item.setToolTip(f"<p>{escape(name)} · {escape(role)} · {escape(address)}<br>设备身份 {identity[:12]}</p>")
+            if direct:
+                item.setToolTip(detail)
+                if direct_blocked:
+                    item.setFlags(Qt.NoItemFlags)
+            else:
+                item.setToolTip(f"<p>{escape(name)} · {escape(role)} · {escape(address)}<br>设备身份 {identity[:12]}</p>")
             item.setData(Qt.AccessibleTextRole, f"{name}，{role}，{detail}")
             self.devices.addItem(item)
             if identity == previous:
@@ -165,7 +183,7 @@ class DevicePicker(QDialog):
 
     def choose(self, item):
         """发出所选接收设备的唯一标识并关闭选择器。"""
-        if self._chosen or not item:
+        if self._chosen or not item or not item.flags() & Qt.ItemIsEnabled:
             return
         self._chosen = True
         self.chosen.emit(item.data(Qt.UserRole)[0])
@@ -182,9 +200,9 @@ class PairInvitation(QDialog):
         """创建互信邀请对话框，展示两端设备的名称和标识。"""
         super().__init__(parent)
         layout = dialog_layout(self)
-        self.setWindowTitle("文件传输信任申请")
+        self.setWindowTitle("局域网文件互信申请")
         self.setMinimumWidth(430)
-        heading = label("请求与本机互信", self, 21, True)
+        heading = label("请求与本机建立局域网互信", self, 21, True)
         layout.addWidget(heading)
         for caption, name, identity in (("申请方", request.name, request.peer), ("本机", local_name, local_id)):
             layout.addWidget(label(f"{caption}　{name}", self, 15, True))
@@ -212,10 +230,11 @@ class PairInvitation(QDialog):
 class TrustPanel(QWidget):
     changed = Signal()
 
-    def __init__(self, trust, net, pairing, parent=None):
-        """在局域网设置页中管理设备互信，复用当前传输会话。"""
+    def __init__(self, trust, net, pairing, parent=None, *, direct=None):
+        """按设备展示已验证的连接，授权操作仍明确区分传输方式。"""
         super().__init__(parent)
         self.trust, self.net, self.pairing = trust, net, pairing
+        self.direct = direct
         self.rows = self.online_rows = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -227,20 +246,22 @@ class TrustPanel(QWidget):
 
         def group(title, action):
             """将操作按钮和设备分组标题放在同一行。"""
-            row = QHBoxLayout()
-            row.addWidget(label(title, self, 16, True))
+            heading = QWidget(self)
+            row = QHBoxLayout(heading)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.addWidget(label(title, heading, 16, True))
             row.addStretch()
-            button = QPushButton(action, self)
+            button = QPushButton(action, heading)
             button.setAutoDefault(False)
             row.addWidget(button)
-            layout.addLayout(row)
+            layout.addWidget(heading)
             devices = QListWidget(self)
             devices.setAccessibleName(title)
             devices.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
             layout.addWidget(devices)
-            return button, devices
+            return heading, button, devices
 
-        self.add, self.online = group("可申请互信的电脑", "申请互信")
+        self.available_heading, self.add, self.online = group("可申请互信的设备", "申请互信")
         self.add.setObjectName("accept")
         self.add.clicked.connect(self.send_request)
         self.online.currentRowChanged.connect(self.update_button)
@@ -253,13 +274,10 @@ class TrustPanel(QWidget):
         self.result.hide()
         pairing.status.connect(self.show_status)
         layout.addWidget(self.result)
-        self.revoke, self.devices = group("已信任的电脑", "撤回信任")
+        self.trusted_heading, self.revoke, self.devices = group("已互信的设备", "撤回信任")
         self.revoke.clicked.connect(self.forget_selected)
-        self.devices.currentRowChanged.connect(lambda row: self.revoke.setEnabled(row >= 0))
-        self.empty = label("目前没有已信任的设备", self, 14)
-        self.empty.setObjectName("empty")
-        layout.addWidget(self.empty)
-        warning = label("互信后，双方发送的文件会自动保存。请只信任熟悉的设备。连续 7 天未成功传输文件，互信将自动到期。", self, 13)
+        self.devices.currentRowChanged.connect(self.update_revoke)
+        warning = label("局域网与 IPv6 分别授权。互信后文件会自动保存，连续 7 天未成功传文件会过期。", self, 13)
         warning.setObjectName("muted")
         warning.setWordWrap(True)
         layout.addWidget(warning)
@@ -274,15 +292,25 @@ class TrustPanel(QWidget):
     def update_button(self):
         """按设备选择与待确认状态更新申请按钮的文本和可用性。"""
         item = self.online.currentItem()
+        if item and item.data(Qt.UserRole).startswith("ipv6:"):
+            valid = self.direct.route == item.data(Qt.UserRole)
+            self.add.setText(self.direct.trust.action.text() + " · IPv6")
+            self.add.setEnabled(valid and self.direct.trust.action.isEnabled())
+            return
         pending = self.pairing.outgoing
-        self.add.setText("等待对方确认" if pending else "申请互信")
+        self.add.setText("等待对方确认" if pending else "申请局域网互信" if item else "申请互信")
         self.add.setEnabled(bool(item and not pending and item.flags() & Qt.ItemIsEnabled))
 
     def send_request(self):
         """向当前选中的候选设备发起互信申请。"""
         item = self.online.currentItem()
         if item:
-            self.pairing.request(item.data(Qt.UserRole))
+            key = item.data(Qt.UserRole)
+            if key.startswith("ipv6:"):
+                if self.direct.route == key:
+                    self.direct.trust.confirm()
+            else:
+                self.pairing.request(key)
             self.update_button()
 
     def refresh(self):
@@ -290,22 +318,36 @@ class TrustPanel(QWidget):
         local = self.net.identity
         self.identity.setText(f"本机设备 ID　{local}" if local else "")
         self.identity.setVisible(bool(local))
-        self.no_candidates.setText("暂无可申请的在线电脑" if local else "开启局域网穿屏后可发现附近的电脑")
-        rows = self.trust.entries()
-        trusted = {key for key, _, _ in rows}
+        self.no_candidates.setText("暂未发现设备，可用邀请码连接好友" if local else "开启局域网穿屏或用邀请码连接好友")
+        direct = self.direct if self.direct and self.direct.route else None
+        matched = self.pairing.routes.peer if direct else ""
+        direct_state = "IPv6 已互信" if direct and direct.trusted else "IPv6 逐次确认"
+        rows = [(key, name, datetime.fromtimestamp(expires).strftime("%Y-%m-%d %H:%M"),
+                 direct_state if key == matched else "") for key, name, expires in self.trust.entries()]
+        trusted = {row[0] for row in rows}
         pending = self.pairing.outgoing
         incoming = self.pairing.incoming
-        online = sorted((p.name, key, p.address.toString().removeprefix("::ffff:"),
+        online = sorted((p.name, key, "局域网 · " + (direct_state if key == matched else
+                         p.address.toString().removeprefix("::ffff:")),
                          "已申请 · 等待确认" if pending and pending.peer == key else
                          "待处理的来访申请" if incoming and incoming.peer == key else "")
                         for key, p in self.net.file_devices().items() if local and key != local and key not in trusted)
+        if direct and not matched:
+            if direct.trusted:
+                rows.append((direct.route, direct.target_name, "", "自动保存 · 本次已验证"))
+            else:
+                online.append((direct.target_name, direct.route, direct_state, ""))
+        self.available_heading.setVisible(bool(online))
+        self.trusted_heading.setVisible(bool(rows))
+        self.no_candidates.setVisible(not online and not rows)
         if online != self.online_rows:
             selected = self.online.currentItem()
             previous = selected.data(Qt.UserRole) if selected else None
             self.online_rows = online
             self.online.clear()
             for name, key, address, state in online:
-                item = QListWidgetItem(f"{name}　{state or address}\n设备 ID　{key}", self.online)
+                info = "仅本次连接" if key.startswith("ipv6:") else f"设备 ID　{key}"
+                item = QListWidgetItem(f"{name}　{state or address}\n{info}", self.online)
                 item.setData(Qt.UserRole, key)
                 if state:
                     item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
@@ -313,7 +355,6 @@ class TrustPanel(QWidget):
                     self.online.setCurrentItem(item)
             self.fit_list(self.online)
             self.online.setVisible(bool(online))
-            self.no_candidates.setVisible(not online)
         if pending:
             self.result.setText(f"已向 {pending.name} 申请互信，等待对方确认。")
             self.result.show()
@@ -327,16 +368,22 @@ class TrustPanel(QWidget):
         selected = self.devices.currentItem()
         previous = selected.data(Qt.UserRole) if selected else None
         self.devices.clear()
-        for peer, name, expires in rows:
-            deadline = datetime.fromtimestamp(expires).strftime("%Y-%m-%d %H:%M")
-            item = QListWidgetItem(f"{name}  ·  {peer}\n有效至 {deadline}", self.devices)
+        for peer, name, deadline, state in rows:
+            caption = (f"{name}  ·  {peer}\n局域网有效至 {deadline}" + (f" · {state}" if state else "")
+                       if deadline else f"{name}\n{state}")
+            item = QListWidgetItem(caption, self.devices)
             item.setData(Qt.UserRole, peer)
             if peer == previous:
                 self.devices.setCurrentItem(item)
         self.fit_list(self.devices)
-        self.empty.setVisible(not rows)
         self.devices.setVisible(bool(rows))
-        self.revoke.setEnabled(self.devices.currentRow() >= 0)
+        self.update_revoke()
+
+    def update_revoke(self):
+        item = self.devices.currentItem()
+        direct = item and item.data(Qt.UserRole).startswith("ipv6:")
+        self.revoke.setText("撤回 IPv6 并断开" if direct else "撤回局域网互信" if item else "撤回信任")
+        self.revoke.setEnabled(bool(item))
 
     @staticmethod
     def fit_list(devices):
@@ -348,8 +395,13 @@ class TrustPanel(QWidget):
         """撤回选中设备的互信记录并更新界面。"""
         item = self.devices.currentItem()
         if item is not None:
-            self.pairing.cancel(item.data(Qt.UserRole))
-            self.trust.revoke(item.data(Qt.UserRole))
+            key = item.data(Qt.UserRole)
+            if key.startswith("ipv6:"):
+                if self.direct.route == key and self.direct.trusted:
+                    self.direct.trust.forget(self.direct.trust.pair.key)
+            else:
+                self.pairing.cancel(key)
+                self.trust.revoke(key)
             self.result.hide()
             self.changed.emit()
             self.refresh()

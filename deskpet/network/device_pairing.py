@@ -9,6 +9,7 @@ from PySide6.QtNetwork import QHostAddress
 
 from deskpet.network.file_transfer import _close, _recv, _reply_and_close, _secure_client, _send, _thread
 from deskpet.network.lan import clean_name, node_id
+from deskpet.network.route_match import RouteMatch
 
 
 @dataclass
@@ -33,6 +34,7 @@ class DevicePairing(QObject):
         self.incoming = self.outgoing = None
         self.next_prompt = 0.
         self.cooldown = {}
+        self.routes = RouteMatch(transport)
         transport.pair_received = self.receive
 
     def request(self, peer):
@@ -83,6 +85,9 @@ class DevicePairing(QObject):
 
     def receive(self, tls, peer, message):
         """校验收到的互信申请，执行冷却限制并向界面发出邀请信号。"""
+        if message.get("type") == "route-check":
+            self.routes.answer(tls, peer, message)
+            return
         remote = self.net.file_devices().get(peer)
         nonce = message.get("nonce")
         name = clean_name(message.get("name"))

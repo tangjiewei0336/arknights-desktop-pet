@@ -37,6 +37,17 @@ def log_render_error(pet, stage, error):
         qWarning(f"无法记录绘制异常：{failure}")
 
 
+def record_render_stage(pet, stage):
+    """Diagnostics only receive the fixed stage, independently of the local log and its throttle."""
+    service = getattr(getattr(pet, "desktop", None), "diagnostics", None)
+    if service is not None:
+        try:
+            service.sample(stage)
+        except Exception:
+            # Optional diagnostics must not break recovery or the original local log.
+            pass
+
+
 @lru_cache(maxsize=1)
 def _pose_workers():
     return ThreadPoolExecutor(max_workers=4, thread_name_prefix="pet-pose")

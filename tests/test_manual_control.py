@@ -231,6 +231,7 @@ class ManualControlTest(unittest.TestCase):
         old_height = home.rig.standing_height
         furniture = self.enter_furnished_room()
         self.assertEqual(home.size_percent, 60)
+        self.assertEqual(home.rig.standing_height, old_height)
         self.assertAlmostEqual(home.rig.standing_height, furniture.unit*STANDING_HEIGHT)
         self.assertEqual(len(control.hint.paired), 5)
         self.assertEqual(len(control.hint.solo), 5)
@@ -253,6 +254,35 @@ class ManualControlTest(unittest.TestCase):
         self.assertTrue(control.start())
         self.assertEqual(control.hint.room_view, scene.VIEWS[1][0])
         control.stop()
+
+    def test_double_click_sizes_the_room_from_the_desktop_operator(self):
+        from deskpet.rooms.interaction import STANDING_HEIGHT
+        self.select_empty_room()
+        home, guest = self.home, self.guest()
+        guest.set_character_size(80, remember=False)
+        guest_height = guest.rig.standing_height
+        for theme in ("furni_set_s1_01", "furniM_set_basicRoom"):
+            store.select({"theme": theme, "items": []})
+            for size in (60, 80, 100):
+                with self.subTest(theme=theme, size=size):
+                    home.set_character_size(size, remember=False)
+                    height = home.rig.standing_height
+                    self.enter()
+                    c = self.control
+                    self.assertAlmostEqual(c.scale, 1.)
+                    self.assertAlmostEqual(c.furniture.unit*STANDING_HEIGHT, height)
+                    self.assertEqual(home.rig.standing_height, height)
+                    self.assertEqual(guest.rig.standing_height*guest.control.scale, guest_height)
+                    c.edit_room()
+                    c.editor._place(c.editor.maximum, c.area.left())
+                    self.assertEqual(guest.rig.standing_height*guest.control.scale, guest_height)
+                    self.assertAlmostEqual(c.furniture.unit*STANDING_HEIGHT, height*c.scale)
+                    c._finish_edit(False)
+                    self.assertAlmostEqual(c.furniture.unit*STANDING_HEIGHT, height)
+                    self.assertEqual(home.rig.standing_height, height)
+                    c.stop()
+                    self.assertEqual(home.rig.standing_height, height)
+                    self.assertEqual(guest.rig.standing_height, guest_height)
 
     def test_room_jump_descends_onto_surface_then_steps_off(self):
         furniture = self.enter_furnished_room()

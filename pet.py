@@ -21,7 +21,7 @@ from deskpet.animation.interaction_props import INTERACTION_PROPS
 from deskpet.animation.policy import TICKLE_DURATION
 from deskpet.desktop.background import BackgroundLayer
 from deskpet.desktop.displays import adjacent_display, display_neighbor
-from deskpet.desktop.frame_rate import FrameTimer, log_render_error
+from deskpet.desktop.frame_rate import FrameTimer, log_render_error, record_render_stage
 from deskpet.desktop import head_badge
 from deskpet.desktop.macos_pointer import cocoa_pointer_router
 from deskpet.desktop.manual_control import ManualControl
@@ -914,6 +914,7 @@ class Amiya(QWidget):
     def recover_frame(self, stage, error, failures):
         """只恢复出错角色，不重置位置、服装或其他角色的时钟。"""
         now = time.monotonic()
+        record_render_stage(self, stage)
         if now >= self._next_render_log:
             self._next_render_log = now+30.
             log_render_error(self, stage, error)
@@ -963,6 +964,7 @@ class Amiya(QWidget):
         except Exception as failure:
             if replacement is not None:
                 replacement.close()
+            record_render_stage(self, "rebuild")
             log_render_error(self, "rebuild", failure)
             return False
         if self.desktop:
@@ -1814,6 +1816,7 @@ class Amiya(QWidget):
             try:
                 wheelchair_layers()
             except (OSError, RuntimeError) as error:
+                record_render_stage(self, "wheelchair")
                 log_render_error(self, "wheelchair", error)
                 QToolTip.showText(QCursor.pos(), f"无法坐上轮椅：{error}", self)
                 return False
@@ -2911,6 +2914,7 @@ class Amiya(QWidget):
             self._bench_progress = now, self.rendered_frame_count
         if now-last < 2. and (self.mode != "rise" or now-self._rise_started < 2.):
             return
+        record_render_stage(self, "bench")
         log_render_error(self, "bench", "长椅连续 2 秒未绘制新帧或未能完成起身，恢复行走")
         self.finish_rise()
         if self.background_layer is not None and self.background_layer.seated:
@@ -2962,6 +2966,7 @@ class Amiya(QWidget):
             image = bench_image()
         except (OSError, RuntimeError) as error:
             self.next_rest = time.monotonic()+random.uniform(120, 240)
+            record_render_stage(self, "bench")
             log_render_error(self, "bench", error)
             qWarning(f"已跳过本次休息：{error}")
             if not automatic:
@@ -3869,7 +3874,11 @@ def run_desktop(app, role=None):
         print("桌宠已在运行。", file=sys.stderr)
         return 0
 
-    with lock:
+    from deskpet.desktop.daily_activity import DailyActivity
+    from deskpet.desktop.diagnostics import Diagnostics
+
+    data = Path(directory) / "ArknightsDesktopPet"
+    with lock, Diagnostics(data) as diagnostics:
         from deskpet.network.roaming_ui import RoamingDesktop
         app.setQuitOnLastWindowClosed(False)
         if app.platformName() == "windows":
@@ -3887,8 +3896,14 @@ def run_desktop(app, role=None):
         pet.show()
         from deskpet.desktop.resource_import import imports
         imports().start_watching()
-        desktop.updates.start()
-        return app.exec()
+        diagnostics.attach(desktop)
+        desktop.activity = DailyActivity(data, desktop.settings, diagnostics.project)
+        try:
+            desktop.activity.start()
+            desktop.updates.start()
+            return app.exec()
+        finally:
+            desktop.activity.close()
 
 
 if __name__ == "__main__":

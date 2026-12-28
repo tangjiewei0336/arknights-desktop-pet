@@ -12,6 +12,7 @@ from deskpet.animation.wheelchair import uses_seat
 from deskpet.animation.role_assets import SOUL_SHADOWS
 from deskpet.desktop.cameos import Livestream, NightSign, Stare, Whirlwind
 from deskpet.desktop.flowing_shape import FlowingShape
+from deskpet.desktop.frame_rate import log_render_error, record_render_stage
 from deskpet.desktop.screen_edges import DOWN, surface_floor
 from deskpet.desktop.soul_shadow import SoulShadow
 from deskpet.desktop.tenzin import Tenzin
@@ -145,7 +146,7 @@ class EasterEggs:
         try:
             scene = FlowingShape(pet, form, (desk.home, *desk.visitor_pets))
         except (ValueError, OSError) as error:
-            from deskpet.desktop.frame_rate import log_render_error
+            record_render_stage(pet, "effect")
             log_render_error(pet, "flowing_shape", error)
             return
         self.start(pet, scene)
@@ -159,7 +160,7 @@ class EasterEggs:
         try:
             effect = SoulShadow(pet, stem)
         except (ValueError, OSError) as error:
-            from deskpet.desktop.frame_rate import log_render_error
+            record_render_stage(pet, "effect")
             log_render_error(pet, "soul_shadow", error)
             return
         self.start(pet, effect)

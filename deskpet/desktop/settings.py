@@ -5,7 +5,7 @@ from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QHBoxLayout, QLineEdit,
-    QMenu, QMessageBox, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from deskpet import SUPPORT_GROUP
@@ -378,11 +378,16 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "无法更改开机启动", str(error))
 
     def network_page(self):
-        layout = self.page("局域网与互信")
-        self.direct = QPushButton("打开直连")
-        self.direct.setAutoDefault(False)
-        self.direct.clicked.connect(self.show_direct)
-        row(layout, "IPv6 直连（实验）", self.direct, label("跨网络发送消息和文件，无需开启局域网穿屏", self, 12))
+        from deskpet.network.direct_ui import DirectPanel
+
+        layout = self.page("设备与互信")
+        files = self.desk.files
+        if getattr(self.desk, "direct_panel", None) is None:
+            self.desk.direct_panel = DirectPanel(files)
+        self.direct = self.desk.direct_panel
+        layout.addWidget(self.direct)
+        self.direct.show()
+        self.finished.connect(self.direct.detach)
         self.network = Switch(bool(self.desk.net.identity), self.toggle_network)
         self.discovered = label("", self, 12)
         row(layout, "开启局域网穿屏", self.network, self.discovered)
@@ -393,26 +398,10 @@ class SettingsDialog(QDialog):
         self.name.editingFinished.connect(self.save_name)
         self.finished.connect(self.save_name)
         row(layout, "我的名字", self.name)
-        files = self.desk.files
-        self.trust = TrustPanel(files.trust, self.desk.net, files.pairing)
+        self.trust = TrustPanel(files.trust, self.desk.net, files.pairing, direct=self.direct)
         self.trust.changed.connect(files.check_authorizations)
         layout.addWidget(self.trust)
         layout.addStretch()
-
-    def show_direct(self):
-        """直连会话归桌面所有，关闭或重开设置不影响传输。"""
-        from deskpet.network.direct_ui import DirectDialog
-
-        desk = self.desk
-        dialog = getattr(desk, "direct_dialog", None)
-        if dialog is None:
-            desk.direct_dialog = dialog = DirectDialog()
-            dialog.setAttribute(Qt.WA_DeleteOnClose)
-            dialog.finished.connect(lambda: setattr(desk, "direct_dialog", None))
-            self.home.destroyed.connect(dialog.close)
-        dialog.showNormal()
-        dialog.raise_()
-        dialog.activateWindow()
 
     def support_page(self):
         layout = self.page("帮助与支持")
@@ -436,9 +425,134 @@ class SettingsDialog(QDialog):
         self.open_release = QPushButton()
         self.open_release.clicked.connect(self.updates.open_release)
         row(layout, "GitHub 发布页", self.open_release)
+        if getattr(self.desk, "activity", None) is not None:
+            self.activity_controls(layout)
+        if getattr(self.desk, "diagnostics", None) is not None:
+            self.diagnostics_controls(layout)
         layout.addStretch()
         self.updates.changed.connect(self.refresh_update)
         self.refresh_update()
+
+    def activity_controls(self, layout):
+        activity = self.desk.activity
+        layout.addSpacing(8)
+        section(layout, "每日活跃统计")
+        notice = label(activity.notice, self, 13)
+        notice.setWordWrap(True)
+        layout.addWidget(notice)
+        self.activity_switch = Switch(activity.enabled, self.toggle_activity)
+        self.activity_status = label("", self, 12)
+        self.activity_status.setWordWrap(True)
+        row(layout, "每天自动发送一次活跃事件", self.activity_switch, self.activity_status)
+        self.retry_activity_off = QPushButton("重试关闭每日统计")
+        self.retry_activity_off.clicked.connect(lambda: self.toggle_activity(False))
+        layout.addWidget(self.retry_activity_off)
+
+    def toggle_activity(self, enabled):
+        self.desk.activity.set_enabled(enabled)
+        self.refresh_activity()
+
+    def refresh_activity(self):
+        activity = self.desk.activity
+        self.activity_switch.setChecked(activity.enabled)
+        self.activity_switch.setEnabled((activity.project is not None or activity.enabled)
+                                        and not activity.retry_disable)
+        self.activity_status.setText(activity.status)
+        self.retry_activity_off.setVisible(activity.retry_disable)
+
+    def diagnostics_controls(self, layout):
+        service = self.desk.diagnostics
+        layout.addSpacing(8)
+        section(layout, "隐私与诊断")
+        notice = label(
+            "每次启动默认关闭。仅本次运行采集系统与版本、已知机型和 CPU 系列，按可见小人数量汇总帧率。"
+            "本机最多保留一份错误报告，优先严重错误，含分类、应用模块与行号、场景计数和性能汇总。\n"
+            "只在预览并逐次确认后发送到 Sentry。事件不含异常原文、路径、账号、设备标识、截图或 IP。"
+            "联网时接收方可看到来源 IP。关闭即撤回，停止采集并尝试清空报告，已发数据无法撤回。\n"
+            "本机 render.log 独立记录原始错误，可能含路径等隐私。诊断绝不读取或上传该日志，清理也不影响它。",
+            self, 13)
+        notice.setWordWrap(True)
+        layout.addWidget(notice)
+        self.diagnostic_switch = Switch(service.enabled, self.toggle_diagnostics)
+        self.diagnostic_status = label("", self, 12)
+        self.diagnostic_status.setWordWrap(True)
+        row(layout, "本次运行启用诊断", self.diagnostic_switch, self.diagnostic_status)
+        buttons = QHBoxLayout()
+        self.error_report = QPushButton("查看错误报告")
+        self.performance_report = QPushButton("查看性能汇总")
+        self.clear_reports = QPushButton("清空本地诊断")
+        self.error_report.clicked.connect(lambda: self.review_report(True))
+        self.performance_report.clicked.connect(lambda: self.review_report(False))
+        self.clear_reports.clicked.connect(self.clear_diagnostics)
+        for button in (self.error_report, self.performance_report, self.clear_reports):
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+
+    def refresh_diagnostics(self):
+        service = self.desk.diagnostics
+        self.diagnostic_switch.setChecked(service.enabled)
+        self.error_report.setEnabled(service.has_error and not service.sending)
+        self.performance_report.setEnabled(service.enabled and not service.sending)
+        self.clear_reports.setText("重试清理" if service.cleanup_failed else "清空本地诊断")
+        self.clear_reports.setEnabled(service.enabled or service.has_error or service.cleanup_failed)
+        if service.project is None:
+            delivery = "未配置有效 Sentry DSN，仅供本机查看。"
+        else:
+            delivery = "预览后逐次确认发送至 Sentry。" if service.enabled else "采集关闭，仅供本机查看。"
+        pending = "有一份错误报告。" if service.has_error else ""
+        self.diagnostic_status.setText(pending + delivery + service.status)
+
+    def toggle_diagnostics(self, enabled):
+        self.desk.diagnostics.set_enabled(enabled)
+        self.refresh_diagnostics()
+
+    def clear_diagnostics(self):
+        self.desk.diagnostics.clear()
+        self.refresh_diagnostics()
+
+    def review_report(self, error):
+        service = self.desk.diagnostics
+        snapshot = service.preview(error)
+        if snapshot is None:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("错误报告 · Sentry 事件预览" if error else "性能汇总 · Sentry 事件预览")
+        dialog.resize(self.size())
+        layout = QVBoxLayout(dialog)
+        body = QPlainTextEdit(dialog)
+        body.setReadOnly(True)
+        body.setPlainText(snapshot.body.decode("ascii"))
+        body.setAccessibleName("待发送的完整 Sentry 事件 JSON")
+        body.setStyleSheet("background: #21323b; color: #eff6f8;")
+        layout.addWidget(body)
+        text = ("诊断已关闭或未配置有效 Sentry DSN，仅供本机查看。" if not snapshot.project else
+                f"Sentry 接收地址  {snapshot.project.endpoint}\n"
+                "只发送上方事件及必要的协议信息。event_id 为本次预览随机生成。"
+                "接收方可看到来源 IP，硬件组合也可能有辨识度。请确认信任该接收方。")
+        info = label(text, dialog, 13)
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        confirm = QCheckBox("我同意向该地址发送这一次报告")
+        confirm.setEnabled(snapshot.project is not None)
+        confirm.setStyleSheet("color: #eff6f8;")
+        layout.addWidget(confirm)
+        actions = QHBoxLayout()
+        cancel = QPushButton("关闭")
+        cancel.setDefault(True)
+        cancel.clicked.connect(dialog.reject)
+        send = QPushButton("发送本次预览")
+        send.setEnabled(False)
+        send.setAutoDefault(False)
+        confirm.toggled.connect(send.setEnabled)
+        send.clicked.connect(dialog.accept)
+        actions.addWidget(cancel)
+        actions.addWidget(send)
+        layout.addLayout(actions)
+        if dialog.exec() == QDialog.Accepted and confirm.isChecked():
+            service.send(snapshot)
+        service.dismiss_preview()
+        dialog.deleteLater()
+        self.refresh_diagnostics()
 
     def copy_support_group(self):
         QApplication.clipboard().setText(SUPPORT_GROUP)
@@ -467,6 +581,9 @@ class SettingsDialog(QDialog):
             self.refresh()
         else:
             self.tabs.setCurrentIndex(1)
+        self.tabs.currentWidget().verticalScrollBar().setValue(0)
+        self.direct.unread = False
+        self.direct.update_tray()
 
     def refresh(self):
         """刷新实际帧率和当前页面，保留正在输入的名字。"""
@@ -482,6 +599,10 @@ class SettingsDialog(QDialog):
             self.seating.setChecked(self.home.window_seating_enabled)
             self.orbit.setChecked(self.home.orbit_enabled)
         self.refresh_frame_rate()
+        if hasattr(self, "activity_switch"):
+            self.refresh_activity()
+        if hasattr(self, "diagnostic_switch"):
+            self.refresh_diagnostics()
         if hasattr(self, "gpu_status"):
             display = self.home.gpu_display
             if display and display.available and display.adapter:

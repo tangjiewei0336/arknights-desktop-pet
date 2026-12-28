@@ -32,6 +32,10 @@ iconutil -c icns "$stage/Amiya.iconset" -o "$stage/Amiya.icns"
 "$python" -m PyInstaller --clean --noconfirm packaging/desktop-pet.spec
 bundle="dist/Arknights Desktop Pet.app"
 codesign --verify --deep --strict "$bundle"
+lipo "$bundle/Contents/MacOS/ArknightsDesktopPet" -verify_arch arm64 x86_64
+if [ -n "${PET_MACOS_SIGN_IDENTITY:-}" ]; then
+    codesign --verify --deep --strict --all-architectures -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$bundle"
+fi
 "$bundle/Contents/MacOS/ArknightsDesktopPet" --check-assets
 image=$(mktemp -d "$stage/image.XXXXXX")
 trap 'rm -rf "$image"' EXIT
@@ -40,7 +44,12 @@ ln -sfn /Applications "$image/Applications"
 for attempt in 1 2 3; do
     if hdiutil create -ov -format UDZO -fs APFS -volname "Arknights Desktop Pet" \
         -srcfolder "$image" "dist/Arknights-Desktop-Pet-$version-macOS-universal.dmg"; then
-        "$python" packaging/check_package_size.py "dist/Arknights-Desktop-Pet-$version-macOS-universal.dmg"
+        dmg="dist/Arknights-Desktop-Pet-$version-macOS-universal.dmg"
+        if [ -n "${PET_MACOS_SIGN_IDENTITY:-}" ]; then
+            codesign --timestamp --identifier io.github.tangjiewei0336.arknights-desktop-pet.dmg --sign "$PET_MACOS_SIGN_IDENTITY" "$dmg"
+            codesign --verify --strict "$dmg"
+        fi
+        "$python" packaging/check_package_size.py "$dmg"
         exit 0
     fi
     if [ "$attempt" -lt 3 ]; then

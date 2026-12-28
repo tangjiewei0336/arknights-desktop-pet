@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPointF, QSettings
 from PySide6.QtWidgets import QApplication
 
-from deskpet.desktop.social import LOCAL_SETTING, SETTING
+from deskpet.desktop.social import LOCAL_SETTING, SETTING, SocialDirector
 from deskpet.network.roaming_ui import RoamingDesktop
 from pet import Amiya
 
@@ -38,7 +38,6 @@ class OfflineEncounterTest(unittest.TestCase):
             pet.timer.stop()
         self.place()
         self.s = self.d.social
-        self.s.set_local_enabled(True)
         self.local = self.s.local
         self.local.rng.seed(123)
         self.enterContext(patch("pet.QCursor.pos", return_value=self.area.topLeft()))
@@ -84,6 +83,36 @@ class OfflineEncounterTest(unittest.TestCase):
         self.assertIsNone(self.d.policy_runner)
         self.assertIsNone(self.d.gesture_action)
         self.assertIsNone(self.d.pair_contact)
+
+    def restart_social(self):
+        self.s.close()
+        self.s = self.d.social = SocialDirector(self.d)
+        self.local = self.s.local
+
+    def test_default_local_only_and_user_opt_out_survives_restart(self):
+        self.assertTrue(self.s.local_enabled)
+        self.assertTrue(self.s.timer.isActive())
+        self.assertFalse(self.s.enabled)
+        self.assertFalse(self.prefs.contains(SETTING))
+        self.p.show_settings().local_social.click()
+        self.restart_social()
+        self.assertFalse(self.s.local_enabled)
+        self.assertFalse(self.s.enabled)
+        self.assertFalse(self.s.timer.isActive())
+        self.remote.assert_not_called()
+
+    def test_existing_qwen_only_profile_does_not_fall_back_to_local(self):
+        self.prefs.remove(LOCAL_SETTING)
+        self.prefs.setValue(SETTING, True)
+        with patch.dict(os.environ, {"DASHSCOPE_API_KEY": ""}):
+            self.restart_social()
+            self.assertTrue(self.s.enabled)
+            self.assertFalse(self.s.local_enabled)
+            self.s.set_enabled(False)
+            self.restart_social()
+        self.assertFalse(self.s.enabled)
+        self.assertFalse(self.s.local_enabled)
+        self.remote.assert_not_called()
 
     def test_automatic_selection_card_fallback_and_pair_cooldown(self):
         self.assertTrue(self.prefs.value(LOCAL_SETTING, type=bool))

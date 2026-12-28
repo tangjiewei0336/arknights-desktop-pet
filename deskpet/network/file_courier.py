@@ -1,16 +1,20 @@
 """Coordinate the pet's file shelf, local peer selection and courier visits."""
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 import shutil
 import stat
 import time
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from PySide6.QtCore import QObject, QStandardPaths, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QToolTip
 
 from deskpet.animation.actions.pickup import Pickup
+from deskpet.animation.role_assets import role_available
+from deskpet.network.direct_trust import DirectGrants
 from deskpet.network.file_hand import FallenPacket
 from deskpet.network.file_transfer import FileTransfer, MAX_FILES, MAX_FILE_SIZE, publish_file
 from deskpet.network.device_pairing import DevicePairing
@@ -42,6 +46,7 @@ class Parcel:
     next_layer_check: float = 0.
     saving: bool = False
     local_only: bool = False
+    require_picker: bool = False
     saved: dict = field(default_factory=dict)
 
 
@@ -58,6 +63,7 @@ class FileCourier(QObject):
         self.trust = TrustedDevices(desk.settings, lambda: self.net.identity or desk.settings.value("lan/lastFileIdentity", ""))
         self.transport = FileTransfer(self.net, self.trust.get, self)
         self.pairing = DevicePairing(self.transport, self.trust)
+        self.pairing.routes.changed.connect(self.devices_changed)
         self.pairing.changed.connect(self.check_authorizations)
         self.pairing.invitation.connect(self.show_invitation)
         self.pairing.dismissed.connect(self.dismiss_invitation)
@@ -70,6 +76,7 @@ class FileCourier(QObject):
         self.fallen_packets = {}
         self.last_position = time.monotonic()
         self.jobs = {}
+        self.direct_departure = None
         self.position_timer = QTimer(self)
         self.position_timer.setTimerType(Qt.PreciseTimer)
         self.position_timer.setInterval(16)
@@ -91,6 +98,15 @@ class FileCourier(QObject):
         downloads = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
         return Path(downloads or Path.home() / "Downloads")
 
+    @cached_property
+    def direct_grants(self):
+        return DirectGrants(self.net.identity_directory)
+
+    @property
+    def direct(self):
+        panel = self.desk.direct_panel
+        return panel if panel and panel.route else None
+
     @property
     def directory(self):
         """返回接收文件使用的专属下载子目录。"""
@@ -100,6 +116,7 @@ class FileCourier(QObject):
         """开启接收服务并发布文件端口，失败时显示相应提示。"""
         try:
             self.net.file_port = self.transport.start(address)
+            self.pairing.routes.advertise()
             self.desk.settings.setValue("lan/lastFileIdentity", self.net.identity)
             self.trust_timer.start()
         except OSError as exc:
@@ -144,7 +161,7 @@ class FileCourier(QObject):
         item.local_only = pet.local_guest
         self.refresh(item)
         self.position()
-        if not item.local_only and len(self.trusted_devices()) > 1:
+        if not item.local_only and (self.direct or len(self.trusted_devices()) > 1):
             # Finish the operating system's incoming drag before taking focus.
             QTimer.singleShot(0, self, lambda: self.show_picker(item))
         return True
@@ -195,11 +212,13 @@ class FileCourier(QObject):
         caption, hint, fraction, cancellable = "", "", None, False
         can_resume = False
         if state == "draft":
-            devices = {} if item.local_only else self.trusted_devices()
+            devices = [] if item.local_only else self.devices()
+            if not item.local_only and self.direct:
+                item.require_picker = True
             if devices and not item.saving:
-                hint = "点击发送"
+                hint = "选择接收设备" if item.require_picker else "点击发送"
             if len(devices) == 1:
-                caption = "发送给 " + next(iter(devices.values())).name
+                caption = "发送给 " + devices[0][1]
             elif devices:
                 caption = "选择接收设备"
             else:
@@ -329,14 +348,32 @@ class FileCourier(QObject):
         self.eligible = set(self.trusted_devices())
         for item in tuple(self.parcels):
             if item.picker is not None:
-                item.picker.set_devices(self.devices())
+                item.picker.set_devices(self.devices(), direct_blocked=self.direct_blocked(item))
             if item.state in ("draft", "retry"):
                 self.refresh(item)
 
     def devices(self):
-        """构造附带角色与地址的互信目标列表，供设备选择器显示。"""
-        return sorted(((key, p.name, p.role, p.address.toString().removeprefix("::ffff:"))
-                       for key, p in self.trusted_devices().items()), key=lambda d: (d[1].casefold(), d[3], d[0]))
+        """合并已验证的在线设备。仅在局域网已授权时优先使用其批量和续传能力。"""
+        direct = self.direct
+        matched = self.pairing.routes.peer if direct else ""
+        lan = self.trusted_devices()
+        rows = [(key, p.name, p.role, "局域网优先 · IPv6 在线" if key == matched else
+                 p.address.toString().removeprefix("::ffff:")) for key, p in lan.items()]
+        if direct and matched not in lan:
+            detail = "已互信 · 自动保存" if direct.trusted else "本次连接 · 对方确认后接收"
+            peer = self.net.file_devices().get(matched)
+            if peer:
+                rows.append((direct.route, peer.name, peer.role, f"IPv6 · {detail}"))
+            else:
+                rows.append((direct.route, direct.target_name, "", detail))
+        return sorted(rows, key=lambda d: (d[1].casefold(), d[3], d[0]))
+
+    def direct_blocked(self, item):
+        if len(item.paths) != 1:
+            return "IPv6 直连一次只能发送一个文件"
+        if self.direct and not self.direct.file.isEnabled():
+            return "请等待当前直连文件传输结束"
+        return ""
 
     def activate(self, item):
         """按浮条状态处理点击，发起选择、取消传输或提示文件的取走方式。"""
@@ -368,9 +405,9 @@ class FileCourier(QObject):
             return
         devices = self.devices()
         if not devices:
-            self.tip("双方开启局域网穿屏，再到「设置 → 局域网与互信」选择对方电脑并申请互信。")
+            self.tip("在「设置 → 设备与互信」连接 IPv6 好友或申请局域网互信。")
             return
-        if len(devices) == 1 and item.picker is None:
+        if len(devices) == 1 and item.picker is None and not item.require_picker and not self.direct:
             self.send(item, devices[0][0])
             return
         self.show_picker(item)
@@ -381,7 +418,7 @@ class FileCourier(QObject):
             return
         if item.picker is None:
             devices = self.devices()
-            dialog = DevicePicker(devices)
+            dialog = DevicePicker(devices, direct_blocked=self.direct_blocked(item))
             item.picker = dialog
             dialog.chosen.connect(lambda key: self.send(item, key))
             def closed():
@@ -411,22 +448,34 @@ class FileCourier(QObject):
 
     def send(self, item, key):
         """将文件交给传输后端，记录目标、任务标识和发送初始进度。"""
-        if item not in self.parcels or item.state != "draft" or item.local_only:
-            return
-        peer = self.net.file_devices().get(key)
-        if not peer:
-            self.tip("设备已离线")
+        if item not in self.parcels or item.state != "draft" or item.local_only or item.saving:
             return
         try:
-            job = self.transport.send(key, item.paths)
+            if key.startswith("ipv6:"):
+                direct = self.direct
+                if not direct or key != direct.route:
+                    raise ValueError("直连已变化，请重新选择接收设备")
+                blocked = self.direct_blocked(item)
+                if blocked:
+                    raise ValueError(blocked)
+                name, job = direct.target_name, "ipv6:" + uuid4().hex
+                direct.send_delivery(key, job, item.paths[0], self.desk.home.rig.name)
+            else:
+                peer = self.trusted_devices().get(key)
+                if not peer:
+                    raise ValueError("设备已离线或互信已失效")
+                name = peer.name
+                job = self.transport.send(key, item.paths)
         except ValueError as exc:
             self.tip(str(exc))
             return
-        item.state, item.peer, item.name, item.job = "sending", key, peer.name, job
+        item.state, item.peer, item.name, item.job = "sending", key, name, job
         item.fraction = 0.
-        self.reserve_sender(item)
         self.jobs[job] = item
+        self.reserve_sender(item)
         self.refresh(item)
+        if key.startswith("ipv6:"):
+            self.devices_changed()
 
     def sender_busy(self):
         """判断是否还有正在发送或等待角色投递的批次。"""
@@ -505,8 +554,48 @@ class FileCourier(QObject):
 
     def cancel(self, item):
         """取消该文件批次当前关联的网络任务。"""
-        if item.job:
+        if item.job.startswith("ipv6:"):
+            if self.direct and item.state == "sending":
+                self.direct.cancel_delivery(item.job)
+        elif item.job:
             self.transport.cancel(item.job)
+
+    def direct_result(self, job, delivered):
+        item = self.jobs.get(job)
+        if not item or item.state != "sending":
+            return
+        if not delivered:
+            self.failed(job, "直连送件未完成，文件仍在暂存架。", False)
+            return
+        item.state = "dispatch"
+        self.refresh(item)
+        self.dispatch_pending()
+
+    def direct_arrival(self, name, path, role):
+        """Only a verified, already published file can create a courier."""
+        desk = self.desk
+        item = self.new_parcel(desk.home, [Path(path)])
+        item.name, item.state = name, "received"
+        item.landing_screen = self.delivery_screen(item)
+        if (desk.has_local_visitor_room() and not desk.cup and not desk.stool_race
+                and not desk.visit_blocks.is_blocked(role)):
+            try:
+                guest = desk.new_local_pet(role if role_available(role) else "阿米娅")
+            except (RuntimeError, OSError):
+                pass  # The file remains accessible on the ordinary shelf.
+            else:
+                desk.local_guests[guest] = time.monotonic()+90.
+                guest.direct_courier = True
+                item.pet = guest
+                screen, item.landing_screen = item.landing_screen, None
+                guest.start_portal_entry(screen=screen, door=screen.availableGeometry().center().x())
+        self.refresh(item)
+
+    def direct_exited(self):
+        item, self.direct_departure = self.direct_departure, None
+        self.remove(item)
+        home = self.desk.home
+        home.start_portal_entry(-home.facing, home.rig.walk_phase(), screen=home.display)
 
     def finished(self, job, paths):
         """续期有效互信，并处理已接收的文件或排队派发发送方角色。"""
@@ -537,6 +626,22 @@ class FileCourier(QObject):
             if (item.state != "dispatch" or item.job == self.desk.outbound_delivery or item.shelf.dragging
                     or item.saving or item.pet in self.fallen_packets):
                 continue
+            if item.peer.startswith("ipv6:"):
+                # The encrypted receipt completed delivery. Only animate locally,
+                # never ask the LAN to route this visit or grant any permissions.
+                if self.direct_departure or home.portal:
+                    continue
+                if (self.net.active or self.net.pending or home.mode not in ("walk", "hover")
+                        or home.control.active or home.menu_open or not home.isVisible()
+                        or self.desk.cup or self.desk.stool_race):
+                    self.tip("IPv6 文件已送达")
+                    self.remove(item)
+                    continue
+                self.desk.interrupt_actions(home)
+                self.desk.drop_duet(home)
+                self.direct_departure = item
+                home.start_portal_exit()
+                return
             if not self.net.identity or item.peer not in self.net.destinations():
                 self.visit_failed(item.job)
             elif self.net.active:
@@ -683,6 +788,9 @@ class FileCourier(QObject):
         self.remove(item)
         if link and not link.closed and not any(p.pet is guest for p in self.parcels):
             self.desk.return_courier(guest, link)
+        if (getattr(guest, "direct_courier", False) and guest in self.desk.local_guests
+                and not any(p.pet is guest for p in self.parcels)):
+            self.desk.end_local_visit(guest, portal=True)
 
     def remove(self, item):
         """从管理列表移除一项暂存文件及其界面和任务引用。"""
@@ -699,15 +807,21 @@ class FileCourier(QObject):
 
     def stop_network(self):
         """停止互信申请、过期检查及网络传输，关闭相关设备选择器。"""
+        self.pairing.routes.withdraw()
         self.pairing.cancel()
         self.trust_timer.stop()
         self.transport.stop()
         for item in tuple(self.parcels):
-            if item.picker:
+            if item.picker and not self.direct:
                 item.picker.reject()
 
     def close(self):
         """关闭文件与互信功能，回收暂存浮条和掉落物窗体。"""
+        panel = self.desk.direct_panel
+        if panel is not None:
+            panel.stop()
+            panel.deleteLater()
+            self.desk.direct_panel = None
         self.stop_network()
         for item in tuple(self.parcels):
             self.remove(item)

@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import BinaryIO
 
+from deskpet.animation.roster import ROSTER
 from deskpet.network.file_transfer import (
     CHUNK, MAX_FILE_SIZE, UPLOAD_BYTES_PER_SECOND, _exact, _recv, _send, publish_file, safe_name,
 )
@@ -35,6 +36,9 @@ class _File:
     done: int = 0
     next_update: float = 0.
     digest: object = field(default_factory=hashlib.sha256)
+    courier: str = ""
+    job: str = ""  # A sender-local reference, never part of a wire message.
+    token: object = None
 
     def cleanup(self):
         try:
@@ -66,12 +70,14 @@ def _check_text(text):
 class DirectChannel:
     """Only run() performs TLS and disk I/O. The UI queues short commands."""
 
-    def __init__(self, sock, emit):
+    def __init__(self, sock, emit, identities=None):
         self.sock = sock
         self.emit = emit
         self._commands = queue.Queue(32)
         self._stop = threading.Event()
         self._file = None
+        self.identities = identities
+        self.extended = False
         self._budget = CONTROL_BURST
         self._refilled_at = time.monotonic()
 
@@ -87,16 +93,24 @@ class DirectChannel:
         _check_text(text)
         self._queue("text", text)
 
-    def send_file(self, path):
+    def send_file(self, path, *, job="", courier=""):
         if not path:
             raise ValueError("请选择文件")
         if self._file is not None:
             raise ValueError("请等待当前文件传输结束")
-        self._queue("file", Path(path))
+        self._queue("file", (Path(path), job, courier))
 
-    def answer(self, accept, directory=""):
+    def cancel_delivery(self, job):
+        self._queue("cancel", job)
+
+    def trust_message(self, data):
+        if not self.extended:
+            raise ValueError("对方尚未支持 IPv6 互信")
+        self._queue("trust", data)
+
+    def answer(self, accept, directory="", *, token=None):
         offer = self._file
-        if not offer or offer.state != "offer":
+        if not offer or offer.state != "offer" or offer.token is not token:
             raise ValueError("当前没有待接收的文件")
         if accept and not directory:
             raise ValueError("请选择接收目录")
@@ -109,8 +123,11 @@ class DirectChannel:
             socket.socket.shutdown(self.sock, socket.SHUT_RDWR)
         except OSError:
             pass
-        # On Windows shutdown alone does not wake a timed recv's select().
-        self.sock.close()
+        # POSIX: leave the descriptor valid until the worker unwinds its
+        # timed read. Closing it during poll can strand that read on macOS.
+        # Windows also needs a close to wake the timed recv's select().
+        if os.name == "nt":
+            self.sock.close()
 
     def run(self):
         """Poll commands between file chunks so text works during a transfer."""
@@ -119,6 +136,9 @@ class DirectChannel:
         next_ping = last_rx + PING_INTERVAL
         try:
             self.sock.settimeout(20.)
+            if self.identities:
+                # Older clients already ignore optional fields on a keepalive.
+                _send(self.sock, {"type": "ping", "direct": 2})
             while not self._stop.is_set():
                 try:
                     kind, value = self._commands.get_nowait()
@@ -142,7 +162,10 @@ class DirectChannel:
                         next_chunk = now + size / UPLOAD_BYTES_PER_SECOND
                     delay = min(delay, max(0., next_chunk - now))
                 if getattr(self.sock, "pending", lambda: 0)() or select.select([self.sock], [], [], delay)[0]:
-                    self._incoming(_recv(self.sock, 32 * 1024))
+                    message = _recv(self.sock, 32 * 1024)
+                    if self._stop.is_set():
+                        break
+                    self._incoming(message)
                     last_rx = time.monotonic()
         except (OSError, ValueError):
             if not self._stop.is_set():
@@ -157,31 +180,53 @@ class DirectChannel:
         self._file = item
         self.emit("busy", True)
 
-    def _finish(self, status):
+    def _finish(self, status, delivered=False):
         item, self._file = self._file, None
         item.cleanup()
         self.emit("status", status)
+        if item.job:
+            self.emit("delivery_result", (item.job, delivered))
+        if delivered:
+            self.emit("file_sent", None)
         self.emit("busy", False)
 
     def _command(self, kind, value):
         if kind == "text":
             _send(self.sock, {"type": "text", "text": value})
             self.emit("sent", value)
-        elif kind == "file":
-            if self._file:
-                self.emit("status", "请等待当前文件传输结束")
+        elif kind == "trust":
+            _send(self.sock, {"type": "trust", "data": value})
+        elif kind == "cancel":
+            item = self._file
+            if not item or not value or item.job != value:
                 return
+            if item.state == "receipt":
+                self.emit("status", "文件已传完，正在等待对方确认")
+            elif item.state in ("waiting", "sending"):
+                if not self.extended:
+                    raise ValueError("旧版设备不支持单独取消，已断开直连")
+                _send(self.sock, {"type": "cancel"})
+                item.state = "cancelling"
+        elif kind == "file":
+            path, job, courier = value
             try:
-                info = value.stat()
+                if self._file:
+                    raise ValueError("请等待当前文件传输结束")
+                info = path.stat()
                 if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_SIZE:
                     raise ValueError("只能发送不超过 1 GB 的普通文件")
-                name = safe_name(value.name)
-                stream = value.open("rb")
+                name = safe_name(path.name)
+                stream = path.open("rb")
             except (OSError, ValueError) as exc:
                 self.emit("status", f"无法发送文件：{exc}")
+                if job:
+                    self.emit("delivery_result", (job, False))
                 return
-            self._begin(_File("waiting", name, info.st_size, stream))
-            _send(self.sock, {"type": "offer", "name": name, "size": info.st_size})
+            self._begin(_File("waiting", name, info.st_size, stream, job=job))
+            offer = {"type": "offer", "name": name, "size": info.st_size}
+            if job and courier in ROSTER:
+                offer["courier"] = courier
+            _send(self.sock, offer)
             self.emit("status", f"等待对方接收 {name}")
         else:
             item, directory = value
@@ -210,6 +255,8 @@ class DirectChannel:
         now = time.monotonic()
         if item.done == item.size or now >= item.next_update:
             self.emit("progress", (item.done, item.size))
+            if item.job:
+                self.emit("delivery_progress", (item.job, item.done, item.size))
             item.next_update = now + .12
 
     def _upload_chunk(self, item):
@@ -232,7 +279,7 @@ class DirectChannel:
         item = self._file
         # Cap unsolicited events before queueing anything for Qt. File chunks
         # have their own progress throttle and don't draw from this budget.
-        if kind in ("text", "offer", "ping"):
+        if kind in ("text", "offer", "ping", "trust", "cancel"):
             now = time.monotonic()
             self._budget = min(CONTROL_BURST, self._budget + (now - self._refilled_at) * CONTROL_RATE)
             self._refilled_at = now
@@ -240,8 +287,19 @@ class DirectChannel:
             if self._budget < 0:
                 raise ValueError("对方发来消息或文件邀请过于频繁，已断开直连")
         if kind == "ping":
+            if self.identities and not self.extended and msg.get("direct") == 2:
+                self.extended = True
+                self.emit("trust_ready", self.identities)
             return
-        if kind == "text":
+        if kind == "trust" and self.extended:
+            self.emit("trust", msg.get("data"))
+        elif kind == "cancel" and self.extended:
+            # The peer can only cancel its own outstanding offer. A decline
+            # may already be in flight. Never apply a cancel to our upload.
+            if item and item.state in ("offer", "receiving"):
+                _send(self.sock, {"type": "decline"})
+                self._finish("对方已取消发送")
+        elif kind == "text":
             _check_text(msg.get("text"))
             self.emit("message", msg["text"])
         elif kind == "offer":
@@ -252,10 +310,16 @@ class DirectChannel:
             if item:  # Simultaneous offers are both declined.
                 _send(self.sock, {"type": "decline"})
                 return
-            self._begin(_File("offer", name, size))
-            self.emit("offer", (name, size))
+            role = msg.get("courier")
+            role = role if isinstance(role, str) and role in ROSTER else ""
+            token = object() if self.extended else None
+            self._begin(_File("offer", name, size, courier=role, token=token))
+            self.emit("offer", (name, size, token, role) if token else (name, size))
         elif not item:
             raise ValueError("未收到文件邀请")
+        elif item.state == "cancelling" and kind in ("accept", "decline"):
+            if kind == "decline":
+                self._finish("已取消发送")
         elif kind == "decline" and item.state == "waiting":
             self._finish("对方已拒绝文件")
         elif kind == "accept" and item.state == "waiting":
@@ -272,9 +336,11 @@ class DirectChannel:
                 raise ValueError("文件长度或 SHA-256 校验失败")
             target = item.publish()
             self.emit("received", str(target))
+            if item.courier:
+                self.emit("delivery_arrived", (str(target), item.courier))
             self._finish(f"已保存 {target.name}")
             _send(self.sock, {"type": "received"})
         elif kind == "received" and item.state == "receipt":
-            self._finish(f"对方已接收 {item.name}")
+            self._finish(f"对方已接收 {item.name}", delivered=True)
         else:
             raise ValueError("直连文件传输状态无效")

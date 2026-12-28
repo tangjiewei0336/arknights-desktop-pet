@@ -70,7 +70,7 @@ class SocialDirector:
         self.local = LocalEncounters(self)
         if desktop.settings.value(SETTING, False, type=bool):
             self.set_enabled(True)
-        elif desktop.settings.value(LOCAL_SETTING, False, type=bool):
+        elif desktop.settings.value(LOCAL_SETTING, True, type=bool):
             self.set_local_enabled(True)
 
     @property
@@ -78,6 +78,8 @@ class SocialDirector:
         return self.local.enabled
 
     def set_local_enabled(self, enabled):
+        # Remember an explicit off even when restoring a Qwen-only profile.
+        self.desktop.settings.setValue(LOCAL_SETTING, bool(enabled))
         if bool(enabled) == self.local.enabled:
             return
         if enabled:
@@ -93,10 +95,9 @@ class SocialDirector:
         else:
             self.timer.stop()
             self.local.stop()
-        self.desktop.settings.setValue(LOCAL_SETTING, bool(enabled))
 
     def set_enabled(self, enabled):
-        if enabled and self.local.enabled:
+        if enabled:
             self.set_local_enabled(False)
         if not enabled and self.local.enabled:
             return

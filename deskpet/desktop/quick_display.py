@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QRhiDriverInfo, QRegion
 from PySide6.QtQuick import QQuickItem, QQuickWindow, QSGImageNode, QSGRendererInterface, QSGTexture
 from PySide6.QtWidgets import QApplication, QWidget
 
-from deskpet.desktop.frame_rate import log_render_error
+from deskpet.desktop.frame_rate import log_render_error, record_render_stage
 from deskpet.desktop.mesh_display import MeshItem
 
 
@@ -352,7 +352,9 @@ class PetFrameDisplay(QObject):
     def _mesh_fallback(self, message):
         if self._mesh_failed:
             return
-        log_render_error(getattr(self.widget, "pet", self.widget), "mesh", message)
+        actor = getattr(self.widget, "pet", self.widget)
+        record_render_stage(actor, "mesh")
+        log_render_error(actor, "mesh", message)
         self._mesh_failed = True
         self.mesh_item.release_resources()
         qWarning(f"Spine GPU 网格已切换到帧纹理：{message}")
@@ -365,7 +367,9 @@ class PetFrameDisplay(QObject):
         """这个窗口改用已有的 CPU 帧，不影响其他角色或全局 GPU 设置。"""
         if not self.available:
             return
-        log_render_error(getattr(self.widget, "pet", self.widget), "gpu", message)
+        actor = getattr(self.widget, "pet", self.widget)
+        record_render_stage(actor, "gpu")
+        log_render_error(actor, "gpu", message)
         self.available = False
         self._sync_timer.stop()
         self.window.hide()

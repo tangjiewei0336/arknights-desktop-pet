@@ -110,6 +110,7 @@ class RoamingDesktop(QObject):
         self.net.visitorRenamed.connect(self.rename_guest)
         self.leaving = set()
         self.bind_local_pet(home)
+        self.direct_panel = None
         self.files = FileCourier(self)
         if self.settings.value("localVisitsEnabled", False, type=bool):
             self.local_visit_timer.start()
@@ -133,6 +134,7 @@ class RoamingDesktop(QObject):
         self.studio = None
         if sys.platform == "win32":
             self.tray_menu.addAction("动捕直播间…", self.show_studio)
+        self.tray_network = self.tray_menu.addAction("设备与互信", lambda: self.home.show_settings(network=True))
         self.tray_menu.addAction("设置", lambda: self.home.show_settings())
         self.tray_menu.addAction("退出桌宠", QApplication.quit)
         self.tray.setContextMenu(self.tray_menu)
@@ -575,7 +577,7 @@ class RoamingDesktop(QObject):
             if guest.rig.name == role:
                 self.end_local_visit(guest, immediate=immediate)
 
-    def end_local_visit(self, guest, *, immediate=False):
+    def end_local_visit(self, guest, *, immediate=False, portal=False):
         """正常离场走出屏幕，同名替换时在新角色显示前交还文件并移除。"""
         if guest not in self.local_guests or (guest.exit_direction is not None and not immediate):
             return
@@ -593,6 +595,9 @@ class RoamingDesktop(QObject):
             finished()
         else:
             guest.walkedOut.connect(finished)
+            if portal:
+                guest.start_portal_exit()
+                return
             area = guest.display.availableGeometry()
             axis = WALK_DIRECTION[guest.surface]
             direction = min((axis, -axis), key=lambda edge: edge_distance(area, guest.root, edge))
@@ -1050,6 +1055,9 @@ class RoamingDesktop(QObject):
 
     def courier_exited(self):
         """处理送件角色走出本机视野后的浮条与自动返回计时。"""
+        if self.files.direct_departure:
+            self.files.direct_exited()
+            return
         if self.outbound_delivery:
             self.files.sender_left(self.outbound_delivery)
             if self.net.active and not self.net.return_portal:

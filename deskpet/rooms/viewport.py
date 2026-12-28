@@ -12,8 +12,9 @@ MIN_WIDTH = 1200.
 class Camera:
     """Keep the actor's relative coordinates fixed when panning or changing scale."""
 
-    def __init__(self, area, columns, *, far_scale=scene.FAR_SCALE, span=scene.SPAN):
+    def __init__(self, area, columns, *, cell_size=None, far_scale=scene.FAR_SCALE, span=scene.SPAN):
         self.columns = columns
+        self.cell_size = cell_size
         self.set_projection(far_scale, span)
         self.u = None
         self._entry_offset = 0.
@@ -24,7 +25,12 @@ class Camera:
 
     def resize(self, area):
         self.area = area
-        self.rest_width = min(max(area.width(), MIN_WIDTH), area.height()*scene.REFERENCE/912.)
+        if self.cell_size is None:
+            self.rest_width = min(max(area.width(), MIN_WIDTH), area.height()*scene.REFERENCE/912.)
+        else:
+            # The front row spans NEAR of the image. Match it to the desktop
+            # operator in logical pixels, even when the room needs to pan.
+            self.rest_width = self.cell_size*self.columns/scene.NEAR
         self.travel_width = max(min(area.width(), self.rest_width), self.rest_width*.84)
         self.zoom = max(self.zoom, self.travel_width/self.rest_width)
 
@@ -90,11 +96,12 @@ class Camera:
 class Room:
     """Rasterize once. Movement only samples the cached colour and depth buffers."""
 
-    def __init__(self, layout, area, density, *, view_name=""):
+    def __init__(self, layout, area, density, *, view_name="", cell_size=None):
         self.layout = layout
         self.view_index = next((i for i, view in enumerate(scene.VIEWS) if view[0] == view_name), 0)
         _, far_scale, span = scene.VIEWS[self.view_index]
-        self.camera = Camera(area, store.catalog()[layout["theme"]]["width"], far_scale=far_scale, span=span)
+        self.camera = Camera(area, store.catalog()[layout["theme"]]["width"],
+                             cell_size=cell_size, far_scale=far_scale, span=span)
         width = min(3072, max(1200, round(self.camera.width*density)))
         self.frame = scene.render(layout, width, **self.camera.projection)
         self.rect = QRectF()
@@ -122,8 +129,8 @@ class Room:
         return QRegion(cached[1])
 
 
-def open_selected(area, density, *, view_name=""):
+def open_selected(area, density, *, view_name="", cell_size=None):
     layout = store.selected()
     if layout is not None:
-        return Room(layout, area, density, view_name=view_name)
+        return Room(layout, area, density, view_name=view_name, cell_size=cell_size)
     return None
